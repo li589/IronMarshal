@@ -1,3 +1,12 @@
+> **IronMarshal（铁帅）** — a modified fork of [VERA20K](https://github.com/YuriPlanet/vera20k),
+> focused on large-army pathfinding congestion (bridges, narrow passes, base exits),
+> an extensible AI commander, and offline debugging tools.
+> This is **not** an official VERA20K release. It is distributed under GPL-3.0-only
+> with the additional terms in [`LEGAL.md`](LEGAL.md); upstream branding artwork
+> replacement is tracked in [`docs/ironmarshal/ROADMAP.md`](docs/ironmarshal/ROADMAP.md).
+> Bring your own copy of the original game — no retail assets are distributed here.
+> Everything below is the upstream VERA20K README, kept for reference.
+
 <img src="docs/images/new-conscirpt-hero-image.png" alt="VERA20K hero image" width="100%">
 
 <p align="center" dir="ltr">
