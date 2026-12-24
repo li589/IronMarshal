@@ -19,6 +19,20 @@
 //! from tick T, spread like the first orders, so movers already under way
 //! take a new destination at scale.
 //!
+//! `--scenario crossing` (IronMarshal) is a controlled head-on crossing:
+//! two passive houses spawn `--units` objects around `--crossing-a x,y` and
+//! `--crossing-b x,y` (map cells) and every object is ordered to move (not
+//! attack-move, so the armies pass through each other) to the opposite
+//! centre, keeping its spawn offset. It reports how many arrived within
+//! `--arrive-radius` cells of their destination (default 6), the tick the
+//! last one arrived, and stuck units: not arrived and in the same cell for
+//! 300 ticks, summed as stuck unit-ticks with the peak stuck count. Point
+//! the two centres at either end of a bridge or narrow pass to measure
+//! congestion there. Centres are map cells (rx, ry) in the isometric
+//! diamond, so on a square map they lie along the rx-ry axis, not the
+//! screen axes; a centre outside the live terrain is an error rather than
+//! a silent no-move. `--types` and `--order-spread` apply as in march.
+//!
 //! `--scenario match` plays the middle of a multiplayer match instead (see
 //! `sim_bench_match`): the map loads as a Battle against `--computers`
 //! computer houses (by default the most the lobby admits on the map, at most
@@ -249,6 +263,7 @@ const LAN_MAX_AHEAD: i32 = 10;
 #[derive(Clone, Copy, PartialEq)]
 enum ScenarioKind {
     March,
+    Crossing,
     Match,
     Skirmish,
     Battle,
@@ -266,6 +281,11 @@ struct Args {
     types: Vec<String>,
     order_spread: u64,
     return_at: Option<u64>,
+    /// `--crossing-a` / `--crossing-b`: the crossing scenario's two centres.
+    crossing_a: Option<(u16, u16)>,
+    crossing_b: Option<(u16, u16)>,
+    /// `--arrive-radius`: cells from the destination that count as arrived.
+    arrive_radius: u16,
     hash_every: u64,
     frame_hash_every: NonZeroU64,
     csv: Option<PathBuf>,
@@ -327,6 +347,19 @@ impl Args {
     }
 }
 
+/// An `x,y` map cell for `--crossing-a` / `--crossing-b`.
+fn cell(raw: &str) -> Result<(u16, u16), String> {
+    let (x, y) = raw
+        .split_once(',')
+        .ok_or_else(|| format!("cell {raw} needs the form x,y"))?;
+    let parse = |part: &str| {
+        part.trim()
+            .parse::<u16>()
+            .map_err(|_| format!("cell {raw} needs the form x,y"))
+    };
+    Ok((parse(x)?, parse(y)?))
+}
+
 fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut args = Args {
         ra2_dir: std::env::var_os("RA2_DIR")
@@ -342,6 +375,9 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         types: ["E1", "E2", "MTNK", "HTNK"].map(String::from).to_vec(),
         order_spread: 30,
         return_at: None,
+        crossing_a: None,
+        crossing_b: None,
+        arrive_radius: 6,
         hash_every: 0,
         frame_hash_every: vera20k_core::sim::replay::PLAY_HASH_INTERVAL,
         csv: None,
@@ -380,7 +416,7 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
     };
     let mut march_flag = None;
     while let Some(flag) = argv.next() {
-        if ["--types", "--order-spread", "--return-at"].contains(&flag.as_str()) {
+        if flag == "--return-at" {
             march_flag.get_or_insert_with(|| flag.clone());
         }
         let mut value = || argv.next().ok_or(format!("{flag} needs a value"));
@@ -396,12 +432,13 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
             "--scenario" => {
                 args.scenario = match value()?.as_str() {
                     "march" => ScenarioKind::March,
+                    "crossing" => ScenarioKind::Crossing,
                     "match" => ScenarioKind::Match,
                     "skirmish" => ScenarioKind::Skirmish,
                     "battle" => ScenarioKind::Battle,
                     other => {
                         return Err(format!(
-                            "unknown scenario {other}: march, match, skirmish or battle"
+                            "unknown scenario {other}: march, crossing, match, skirmish or battle"
                         ));
                     }
                 }
@@ -420,6 +457,12 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
             "--types" => args.types = value()?.split(',').map(str::to_string).collect(),
             "--order-spread" => args.order_spread = number(value()?)?.max(1),
             "--return-at" => args.return_at = Some(number(value()?)?),
+            "--crossing-a" => args.crossing_a = Some(cell(&value()?)?),
+            "--crossing-b" => args.crossing_b = Some(cell(&value()?)?),
+            "--arrive-radius" => {
+                args.arrive_radius =
+                    u16::try_from(number(value()?)?).map_err(|_| "--arrive-radius is too large")?
+            }
             "--hash-every" => args.hash_every = number(value()?)?,
             "--frame-hash-every" => {
                 args.frame_hash_every = NonZeroU64::new(number(value()?)?)
@@ -610,8 +653,18 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         );
     }
     let marched = args.scenario == ScenarioKind::March;
-    if marched && args.computers.is_some() && args.isolation_report.is_none() {
+    let crossing = args.scenario == ScenarioKind::Crossing;
+    if (marched || crossing) && args.computers.is_some() && args.isolation_report.is_none() {
         return Err("--computers is a match, skirmish and battle option".to_string());
+    }
+    if crossing && (args.crossing_a.is_none() || args.crossing_b.is_none()) {
+        return Err("--scenario crossing needs --crossing-a x,y and --crossing-b x,y".into());
+    }
+    if !crossing && (args.crossing_a.is_some() || args.crossing_b.is_some()) {
+        return Err("--crossing-a and --crossing-b are crossing options".into());
+    }
+    if crossing && args.houses.is_some_and(|houses| houses != 2) {
+        return Err("the crossing seats exactly two houses".into());
     }
     if args.battle_audit && args.scenario != ScenarioKind::Battle {
         return Err("--battle-audit needs --scenario battle".into());
@@ -852,8 +905,208 @@ fn march(
     (spawned.len(), orders)
 }
 
+/// One crossing unit's watch: where it is going, whether it arrived, and
+/// since when it last changed cell.
+struct CrossUnit {
+    id: u64,
+    house: usize,
+    dest: (u16, u16),
+    arrived: Option<u64>,
+    dead: bool,
+    last_cell: (u16, u16),
+    last_move_tick: u64,
+}
+
+/// The crossing scenario: its orders and the arrival/stuck accounting.
+/// Observed every [`CROSSING_OBSERVE_EVERY`] ticks, outside the timed frame.
+struct Crossing {
+    orders: Vec<Vec<CommandEnvelope>>,
+    units: Vec<CrossUnit>,
+    arrive_radius2: i32,
+    completed_tick: Option<u64>,
+    stuck_unit_ticks: u64,
+    peak_stuck: usize,
+    final_stuck: usize,
+}
+
+/// Ticks in one cell, not arrived, before a crossing unit counts as stuck.
+const CROSSING_STUCK_TICKS: u64 = 300;
+const CROSSING_OBSERVE_EVERY: u64 = 10;
+
+impl Crossing {
+    fn observe(&mut self, runtime: &SimRuntime, tick: u64) {
+        if tick % CROSSING_OBSERVE_EVERY != 0 && self.completed_tick.is_some() {
+            return;
+        }
+        let positions: std::collections::HashMap<u64, (u16, u16)> =
+            sim_bench_audit::live_mobile(runtime)
+                .map(|(id, unit, _)| (id, (unit.position.rx(), unit.position.ry())))
+                .collect();
+        let mut stuck = 0usize;
+        for unit in &mut self.units {
+            if unit.arrived.is_some() || unit.dead {
+                continue;
+            }
+            let Some(&cell) = positions.get(&unit.id) else {
+                unit.dead = true;
+                continue;
+            };
+            if cell != unit.last_cell {
+                unit.last_cell = cell;
+                unit.last_move_tick = tick;
+            }
+            let dx = i32::from(cell.0) - i32::from(unit.dest.0);
+            let dy = i32::from(cell.1) - i32::from(unit.dest.1);
+            if dx * dx + dy * dy <= self.arrive_radius2 {
+                unit.arrived = Some(tick);
+            } else if tick.saturating_sub(unit.last_move_tick) >= CROSSING_STUCK_TICKS {
+                stuck += 1;
+            }
+        }
+        self.stuck_unit_ticks += stuck as u64 * CROSSING_OBSERVE_EVERY;
+        self.peak_stuck = self.peak_stuck.max(stuck);
+        self.final_stuck = stuck;
+        if self.completed_tick.is_none()
+            && self
+                .units
+                .iter()
+                .all(|unit| unit.arrived.is_some() || unit.dead)
+        {
+            self.completed_tick = Some(tick);
+        }
+    }
+
+    fn progress(&self) -> String {
+        let arrived = self
+            .units
+            .iter()
+            .filter(|unit| unit.arrived.is_some())
+            .count();
+        let arrived_a = self
+            .units
+            .iter()
+            .filter(|unit| unit.house == 0 && unit.arrived.is_some())
+            .count();
+        let arrived_b = arrived - arrived_a;
+        format!(
+            "crossing arrived={arrived}/{} (a={arrived_a} b={arrived_b}) stuck={} peak_stuck={}",
+            self.units.len(),
+            self.final_stuck,
+            self.peak_stuck,
+        )
+    }
+
+    fn report(&self) -> String {
+        let arrived = self
+            .units
+            .iter()
+            .filter(|unit| unit.arrived.is_some())
+            .count();
+        let dead = self.units.iter().filter(|unit| unit.dead).count();
+        let completed = self
+            .completed_tick
+            .map_or_else(|| "none".to_string(), |tick| tick.to_string());
+        format!(
+            "crossing spawned={} arrived={arrived} dead={dead} completed_tick={completed} \
+             stuck_unit_ticks={} peak_stuck={} final_stuck={}",
+            self.units.len(),
+            self.stuck_unit_ticks,
+            self.peak_stuck,
+            self.final_stuck,
+        )
+    }
+}
+
+/// The crossing scenario's two houses and armies, and every frame's commands.
+fn crossing(scenario: &mut HeadlessScenario, args: &Args) -> Result<(usize, Crossing), String> {
+    let centres = [
+        args.crossing_a.expect("validated"),
+        args.crossing_b.expect("validated"),
+    ];
+    let owners: Vec<String> = (0..2).map(|i| format!("Bench{i:02}")).collect();
+    let owner_ids: Vec<InternedId> = owners
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let countries = &sim_bench_match::HUMAN_COUNTRIES;
+            let id = scenario.add_human_house(name, countries[index % countries.len()]);
+            scenario.runtime.simulation.make_house_multiplay_passive(id);
+            id
+        })
+        .collect();
+    let grid = scenario.map.header.cell_grid();
+    let runtime = &mut scenario.runtime;
+    let cells = map_cells(runtime);
+    for centre in centres {
+        // Live cells sit on one parity of the diamond, so accept a centre
+        // with live terrain within a few cells rather than an exact hit.
+        let near_live = cells.iter().any(|&(rx, ry)| {
+            (i32::from(rx) - i32::from(centre.0)).abs() <= 3
+                && (i32::from(ry) - i32::from(centre.1)).abs() <= 3
+        });
+        if !near_live {
+            return Err(format!(
+                "crossing centre {},{} is outside the map's live terrain",
+                centre.0, centre.1
+            ));
+        }
+    }
+    let spawned = spawn_armies(runtime, args, &owners, &centres);
+    runtime
+        .simulation
+        .resolve_type_handles(&runtime.resources.rules);
+    let first_tick = runtime.simulation.session().tick() + 1;
+    let mut orders: Vec<Vec<CommandEnvelope>> = Vec::new();
+    let mut units = Vec::with_capacity(spawned.len());
+    for (index, unit) in spawned.iter().enumerate() {
+        let target_home = centres[1 - unit.house];
+        let dest = sim_bench_match::offset_cell(target_home, unit.offset, grid);
+        let slot = index as u64 % args.order_spread;
+        if orders.len() <= slot as usize {
+            orders.resize(slot as usize + 1, Vec::new());
+        }
+        orders[slot as usize].push(CommandEnvelope::new(
+            owner_ids[unit.house],
+            first_tick + slot,
+            Command::Move {
+                entity_id: unit.id,
+                target_rx: dest.0,
+                target_ry: dest.1,
+            },
+        ));
+        units.push(CrossUnit {
+            id: unit.id,
+            house: unit.house,
+            dest,
+            arrived: None,
+            dead: false,
+            last_cell: (
+                (i32::from(centres[unit.house].0) + unit.offset.0).clamp(0, i32::from(u16::MAX))
+                    as u16,
+                (i32::from(centres[unit.house].1) + unit.offset.1).clamp(0, i32::from(u16::MAX))
+                    as u16,
+            ),
+            last_move_tick: 0,
+        });
+    }
+    let radius = i32::from(args.arrive_radius);
+    Ok((
+        spawned.len(),
+        Crossing {
+            orders,
+            units,
+            arrive_radius2: radius * radius,
+            completed_tick: None,
+            stuck_unit_ticks: 0,
+            peak_stuck: 0,
+            final_stuck: 0,
+        },
+    ))
+}
+
 enum Plan {
     March(Vec<Vec<CommandEnvelope>>),
+    Crossing(Box<Crossing>),
     Match(MatchScenario),
     Skirmish,
     Battle(Battle),
@@ -1388,6 +1641,11 @@ impl Frames for Bench<'_> {
     fn commands(&mut self, tick: u64) -> Vec<CommandEnvelope> {
         match &mut *self.plan {
             Plan::March(orders) => orders.get(tick as usize).cloned().unwrap_or_default(),
+            Plan::Crossing(crossing) => crossing
+                .orders
+                .get(tick as usize)
+                .cloned()
+                .unwrap_or_default(),
             Plan::Match(script) => script.orders(self.runtime, tick),
             Plan::Skirmish | Plan::Battle(_) => Vec::new(),
         }
@@ -1434,6 +1692,9 @@ impl Frames for Bench<'_> {
         {
             audit.observe(self.runtime, tick + 1);
         }
+        if let Plan::Crossing(crossing) = &mut *self.plan {
+            crossing.observe(self.runtime, tick + 1);
+        }
         if let Some(pass) = self.runtime.simulation.path_batch_stats() {
             self.paths.add(pass);
         }
@@ -1448,6 +1709,7 @@ impl Frames for Bench<'_> {
         let progress = match &mut *self.plan {
             Plan::Match(script) => script.progress(self.runtime),
             Plan::Battle(battle) => battle.progress(self.runtime, tick + 1),
+            Plan::Crossing(crossing) => crossing.progress(),
             _ => format!("live_objects={}", self.runtime.simulation.entities().len()),
         };
         println!(
@@ -1630,10 +1892,11 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
             eprintln!("{error}");
             eprintln!(
                 "usage: sim-bench [--ra2-dir <retail path>] [--map Death.mmx] \
-                 [--scenario march|match|skirmish|battle] [--seed S] [--units 20000] [--houses N] \
+                 [--scenario march|crossing|match|skirmish|battle] [--seed S] [--units 20000] [--houses N] \
                  [--computers N (match, skirmish, battle; default the map's most, at most 119)] \
                  [--ticks 300 (match: 1800, skirmish: 9000, battle: 3000)] \
                  [--types E1,E2,MTNK,HTNK] [--order-spread 30] [--return-at T] (march) \
+                 [--crossing-a x,y --crossing-b x,y [--arrive-radius 6]] (crossing) \
                  [--hash-every N] [--frame-hash-every 15] [--csv <path>] [--serial-paths] [--serial-scans] \
                  [--shared-stream] [--frame-profile] [--lan] [--watchers N (skirmish)] \
                  [--original-ai 1,2 (skirmish)] [--previous-vera 2 (skirmish)] [--legacy-commander 2 (skirmish)] \
@@ -1661,7 +1924,7 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
         return sim_bench_isolation::run(&args);
     }
     let computers = match args.scenario {
-        ScenarioKind::March => 0,
+        ScenarioKind::March | ScenarioKind::Crossing => 0,
         ScenarioKind::Match | ScenarioKind::Skirmish | ScenarioKind::Battle => {
             seated_computers(&args)?
         }
@@ -1707,7 +1970,9 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
     let load_started = Instant::now();
     let mut bots = None;
     let mut scenario = match args.scenario {
-        ScenarioKind::March => headless_scenario::load(&args.ra2_dir, &args.map, args.seed)?,
+        ScenarioKind::March | ScenarioKind::Crossing => {
+            headless_scenario::load(&args.ra2_dir, &args.map, args.seed)?
+        }
         ScenarioKind::Match => {
             let computers = computers.min(args.houses.unwrap_or(usize::MAX));
             headless_scenario::load_session(
@@ -1761,6 +2026,11 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
             let ticks = args.ticks.map_or(300, NonZeroU64::get);
             (houses, spawned, Plan::March(orders), ticks)
         }
+        ScenarioKind::Crossing => {
+            let (spawned, crossing) = crossing(&mut scenario, &args)?;
+            let ticks = args.ticks.map_or(3600, NonZeroU64::get);
+            (2, spawned, Plan::Crossing(Box::new(crossing)), ticks)
+        }
         ScenarioKind::Match => {
             let script = MatchScenario::setup(&mut scenario, args.houses, args.units)?;
             let ticks = args.ticks.map_or(sim_bench_match::TICKS, NonZeroU64::get);
@@ -1801,13 +2071,13 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
     // The steady window leaves out the march's spread first orders and the
     // match's launch and first contacts.
     let warmup = match plan {
-        Plan::March(_) => args.order_spread,
+        Plan::March(_) | Plan::Crossing(_) => args.order_spread,
         Plan::Match(_) => sim_bench_match::WARMUP,
         Plan::Skirmish => 0,
         Plan::Battle(_) => BATTLE_WARMUP,
     };
     let computers = match &plan {
-        Plan::March(_) => 0,
+        Plan::March(_) | Plan::Crossing(_) => 0,
         Plan::Match(script) => script.computers(),
         Plan::Skirmish | Plan::Battle(_) => computers,
     };
@@ -1914,6 +2184,9 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
     #[cfg(feature = "telemetry")]
     if args.frame_profile {
         print_frame_profile(runtime);
+    }
+    if let Plan::Crossing(crossing) = &plan {
+        println!("{}", crossing.report());
     }
     println!("live_objects start={live_at_start} end={live_at_end}");
     // Whether the game's data turned Ares on (`RuleSet::ares`).
