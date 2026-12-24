@@ -1271,6 +1271,11 @@ pub struct Simulation {
     /// Batched path searches (`movement::path_batch`); `None`
     /// searches in native order. Its registrations wait across a save.
     pub(crate) path_batch: Option<crate::sim::movement::path_batch::PathBatch>,
+    /// IronMarshal congestion pricing (opt-in, default off): the density
+    /// snapshot A* prices routes against. Never saved or hashed; the
+    /// host (sim-bench `--congestion`) turns it on per run.
+    #[serde(skip)]
+    pub(crate) congestion: Option<crate::sim::pathfinding::CongestionState>,
     /// Idle objects sleep (`idle_sleep`). A runtime setting: never saved or
     /// hashed, and no result depends on it.
     #[serde(skip)]

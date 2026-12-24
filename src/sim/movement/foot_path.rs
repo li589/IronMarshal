@@ -1471,6 +1471,7 @@ pub(super) fn foot_core_search(
         terrain: resolved_terrain,
         rules,
         facts,
+        congestion,
         ..
     } = live;
     let id = request.entity_id;
@@ -1577,6 +1578,7 @@ pub(super) fn foot_core_search(
             resolved_terrain,
             playfield_bounds,
             blocker_neighbor_counts: Some(counts),
+            congestion,
         },
         &entry,
         foot_search_allows_hierarchy(

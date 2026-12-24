@@ -87,12 +87,15 @@ pub struct EntryReadContext<'a> {
     /// A path search's kept cell and blocker facts ([`EntryFacts`]); `None`
     /// reads the world at each ask.
     pub(in crate::sim) facts: Option<&'a EntryFacts>,
+    /// IronMarshal congestion pricing snapshot, when the opt-in mode is
+    /// on; `None` (the default) is upstream behaviour.
+    pub(in crate::sim) congestion: Option<&'a crate::sim::pathfinding::CongestionField>,
 }
 
 impl Simulation {
     /// Lend the same immutable map and object data to all cell-entry queries.
     pub fn entry_reads<'a>(&'a self, rules: &'a RuleSet) -> EntryReadContext<'a> {
-        entry_reads(
+        let mut reads = entry_reads(
             self.playfield_bounds(),
             self.object_placement_scope_depth(),
             &self.substrate.occupancy,
@@ -111,7 +114,9 @@ impl Simulation {
             self.map.overlay_grid.as_ref(),
             &self.ares_firestorm,
             rules,
-        )
+        );
+        reads.congestion = self.congestion_field();
+        reads
     }
 }
 
@@ -157,6 +162,7 @@ pub fn entry_reads<'a>(
         ares_firestorm,
         rules,
         facts: None,
+        congestion: None,
     }
 }
 

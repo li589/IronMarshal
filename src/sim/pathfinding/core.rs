@@ -312,6 +312,117 @@ impl SearchMarkerOverlay {
     }
 }
 
+/// IronMarshal congestion density field (opt-in; see
+/// `docs/ironmarshal/BENCH.md`): a snapshot of how crowded each cell's
+/// neighbourhood is, priced into A* edge costs so routes spread around
+/// jams instead of piling into them. Each live mobile ground unit stamps
+/// a 5x5 kernel (Chebyshev distance 0/1/2 weighs 4/2/1); entering a cell
+/// costs an extra `alpha * min(density, 16) / 4`, with
+/// `alpha = alpha_quarters / 4`. The extra is an exact multiple of 1/16,
+/// so binary32 edge costs stay exact and searches deterministic. It
+/// prices routes only: admission is unchanged, an occupied cell is still
+/// not enterable. Absent (`None` in [`AStarOptions`]) is the upstream
+/// behaviour, bit for bit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CongestionField {
+    width: u16,
+    height: u16,
+    alpha_quarters: u8,
+    density: Vec<u8>,
+}
+
+impl CongestionField {
+    pub fn new(width: u16, height: u16, alpha_quarters: u8) -> Self {
+        Self {
+            width,
+            height,
+            alpha_quarters,
+            density: vec![0; usize::from(width) * usize::from(height)],
+        }
+    }
+
+    /// Stamp one unit at `cell` with the 5x5 kernel.
+    pub fn stamp(&mut self, cell: (u16, u16)) {
+        for dy in -2i32..=2 {
+            for dx in -2i32..=2 {
+                let (x, y) = (i32::from(cell.0) + dx, i32::from(cell.1) + dy);
+                if x < 0 || y < 0 || x >= i32::from(self.width) || y >= i32::from(self.height) {
+                    continue;
+                }
+                let weight = match dx.abs().max(dy.abs()) {
+                    0 => 4,
+                    1 => 2,
+                    _ => 1,
+                };
+                let index = y as usize * usize::from(self.width) + x as usize;
+                self.density[index] = self.density[index].saturating_add(weight);
+            }
+        }
+    }
+
+    /// The extra edge cost of entering `cell`.
+    #[inline]
+    pub fn edge_extra(&self, cell: (u16, u16)) -> f32 {
+        if cell.0 >= self.width || cell.1 >= self.height {
+            return 0.0;
+        }
+        let density =
+            self.density[usize::from(cell.1) * usize::from(self.width) + usize::from(cell.0)];
+        f32::from(self.alpha_quarters) * f32::from(density.min(16)) / 16.0
+    }
+}
+
+/// The opt-in congestion mode's state: the chosen alpha and the latest
+/// density snapshot, rebuilt when the simulation tick moves on. Held by
+/// the simulation, never serialized or hashed; a save/load starts with
+/// the mode off unless the host turns it on again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CongestionState {
+    alpha_quarters: u8,
+    built_tick: Option<u64>,
+    field: Option<CongestionField>,
+}
+
+impl CongestionState {
+    pub fn new(alpha_quarters: u8) -> Self {
+        Self {
+            alpha_quarters,
+            built_tick: None,
+            field: None,
+        }
+    }
+
+    pub fn alpha_quarters(&self) -> u8 {
+        self.alpha_quarters
+    }
+
+    /// The current snapshot, if one has been built.
+    pub fn field(&self) -> Option<&CongestionField> {
+        self.field.as_ref()
+    }
+
+    /// Whether the snapshot is missing or from an earlier tick.
+    pub fn stale(&self, tick: u64) -> bool {
+        self.built_tick != Some(tick)
+    }
+
+    /// Replace the snapshot with one stamped from `cells` at `tick`.
+    pub fn rebuild(
+        &mut self,
+        tick: u64,
+        width: u16,
+        height: u16,
+        cells: impl Iterator<Item = (u16, u16)>,
+    ) {
+        let mut field = CongestionField::new(width, height, self.alpha_quarters);
+        for cell in cells {
+            field.stamp(cell);
+        }
+        self.field = Some(field);
+        self.built_tick = Some(tick);
+    }
+}
+
 /// The chosen zone corridor and the graph that gives each cell its zone.
 #[derive(Debug, Clone, Copy)]
 pub struct HierarchyGate<'a> {
@@ -811,6 +922,8 @@ pub struct AStarOptions<'a> {
     pub hierarchy_gate: Option<HierarchyGate<'a>>,
     /// The map's cells, for the allocated-Cell test and Tube edges.
     pub resolved_terrain: Option<&'a ResolvedTerrainGrid>,
+    /// IronMarshal congestion pricing; `None` is upstream behaviour.
+    pub congestion: Option<&'a CongestionField>,
 }
 
 impl<'a> AStarOptions<'a> {
@@ -823,6 +936,7 @@ impl<'a> AStarOptions<'a> {
             urgency: 0,
             hierarchy_gate: None,
             resolved_terrain: None,
+            congestion: None,
         }
     }
 }
@@ -1164,6 +1278,7 @@ pub fn astar_search(
         options.urgency,
         options.hierarchy_gate,
         options.resolved_terrain,
+        options.congestion,
         None,
     )
 }
@@ -1187,6 +1302,7 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
     urgency_opt: u8,
     hierarchy_gate: Option<HierarchyGate<'_>>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
+    congestion: Option<&CongestionField>,
     mut progress: Option<&mut RouteProgress>,
 ) -> Result<Vec<LayeredPathStep>, PathSearchFailure> {
     // AStar_main_loop (0x00429AA1..0x00429AEB) refuses a null endpoint
@@ -1303,6 +1419,7 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                 urgency,
                 hierarchy_gate,
                 resolved_terrain,
+                congestion,
                 train,
                 progress.as_deref_mut(),
                 &mut expanded,
@@ -1325,6 +1442,7 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
                 urgency,
                 hierarchy_gate,
                 resolved_terrain,
+                congestion,
                 train,
                 progress.as_deref_mut(),
                 &mut expanded,
@@ -1355,6 +1473,7 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
     urgency: u8,
     hierarchy_gate: Option<HierarchyGate<'_>>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
+    congestion: Option<&CongestionField>,
     train: Option<TrainSearchPose>,
     mut progress: Option<&mut RouteProgress>,
     expanded: &mut u32,
@@ -1584,7 +1703,8 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
             break 'search current;
         }
         if WIDEN
-            && let Some(plan) = refine.take_if(|plan| plan.reached_at(&current, c_idx, flat_gate_zones))
+            && let Some(plan) =
+                refine.take_if(|plan| plan.reached_at(&current, c_idx, flat_gate_zones))
         {
             let path = reconstruct(ground, bridge, current);
             if plan.advances(&path) {
@@ -1740,8 +1860,7 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
             let cost_class = if interior && (FLAT || dir_index < 8) {
                 use crate::map::cell_index::NativeCellIdentity::Real;
                 debug_assert_eq!(
-                    resolved_terrain
-                        .and_then(|t| t.native_fixed_cell_index(nx as i16, ny as i16)),
+                    resolved_terrain.and_then(|t| t.native_fixed_cell_index(nx as i16, ny as i16)),
                     Some(n_idx),
                     "interior compass neighbor index matches regular grid"
                 );
@@ -1822,7 +1941,11 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
                             .is_some_and(|prev| prev + n_idx != 2 * c_idx),
                     "packed incoming direction turn check diverged"
                 );
-                if cost_class == 0 && marker_overlay.is_none() && !has_modifiers {
+                if cost_class == 0
+                    && marker_overlay.is_none()
+                    && !has_modifiers
+                    && congestion.is_none()
+                {
                     if turn {
                         unit_turn_edges[dir_index]
                     } else {
@@ -1852,7 +1975,8 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
                         && urgency == 2
                         && corridor::distance(start, (nx, ny)) > 2
                         && nearby_slot();
-                    let deck = !FLAT && (on_bridge || neighbor_use_bridge) && bridge_guide.is_some();
+                    let deck =
+                        !FLAT && (on_bridge || neighbor_use_bridge) && bridge_guide.is_some();
                     let queued = cost_class == 2
                         && (deck
                             || in_step
@@ -1946,6 +2070,9 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
                         let (lane_cost, estimate) = passage.approach((nx, ny));
                         via = estimate;
                         edge += lane_cost as f32;
+                    }
+                    if let Some(field) = congestion {
+                        edge += field.edge_extra((nx, ny));
                     }
                     edge
                 }
@@ -2938,6 +3065,7 @@ pub fn find_layered_path_marker_with<E: SearchFootEntry + ?Sized>(
     marker_overlay: Option<&SearchMarkerOverlay>,
     urgency: u8,
     foot_entry: &E,
+    congestion: Option<&CongestionField>,
 ) -> Result<Vec<LayeredPathStep>, PathSearchFailure> {
     if !matches!(start_layer, MovementLayer::Ground | MovementLayer::Bridge) {
         return Err(PathSearchFailure::CellSearchExhausted);
@@ -2953,6 +3081,7 @@ pub fn find_layered_path_marker_with<E: SearchFootEntry + ?Sized>(
         urgency,
         hierarchy_gate,
         resolved_terrain,
+        congestion,
         progress,
     )
 }
@@ -2978,6 +3107,7 @@ pub fn find_layered_path_marker(
         marker_overlay,
         facts.urgency,
         facts.foot_entry,
+        None,
     )
 }
 

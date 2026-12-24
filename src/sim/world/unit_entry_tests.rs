@@ -69,6 +69,7 @@ fn a_closed_gate_asks_its_own_house_about_the_mover() {
             ares_firestorm: &sim.ares_firestorm,
             rules: &rules,
             facts: None,
+            congestion: None,
         };
         let args = InfantryEntryArgs {
             direction: -1,
@@ -281,6 +282,7 @@ fn unit_post_walk_tail_matches_original_crush_controls() {
             ares_firestorm: &sim.ares_firestorm,
             rules: &rules,
             facts: None,
+            congestion: None,
         };
         let mover = EntryMover::new(
             &live,
