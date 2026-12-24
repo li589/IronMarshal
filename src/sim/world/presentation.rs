@@ -146,6 +146,7 @@ impl Simulation {
                 ext_driver: self.ext_driver.clone(),
                 expiry_listeners: super::expiry_listeners::ExpiryListeners::detached(),
                 path_batch: None,
+                congestion: None,
                 idle_sleep: self.idle_sleep.clone(),
                 scan_batch: None,
                 effect_anims: self.effect_anims.clone(),

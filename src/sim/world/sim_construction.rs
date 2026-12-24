@@ -292,6 +292,7 @@ impl Simulation {
             ext_driver: Default::default(),
             expiry_listeners: Default::default(),
             path_batch: None,
+            congestion: None,
             idle_sleep: Default::default(),
             scan_batch: None,
             effect_anims: Default::default(),

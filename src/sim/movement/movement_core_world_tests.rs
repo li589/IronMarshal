@@ -282,6 +282,7 @@ fn a_ship_goal_under_a_deck_is_answered_by_the_cell_astar() {
             resolved_terrain: None,
             playfield_bounds: None,
             blocker_neighbor_counts: Some(counts.view(None)),
+            congestion: None,
         },
         &witness,
         true,

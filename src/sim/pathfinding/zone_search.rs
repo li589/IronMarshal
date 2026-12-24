@@ -96,7 +96,9 @@ use super::zone_hierarchy::{
     ZonePrecheckResult, ZonePrecheckThreat, zone_precheck,
 };
 use super::zone_map::{ZoneGrid, ZoneId};
-use super::{HierarchyGate, LayeredPathStep, PathGrid, find_layered_path_marker_with};
+use super::{
+    CongestionField, HierarchyGate, LayeredPathStep, PathGrid, find_layered_path_marker_with,
+};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::tube_facts::TubeSource;
 use crate::rules::locomotor_type::MovementZone;
@@ -461,6 +463,7 @@ pub fn find_layered_path_zoned_marker_detailed(
         allow_zone_hierarchy,
         playfield_bounds,
         None,
+        None,
     )
 }
 
@@ -484,6 +487,7 @@ pub fn find_layered_path_zoned_marker_detailed_with<E: super::SearchFootEntry + 
     allow_zone_hierarchy: bool,
     playfield_bounds: Option<PlayfieldBounds>,
     threat_memo: Option<&ThreatPrecheckMemo>,
+    congestion: Option<&CongestionField>,
 ) -> Result<Vec<LayeredPathStep>, PathSearchFailure> {
     // AStar_pathfind_search 0x0042CACC..0x0042CAEC bypasses the
     // hierarchy for trains, an unset Techno+0x3D5 byte or a Foot that may
@@ -514,6 +518,7 @@ pub fn find_layered_path_zoned_marker_detailed_with<E: super::SearchFootEntry + 
         blocker_neighbor_counts,
         playfield_bounds,
         threat_memo,
+        congestion,
     )
 }
 
@@ -568,6 +573,7 @@ pub fn find_layered_path_after_entry(
         blocker_neighbor_counts,
         playfield_bounds,
         None,
+        None,
     )
 }
 
@@ -591,6 +597,7 @@ fn find_layered_path_after_entry_with<E: super::SearchFootEntry + ?Sized>(
     blocker_neighbor_counts: Option<BlockerView<'_>>,
     playfield_bounds: Option<PlayfieldBounds>,
     threat_memo: Option<&ThreatPrecheckMemo>,
+    congestion: Option<&CongestionField>,
 ) -> Result<Vec<LayeredPathStep>, PathSearchFailure> {
     let layer = |bridge: bool| {
         if bridge {
@@ -638,6 +645,7 @@ fn find_layered_path_after_entry_with<E: super::SearchFootEntry + ?Sized>(
             marker_overlay,
             urgency,
             foot_entry,
+            congestion,
         )
     };
     let Some((precheck, mut corridor)) = admitted else {
@@ -656,6 +664,7 @@ fn find_layered_path_after_entry_with<E: super::SearchFootEntry + ?Sized>(
             urgency,
             Some(corridor.gate().0),
             resolved_terrain,
+            congestion,
             None,
         );
     }

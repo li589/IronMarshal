@@ -290,6 +290,9 @@ struct Args {
     frame_hash_every: NonZeroU64,
     csv: Option<PathBuf>,
     serial_paths: bool,
+    /// `--congestion alpha`: IronMarshal congestion pricing, alpha in
+    /// quarters (stored x4); `None` is upstream behaviour.
+    congestion: Option<u8>,
     serial_scans: bool,
     shared_stream: bool,
     no_sleep: bool,
@@ -382,6 +385,7 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         frame_hash_every: vera20k_core::sim::replay::PLAY_HASH_INTERVAL,
         csv: None,
         serial_paths: false,
+        congestion: None,
         serial_scans: false,
         shared_stream: false,
         no_sleep: false,
@@ -470,6 +474,16 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
             }
             "--csv" => args.csv = Some(PathBuf::from(value()?)),
             "--serial-paths" => args.serial_paths = true,
+            "--congestion" => {
+                let alpha: f64 = value()?
+                    .parse()
+                    .map_err(|_| "--congestion needs an alpha like 0.5")?;
+                let quarters = (alpha * 4.0).round();
+                if !(0.0..=255.0).contains(&quarters) || (quarters / 4.0 - alpha).abs() > 1e-9 {
+                    return Err("--congestion alpha must be a multiple of 0.25".into());
+                }
+                args.congestion = Some(quarters as u8);
+            }
             "--frame-profile" => args.frame_profile = true,
             "--lan" => args.lan = true,
             "--watchers" => args.watchers = number(value()?)? as usize,
@@ -1028,10 +1042,7 @@ fn bridge_clusters(runtime: &SimRuntime) -> Vec<String> {
         return Vec::new();
     };
     let (width, height) = (grid.width(), grid.height());
-    let structural = |x: u16, y: u16| {
-        grid.cell(x, y)
-            .is_some_and(|cell| cell.bridge_walkable)
-    };
+    let structural = |x: u16, y: u16| grid.cell(x, y).is_some_and(|cell| cell.bridge_walkable);
     let mut seen = vec![false; usize::from(width) * usize::from(height)];
     let mut clusters: Vec<(usize, (u16, u16, u16, u16))> = Vec::new();
     for y in 0..height {
@@ -1956,7 +1967,7 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
                  [--ticks 300 (match: 1800, skirmish: 9000, battle: 3000)] \
                  [--types E1,E2,MTNK,HTNK] [--order-spread 30] [--return-at T] (march) \
                  [--crossing-a x,y --crossing-b x,y [--arrive-radius 6]] (crossing) \
-                 [--hash-every N] [--frame-hash-every 15] [--csv <path>] [--serial-paths] [--serial-scans] \
+                 [--hash-every N] [--frame-hash-every 15] [--csv <path>] [--serial-paths] [--serial-scans] [--congestion alpha] \
                  [--shared-stream] [--frame-profile] [--lan] [--watchers N (skirmish)] \
                  [--original-ai 1,2 (skirmish)] [--previous-vera 2 (skirmish)] [--legacy-commander 2 (skirmish)] \
                  [--income-cut 1:10 (skirmish)] [--seat-vera-ai-ini 2:<path> (skirmish)] \
@@ -2055,6 +2066,13 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
     };
     if !args.serial_paths {
         scenario.runtime.simulation.batch_path_searches();
+    }
+    if let Some(alpha_quarters) = args.congestion {
+        scenario
+            .runtime
+            .simulation
+            .set_congestion(Some(alpha_quarters));
+        println!("congestion alpha={}", f64::from(alpha_quarters) / 4.0);
     }
     if !args.serial_scans {
         scenario.runtime.simulation.batch_target_scans();

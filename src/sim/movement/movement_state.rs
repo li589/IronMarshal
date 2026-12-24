@@ -13,4 +13,6 @@ pub struct PathfindingContext<'a> {
     pub resolved_terrain: Option<&'a ResolvedTerrainGrid>,
     pub playfield_bounds: Option<PlayfieldBounds>,
     pub blocker_neighbor_counts: Option<crate::sim::pathfinding::BlockerView<'a>>,
+    /// IronMarshal congestion pricing snapshot; `None` is upstream.
+    pub congestion: Option<&'a crate::sim::pathfinding::CongestionField>,
 }

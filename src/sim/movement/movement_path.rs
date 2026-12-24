@@ -95,6 +95,7 @@ pub fn find_move_path_with<E: crate::sim::pathfinding::SearchFootEntry + ?Sized>
         allow_zone_hierarchy,
         ctx.playfield_bounds,
         threat_memo,
+        ctx.congestion,
     )
     .map_err(MovePathFailure::Search)?;
     log::trace!(
@@ -158,6 +159,7 @@ mod tests {
                 resolved_terrain: Some(&terrain),
                 playfield_bounds: None,
                 blocker_neighbor_counts: None,
+                congestion: None,
             },
             (29, 11),
             MovementLayer::Ground,
@@ -209,6 +211,7 @@ mod tests {
                 resolved_terrain: None,
                 playfield_bounds: None,
                 blocker_neighbor_counts: None,
+                congestion: None,
             },
             (0, 0),
             MovementLayer::Ground,
@@ -230,6 +233,7 @@ mod tests {
                 resolved_terrain: None,
                 playfield_bounds: None,
                 blocker_neighbor_counts: None,
+                congestion: None,
             },
             (0, 0),
             MovementLayer::Bridge,

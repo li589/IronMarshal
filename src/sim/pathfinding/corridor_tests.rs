@@ -30,6 +30,7 @@ fn search(
         Some(gate),
         None,
         None,
+        None,
     )
 }
 fn route(
@@ -106,6 +107,7 @@ fn drivers_can_continue_straight_across_a_bending_zone() {
             None,
             2,
             Some(gate),
+            None,
             None,
             None,
         )
@@ -1005,6 +1007,7 @@ fn a_tube_is_offered_once_even_when_its_entrance_is_on_the_boundary() {
         0,
         Some(gate),
         Some(&terrain),
+        None,
         None,
     )
     .unwrap();

@@ -287,6 +287,50 @@ impl Simulation {
         self.prepare_actor_pass(rules, overlay_registry, None, &mut plans);
     }
 
+    /// Turn IronMarshal congestion pricing on (`alpha_quarters` = alpha
+    /// x 4, so 2 is alpha 0.5) or off (`None`, the default and upstream
+    /// behaviour). The density snapshot rebuilds once per tick in
+    /// [`Self::prepare_actor_pass`].
+    pub fn set_congestion(&mut self, alpha_quarters: Option<u8>) {
+        self.congestion = alpha_quarters
+            .filter(|&alpha| alpha > 0)
+            .map(crate::sim::pathfinding::CongestionState::new);
+    }
+
+    /// The current congestion snapshot, when the mode is on and a tick
+    /// has built one.
+    pub(crate) fn congestion_field(&self) -> Option<&crate::sim::pathfinding::CongestionField> {
+        self.congestion.as_ref().and_then(|state| state.field())
+    }
+
+    /// Rebuild the congestion snapshot for this tick, when on and stale:
+    /// every live mobile ground unit stamps its cell's neighbourhood.
+    fn refresh_congestion_field(&mut self) {
+        let tick = self.session.tick();
+        let Some(state) = &mut self.congestion else {
+            return;
+        };
+        if !state.stale(tick) {
+            return;
+        }
+        let Some(grid) = self.map.path_grid.as_deref() else {
+            return;
+        };
+        let (width, height) = (grid.width(), grid.height());
+        let cells: Vec<(u16, u16)> = self
+            .substrate
+            .entities
+            .iter_with_hot()
+            .filter(|(_, actor, hot)| {
+                actor.category().is_foot()
+                    && actor.locomotor.is_some()
+                    && hot.status().reachable_in_cell_list(hot.is_alive())
+            })
+            .map(|(_, actor, _)| (actor.position.rx(), actor.position.ry()))
+            .collect();
+        state.rebuild(tick, width, height, cells.into_iter());
+    }
+
     pub(super) fn prepare_actor_pass(
         &mut self,
         rules: &RuleSet,
@@ -298,6 +342,7 @@ impl Simulation {
         self.substrate
             .logic
             .sync_entity_slots(entities.slot_layout_version(), |id| entities.slot_of(id));
+        self.refresh_congestion_field();
         let scan_enabled = self.scan_batch.is_some() && self.map.resolved_terrain.is_some();
         let path_area =
             crate::sim::frame_profile::area(crate::sim::frame_profile::phase::PATHFINDING);
