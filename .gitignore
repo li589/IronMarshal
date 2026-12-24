@@ -65,6 +65,7 @@ Thumbs.db
 /infodocs/
 
 /docs/*
+!/docs/ironmarshal/
 !/docs/en/
 !/docs/_config.yml
 !/docs/index.md
