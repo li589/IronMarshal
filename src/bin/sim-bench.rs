@@ -1018,6 +1018,62 @@ impl Crossing {
 }
 
 /// The crossing scenario's two houses and armies, and every frame's commands.
+
+/// The map's structural-bridge clusters (connected components of
+/// bridge-structural cells), largest first, as `cells bounds` lines.
+/// Printed by the crossing scenario so a bridge's ends can be picked as
+/// `--crossing-a` / `--crossing-b` without opening the map editor.
+fn bridge_clusters(runtime: &SimRuntime) -> Vec<String> {
+    let Some(grid) = runtime.simulation.path_grid() else {
+        return Vec::new();
+    };
+    let (width, height) = (grid.width(), grid.height());
+    let structural = |x: u16, y: u16| {
+        grid.cell(x, y)
+            .is_some_and(|cell| cell.bridge_walkable)
+    };
+    let mut seen = vec![false; usize::from(width) * usize::from(height)];
+    let mut clusters: Vec<(usize, (u16, u16, u16, u16))> = Vec::new();
+    for y in 0..height {
+        for x in 0..width {
+            let index = usize::from(y) * usize::from(width) + usize::from(x);
+            if seen[index] || !structural(x, y) {
+                continue;
+            }
+            let mut stack = vec![(x, y)];
+            seen[index] = true;
+            let (mut count, mut bounds) = (0usize, (x, y, x, y));
+            while let Some((cx, cy)) = stack.pop() {
+                count += 1;
+                bounds.0 = bounds.0.min(cx);
+                bounds.1 = bounds.1.min(cy);
+                bounds.2 = bounds.2.max(cx);
+                bounds.3 = bounds.3.max(cy);
+                for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+                    let (nx, ny) = (i32::from(cx) + dx, i32::from(cy) + dy);
+                    if nx < 0 || ny < 0 || nx >= i32::from(width) || ny >= i32::from(height) {
+                        continue;
+                    }
+                    let (nx, ny) = (nx as u16, ny as u16);
+                    let nindex = usize::from(ny) * usize::from(width) + usize::from(nx);
+                    if !seen[nindex] && structural(nx, ny) {
+                        seen[nindex] = true;
+                        stack.push((nx, ny));
+                    }
+                }
+            }
+            clusters.push((count, bounds));
+        }
+    }
+    clusters.sort_by(|a, b| b.0.cmp(&a.0));
+    clusters
+        .iter()
+        .map(|(count, (x0, y0, x1, y1))| {
+            format!("bridge_cluster cells={count} bounds={x0},{y0}..{x1},{y1}")
+        })
+        .collect()
+}
+
 fn crossing(scenario: &mut HeadlessScenario, args: &Args) -> Result<(usize, Crossing), String> {
     let centres = [
         args.crossing_a.expect("validated"),
@@ -1034,6 +1090,9 @@ fn crossing(scenario: &mut HeadlessScenario, args: &Args) -> Result<(usize, Cros
             id
         })
         .collect();
+    for line in bridge_clusters(&scenario.runtime) {
+        println!("{line}");
+    }
     let grid = scenario.map.header.cell_grid();
     let runtime = &mut scenario.runtime;
     let cells = map_cells(runtime);
