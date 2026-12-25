@@ -302,6 +302,12 @@ struct Args {
     /// opposite column forces a drain-and-flip (default 1200).
     /// `None` is upstream behaviour.
     bridge_lock: Option<u64>,
+    /// `--bridge-lock-holdfire`: IronMarshal M4.1, waiting units do
+    /// not passively acquire targets. Implies `--bridge-lock`.
+    bridge_lock_holdfire: bool,
+    /// `--bridge-lock-setback N`: IronMarshal M4.1 waiting setback
+    /// in cells before a locked entrance. Implies `--bridge-lock`.
+    bridge_lock_setback: i32,
     /// `--crossing-dump`: print an ASCII map of final crossing unit
     /// positions (a/A house 0 unarrived/arrived, b/B house 1).
     crossing_dump: bool,
@@ -400,6 +406,8 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         congestion: None,
         yield_beta: None,
         bridge_lock: None,
+        bridge_lock_holdfire: false,
+        bridge_lock_setback: 0,
         crossing_dump: false,
         serial_scans: false,
         shared_stream: false,
@@ -511,6 +519,14 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
             }
             "--bridge-lock" => args.bridge_lock = Some(1200),
             "--bridge-lock-tmax" => args.bridge_lock = Some(number(value()?)?),
+            "--bridge-lock-holdfire" => {
+                args.bridge_lock_holdfire = true;
+                args.bridge_lock.get_or_insert(1200);
+            }
+            "--bridge-lock-setback" => {
+                args.bridge_lock_setback = number(value()?)? as i32;
+                args.bridge_lock.get_or_insert(1200);
+            }
             "--crossing-dump" => args.crossing_dump = true,
             "--frame-profile" => args.frame_profile = true,
             "--lan" => args.lan = true,
@@ -2175,7 +2191,14 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
     }
     if let Some(t_max) = args.bridge_lock {
         scenario.runtime.simulation.set_bridge_lock(Some(t_max));
-        println!("bridge_lock t_max={t_max}");
+        scenario
+            .runtime
+            .simulation
+            .set_bridge_lock_options(args.bridge_lock_holdfire, args.bridge_lock_setback);
+        println!(
+            "bridge_lock t_max={t_max} holdfire={} setback={}",
+            args.bridge_lock_holdfire, args.bridge_lock_setback
+        );
     }
     if !args.serial_scans {
         scenario.runtime.simulation.batch_target_scans();

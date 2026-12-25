@@ -1017,6 +1017,9 @@ pub(crate) struct ScanWorld<'a> {
     pub(crate) teams: &'a dyn TeamRoster,
     pub(crate) houses: &'a Houses,
     pub(crate) bridge_state: Option<&'a crate::sim::bridge_state::BridgeRuntimeState>,
+    /// IronMarshal M4/M4.1 bridge direction lock, when the opt-in
+    /// mode is on; read by the passive-acquire gate for hold-fire.
+    pub(crate) bridge_lock: Option<&'a crate::sim::pathfinding::BridgeLockState>,
     pub(crate) zone_grid: Option<&'a ZoneGrid>,
     pub(crate) path_grid: Option<&'a PathGrid>,
     pub(crate) terrain: Option<&'a ResolvedTerrainGrid>,

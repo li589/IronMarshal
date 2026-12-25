@@ -362,6 +362,19 @@ pub(super) fn passive_scan_allowed(
     target: Option<TargetKind>,
 ) -> bool {
     let world = &view.world;
+    // IronMarshal M4.1 hold-fire: a unit in a bridge hold-fire
+    // zone does not passively acquire, so the waiting and
+    // crossing columns do not trade fire. Explicit attack
+    // orders are a different mission and are untouched.
+    if let Some(lock) = world.bridge_lock {
+        let dest = match entity.navigation.nav_com() {
+            Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) => Some((rx, ry)),
+            _ => None,
+        };
+        if lock.hold_fire_waiting((entity.position.rx(), entity.position.ry()), dest) {
+            return false;
+        }
+    }
     passive_acquire_gate(
         world.entities,
         world.interner,
@@ -400,6 +413,15 @@ pub(crate) fn passive_target_acquire(
     let mission =
         crate::sim::game_entity::GameEntity::passive_acquire_mission(entities.mission_at(slot));
     let before = entities.attack_target_at(slot).target();
+    if let Some(lock) = &sim.bridge_lock {
+        let dest = match entity.navigation.nav_com() {
+            Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) => Some((rx, ry)),
+            _ => None,
+        };
+        if lock.hold_fire_waiting((entity.position.rx(), entity.position.ry()), dest) {
+            return false;
+        }
+    }
     if !passive_acquire_gate(
         entities,
         &sim.interner,
@@ -1731,6 +1753,7 @@ pub(crate) fn greatest_threat_represented_with_bridge_state(
             terrain,
             overlays,
             bridge_state,
+            bridge_lock: None,
             power_states,
         },
         fog,
