@@ -1347,6 +1347,10 @@ fn classify_foot_entry_step<'a>(
                     (target.0 as u16, target.1 as u16),
                     args.height,
                     dest,
+                    // Search edges carry their previous cell;
+                    // a fresh movement step does not. M4.3
+                    // metering gates only the latter.
+                    args.previous_cell.is_none(),
                 ) {
                     return Ok(2);
                 }

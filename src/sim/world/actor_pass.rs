@@ -344,11 +344,20 @@ impl Simulation {
     /// IronMarshal M4.1 sub-options on the bridge lock: hold-fire
     /// for waiting units and the waiting setback in cells. No-op
     /// when the lock itself is off.
-    pub fn set_bridge_lock_options(&mut self, hold_fire: bool, setback: i32, clear: i32) {
+    pub fn set_bridge_lock_options(
+        &mut self,
+        hold_fire: bool,
+        setback: i32,
+        clear: i32,
+        meter: u32,
+        disperse: bool,
+    ) {
         if let Some(lock) = &mut self.bridge_lock {
             lock.set_hold_fire(hold_fire);
             lock.set_setback(setback);
             lock.set_clear(clear);
+            lock.set_meter(meter);
+            lock.set_disperse(disperse);
         }
         // M4.2 exit clear prices through the flow field; make
         // sure a field exists at a strength that moves the queue
@@ -525,6 +534,45 @@ impl Simulation {
         }
     }
 
+    /// IronMarshal M4.3 destination dispersal: idle units parked
+    /// in a locked segment's exit corridor move laterally clear
+    /// of it. Only idle units (no navigation destination) are
+    /// touched, so an explicit order is never overridden; the
+    /// unit keeps its mission and simply parks beside the exit
+    /// instead of in it.
+    fn disperse_bridge_exit(&mut self, rules: &RuleSet) {
+        let Some(lock) = &self.bridge_lock else {
+            return;
+        };
+        if !lock.disperse_on() {
+            return;
+        }
+        let moves: Vec<(u64, (u16, u16))> = self
+            .substrate
+            .entities
+            .iter_with_hot()
+            .filter(|(_, actor, hot)| {
+                actor.category().is_foot()
+                    && actor.locomotor.is_some()
+                    && actor.navigation.nav_com().is_none()
+                    && hot.status().reachable_in_cell_list(hot.is_alive())
+            })
+            .filter_map(|(id, actor, _)| {
+                lock.exit_dispersal_target((actor.position.rx(), actor.position.ry()))
+                    .map(|target| (id, target))
+            })
+            .collect();
+        for (id, (rx, ry)) in moves {
+            self.set_unit_destination(
+                id,
+                crate::sim::components::NavTargetRef::Cell { rx, ry },
+                rules,
+                true,
+                &mut crate::sim::world::FrameEffects::default(),
+            );
+        }
+    }
+
     pub(super) fn prepare_actor_pass(
         &mut self,
         rules: &RuleSet,
@@ -539,6 +587,7 @@ impl Simulation {
         self.refresh_bridge_lock();
         self.refresh_congestion_field();
         self.clear_bridge_hold_fire_targets(rules);
+        self.disperse_bridge_exit(rules);
         let scan_enabled = self.scan_batch.is_some() && self.map.resolved_terrain.is_some();
         let path_area =
             crate::sim::frame_profile::area(crate::sim::frame_profile::phase::PATHFINDING);
