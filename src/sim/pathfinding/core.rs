@@ -369,6 +369,26 @@ pub struct CongestionField {
     interface_lane_q: Option<i32>,
     interface_budget: u64,
     interface_hold: bool,
+    /// M4d scoped hold: minimum remaining trip (Manhattan
+    /// cells to destination) for the batch hold to apply;
+    /// 0 keeps the M4c behaviour (the entry gate's >16 long
+    /// trip test only). Short trips (bridge crossings) are
+    /// exempt: holding a column whose whole trip is a bridge
+    /// deck just freezes it in the exit corridor.
+    interface_hold_trip: i32,
+    /// M4d scoped hold: hold only plain Move orders, never
+    /// attack-move or other combat missions. Batching a
+    /// logistics move is acceptable; freezing half an
+    /// attacking army on an axis phase is not.
+    interface_hold_move_only: bool,
+    /// M4d scoped hold: density cap. A unit whose stamped
+    /// neighbourhood density exceeds this is exempt: batching
+    /// a mass army already packed shoulder to shoulder
+    /// (Death march, 1000 a side) freezes half of it and
+    /// floods the path batch, while a column still in open
+    /// order (flat120, 100 a side) batches cleanly. 0 is no
+    /// cap (M4c behaviour).
+    interface_hold_density: u8,
 }
 
 impl CongestionField {
@@ -391,6 +411,9 @@ impl CongestionField {
             interface_lane_q: None,
             interface_budget: 1,
             interface_hold: false,
+            interface_hold_trip: 0,
+            interface_hold_move_only: false,
+            interface_hold_density: 0,
         }
     }
 
@@ -471,6 +494,22 @@ impl CongestionField {
         self.interface_hold
     }
 
+    pub fn set_interface_hold_trip(&mut self, trip: i32) {
+        self.interface_hold_trip = trip;
+    }
+
+    pub fn set_interface_hold_move_only(&mut self, move_only: bool) {
+        self.interface_hold_move_only = move_only;
+    }
+
+    pub fn interface_hold_move_only(&self) -> bool {
+        self.interface_hold_move_only
+    }
+
+    pub fn set_interface_hold_density(&mut self, density: u8) {
+        self.interface_hold_density = density;
+    }
+
     /// M4c batch hold, movement half: during a phase, the
     /// yielding direction may not take an advancing step at
     /// all, so its column waits where it stands while the
@@ -502,6 +541,23 @@ impl CongestionField {
             i32::from(dest.1) - i32::from(from.1),
         );
         if step.0 * toward.0 + step.1 * toward.1 <= 0 {
+            return false;
+        }
+        // M4d scope: only long marches are batched. A held
+        // unit does not move, so its remaining trip stays
+        // above the threshold for the whole phase; the
+        // committed column's remaining trip falls below it
+        // as it crosses, so the flip does not freeze it
+        // mid-interface.
+        if toward.0.abs() + toward.1.abs() <= self.interface_hold_trip {
+            return false;
+        }
+        if self.interface_hold_density > 0
+            && from.0 < self.width
+            && from.1 < self.height
+            && self.density[usize::from(from.1) * usize::from(self.width) + usize::from(from.0)]
+                > self.interface_hold_density
+        {
             return false;
         }
         // With a gate threshold set, hold only near the
@@ -755,6 +811,9 @@ pub struct CongestionState {
     interface_lane_q: Option<i32>,
     interface_budget: u64,
     interface_hold: bool,
+    interface_hold_trip: i32,
+    interface_hold_move_only: bool,
+    interface_hold_density: u8,
     interface_offset: u64,
     built_tick: Option<u64>,
     field: Option<CongestionField>,
@@ -771,6 +830,9 @@ impl CongestionState {
             interface_lane_q: None,
             interface_budget: 1,
             interface_hold: false,
+            interface_hold_trip: 0,
+            interface_hold_move_only: false,
+            interface_hold_density: 0,
             interface_offset: 0,
             built_tick: None,
             field: None,
@@ -813,6 +875,21 @@ impl CongestionState {
 
     pub fn set_interface_hold(&mut self, hold: bool) {
         self.interface_hold = hold;
+        self.built_tick = None;
+    }
+
+    pub fn set_interface_hold_trip(&mut self, trip: i32) {
+        self.interface_hold_trip = trip;
+        self.built_tick = None;
+    }
+
+    pub fn set_interface_hold_move_only(&mut self, move_only: bool) {
+        self.interface_hold_move_only = move_only;
+        self.built_tick = None;
+    }
+
+    pub fn set_interface_hold_density(&mut self, density: u8) {
+        self.interface_hold_density = density;
         self.built_tick = None;
     }
 
@@ -869,6 +946,9 @@ impl CongestionState {
         }
         field.set_interface_budget(self.interface_budget);
         field.set_interface_hold(self.interface_hold);
+        field.set_interface_hold_trip(self.interface_hold_trip);
+        field.set_interface_hold_move_only(self.interface_hold_move_only);
+        field.set_interface_hold_density(self.interface_hold_density);
         if let Some(lane_q) = self.interface_lane_q {
             field.set_interface_lane(lane_q);
         }
