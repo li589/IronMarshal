@@ -450,6 +450,8 @@ impl Simulation {
         clear: i32,
         meter: u32,
         disperse: bool,
+        convoy: bool,
+        priority: bool,
     ) {
         if let Some(lock) = &mut self.bridge_lock {
             lock.set_hold_fire(hold_fire);
@@ -457,6 +459,8 @@ impl Simulation {
             lock.set_clear(clear);
             lock.set_meter(meter);
             lock.set_disperse(disperse);
+            lock.set_convoy(convoy);
+            lock.set_priority(priority);
         }
         // M4.2 exit clear prices through the flow field; make
         // sure a field exists at a strength that moves the queue
@@ -512,6 +516,33 @@ impl Simulation {
 
     /// Advance the bridge locks from live occupancy, once per tick
     /// before searches and movement read the entry gate.
+    /// M4f traffic priority of one unit: harvesters highest
+    /// (a stopped miner stops the economy), then attack
+    /// missions, then plain movement. Stable-id order breaks
+    /// ties in the lock itself.
+    fn traffic_priority(
+        &self,
+        id: u64,
+        actor: &crate::sim::game_entity::GameEntity,
+        hot: crate::sim::entity_store::HotRow,
+    ) -> u8 {
+        use crate::sim::mission::MissionType;
+        if actor.is_harvester(self.substrate.miners.get(id)) {
+            return 3;
+        }
+        match hot.mission().current().known() {
+            Some(MissionType::Harvest | MissionType::Return) => 3,
+            Some(
+                MissionType::Attack
+                | MissionType::AttackMove
+                | MissionType::Hunt
+                | MissionType::AreaGuard,
+            ) => 2,
+            Some(MissionType::Move | MissionType::Patrol) => 1,
+            _ => 0,
+        }
+    }
+
     fn refresh_bridge_lock(&mut self) {
         if self.bridge_lock.is_none() {
             return;
@@ -520,7 +551,7 @@ impl Simulation {
             return;
         };
         let tick = self.session.tick();
-        let units: Vec<((u16, u16), Option<(u16, u16)>, u64, u32)> = self
+        let units: Vec<((u16, u16), Option<(u16, u16)>, u64, u32, u8)> = self
             .substrate
             .entities
             .iter_with_hot()
@@ -529,13 +560,19 @@ impl Simulation {
                     && actor.locomotor.is_some()
                     && hot.status().reachable_in_cell_list(hot.is_alive())
             })
-            .map(|(_, actor, _)| {
+            .map(|(id, actor, hot)| {
                 let cell = (actor.position.rx(), actor.position.ry());
                 let dest = match actor.navigation.nav_com() {
                     Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) => Some((rx, ry)),
                     _ => None,
                 };
-                (cell, dest, actor.stable_id(), actor.owner().index())
+                (
+                    cell,
+                    dest,
+                    actor.stable_id(),
+                    actor.owner().index(),
+                    self.traffic_priority(id, actor, hot),
+                )
             })
             .collect();
         if let Some(lock) = &mut self.bridge_lock {
@@ -737,6 +774,70 @@ impl Simulation {
         }
     }
 
+    /// IronMarshal M4f convoy yielding, enforcement half:
+    /// friendly units waiting against a bridge lock inside its
+    /// exit corridor are sent laterally clear of it (original
+    /// destination kept in the lock and restored on the flip),
+    /// so the crossing convoy can drain. Planning is in
+    /// `BridgeLockState::convoy_moves`; this only applies the
+    /// destination overrides, by stable id.
+    fn convoy_bridge_yield(&mut self, rules: &RuleSet) {
+        let Some(lock) = &self.bridge_lock else {
+            return;
+        };
+        if !lock.convoy_on() {
+            return;
+        }
+        let units: Vec<((u16, u16), Option<(u16, u16)>, u64, u32, u8)> = self
+            .substrate
+            .entities
+            .iter_with_hot()
+            .filter(|(_, actor, hot)| {
+                actor.category().is_foot()
+                    && actor.locomotor.is_some()
+                    && hot.status().reachable_in_cell_list(hot.is_alive())
+            })
+            .map(|(id, actor, hot)| {
+                let cell = (actor.position.rx(), actor.position.ry());
+                let dest = match actor.navigation.nav_com() {
+                    Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) => Some((rx, ry)),
+                    _ => None,
+                };
+                (
+                    cell,
+                    dest,
+                    actor.stable_id(),
+                    actor.owner().index(),
+                    self.traffic_priority(id, actor, hot),
+                )
+            })
+            .collect();
+        let moves = match &mut self.bridge_lock {
+            Some(lock) => lock.convoy_moves(self.session.tick(), &units),
+            None => Vec::new(),
+        };
+        if moves.is_empty() {
+            return;
+        }
+        let by_stable: std::collections::HashMap<u64, u64> = self
+            .substrate
+            .entities
+            .iter_with_hot()
+            .map(|(id, actor, _)| (actor.stable_id(), id))
+            .collect();
+        for (stable_id, (rx, ry)) in moves {
+            if let Some(&id) = by_stable.get(&stable_id) {
+                self.set_unit_destination(
+                    id,
+                    crate::sim::components::NavTargetRef::Cell { rx, ry },
+                    rules,
+                    true,
+                    &mut crate::sim::world::FrameEffects::default(),
+                );
+            }
+        }
+    }
+
     pub(super) fn prepare_actor_pass(
         &mut self,
         rules: &RuleSet,
@@ -749,6 +850,7 @@ impl Simulation {
             .logic
             .sync_entity_slots(entities.slot_layout_version(), |id| entities.slot_of(id));
         self.refresh_bridge_lock();
+        self.convoy_bridge_yield(rules);
         self.refresh_congestion_field();
         self.clear_bridge_hold_fire_targets(rules);
         self.disperse_bridge_exit(rules);

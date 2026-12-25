@@ -1155,6 +1155,32 @@ pub struct BridgeLockState {
     /// M4 behaviour. Off is M4 as measured.
     #[serde(default)]
     faction: bool,
+    /// IronMarshal M4f convoy commitment: friendly units waiting
+    /// against the lock inside the exit corridor actively move
+    /// laterally clear of it (their original destination is kept
+    /// here and restored when the direction flips), so the
+    /// crossing convoy has an exit to drain into. Allied queue
+    /// cells classify as the cheap friendly-queue class, so
+    /// searches route straight through the queue and nobody
+    /// shuffles aside the way an enemy queue (expensive class)
+    /// forces searches to detour: allied narrow-bridge crossing
+    /// measured 0/100 arrivals with every pricing/lock variant.
+    /// Only with faction awareness on and the segment
+    /// uncontested -- never queue for an enemy.
+    #[serde(default)]
+    convoy: bool,
+    /// IronMarshal M4f priority: claim arbitration and ageing
+    /// weight by unit priority (harvester > attack missions >
+    /// move). Ties break by stable id. Priority never exempts
+    /// a waiter from clearing the exit corridor.
+    #[serde(default)]
+    priority: bool,
+    /// Units currently displaced by convoy yielding, with the
+    /// destination to restore. Simulation state like the lock
+    /// itself: a load must not strand a unit beside a bridge
+    /// with its order forgotten.
+    #[serde(default)]
+    yielded: Vec<YieldedUnit>,
     segments: Vec<BridgeSegment>,
     /// Geometry fingerprint of the path grid the segments were built
     /// from; a bridge built, destroyed or repaired rebuilds them.
@@ -1166,6 +1192,26 @@ pub struct BridgeLockState {
     built_grid: usize,
     /// Direction flips so far, for bench diagnostics.
     flips: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct YieldedUnit {
+    stable_id: u64,
+    /// Destination the unit was bound for before yielding.
+    original_dest: (u16, u16),
+    /// Lateral parking cell it was sent to.
+    yield_target: (u16, u16),
+    /// Travel sign it was waiting to make across the segment.
+    sign: i8,
+    /// Segment bounds key, matching `BridgeSegment::bounds`.
+    segment_bounds: (u16, u16, u16, u16),
+    /// Traffic priority at yield time, for ageing weight.
+    #[serde(default)]
+    priority: u8,
+    /// Tick the yield destination was last (re)issued, for
+    /// the re-yield ratchet in `convoy_moves`.
+    #[serde(default)]
+    issued_tick: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1218,6 +1264,9 @@ impl BridgeLockState {
             meter: 0,
             disperse: false,
             faction: false,
+            convoy: false,
+            priority: false,
+            yielded: Vec::new(),
             segments: Vec::new(),
             built_for: None,
             built_grid: 0,
@@ -1259,6 +1308,228 @@ impl BridgeLockState {
 
     pub fn faction_on(&self) -> bool {
         self.faction
+    }
+
+    pub fn set_convoy(&mut self, convoy: bool) {
+        self.convoy = convoy;
+    }
+
+    pub fn convoy_on(&self) -> bool {
+        self.convoy
+    }
+
+    pub fn set_priority(&mut self, priority: bool) {
+        self.priority = priority;
+    }
+
+    pub fn priority_on(&self) -> bool {
+        self.priority
+    }
+
+    /// M4f convoy yielding, planning half: given every live
+    /// mobile ground unit (cell, destination, stable id, house,
+    /// priority), return destination overrides `(stable_id,
+    /// dest)` -- waiting friendly units inside a locked
+    /// segment's exit corridor are sent laterally clear of it,
+    /// and previously yielded units get their original
+    /// destination back when the direction flips their way,
+    /// the segment idles, or it becomes contested (combat:
+    /// nobody queues for an enemy). Deterministic: units are
+    /// processed in stable-id order.
+    pub fn convoy_moves(
+        &mut self,
+        tick: u64,
+        units: &[((u16, u16), Option<(u16, u16)>, u64, u32, u8)],
+    ) -> Vec<(u64, (u16, u16))> {
+        if !self.convoy || !self.faction {
+            return Vec::new();
+        }
+        let mut moves = Vec::new();
+        // Restore or drop existing yields.
+        let mut kept = Vec::new();
+        for mut yielded in std::mem::take(&mut self.yielded) {
+            let Some(&(_, dest, _, _, _)) = units.iter().find(|u| u.2 == yielded.stable_id) else {
+                continue; // Dead or gone: nothing to restore.
+            };
+            // No re-order detection here: destination
+            // publishing is asynchronous through the path
+            // batch, so the tick after yielding the unit still
+            // reports its original destination, and a mismatch
+            // test drops every yield before it can restore
+            // (measured: yielded count 0, both columns stranded
+            // beside an empty bridge). The yield is held until
+            // the flip/idle/contested restore below; an owner
+            // order issued meanwhile is overridden by that
+            // restore, which is the opt-in mode's stated
+            // semantics -- the convoy commitment owns the unit
+            // until its batch crosses.
+            let _ = dest;
+            let segment = self
+                .segments
+                .iter()
+                .find(|segment| segment.bounds == yielded.segment_bounds);
+            let restore = match segment {
+                None => true,
+                Some(segment) => {
+                    segment.contested || segment.direction == 0 || segment.direction == yielded.sign
+                }
+            };
+            if restore {
+                moves.push((yielded.stable_id, yielded.original_dest));
+            } else {
+                // Re-yield ratchet: a yielded unit still inside
+                // the exit corridor after a grace period gets
+                // its parking destination re-issued further
+                // out. One lateral order into a packed queue
+                // mostly shuffles in place; repeated re-issue
+                // walks the queue face aside step by step
+                // (the accidental version of this, via dropped
+                // yields, measured 45 arrivals; holding the
+                // first order measured 11).
+                let cell = units.iter().find(|u| u.2 == yielded.stable_id).map(|u| u.0);
+                if tick.saturating_sub(yielded.issued_tick) >= 150
+                    && let Some(cell) = cell
+                    && let Some(segment) = segment
+                    && !segment.contains(cell)
+                {
+                    let (lat_low, lat_high) = if segment.axis_x {
+                        (i32::from(segment.bounds.1), i32::from(segment.bounds.3))
+                    } else {
+                        (i32::from(segment.bounds.0), i32::from(segment.bounds.2))
+                    };
+                    let lateral = segment.lateral_of(cell);
+                    if (lat_low - 8..=lat_high + 8).contains(&lateral) {
+                        let target_lateral = if lateral - lat_low <= lat_high - lateral {
+                            lat_low - 11
+                        } else {
+                            lat_high + 11
+                        };
+                        let axis = segment.axis_of(cell);
+                        let target_axis = axis + i32::from(segment.direction) * 3;
+                        if target_lateral >= 0 && target_axis >= 0 {
+                            let target = if segment.axis_x {
+                                (target_axis as u16, target_lateral as u16)
+                            } else {
+                                (target_lateral as u16, target_axis as u16)
+                            };
+                            yielded.yield_target = target;
+                            yielded.issued_tick = tick;
+                            moves.push((yielded.stable_id, target));
+                        }
+                    }
+                }
+                kept.push(yielded);
+            }
+        }
+        self.yielded = kept;
+        // Displace waiting units blocking an exit corridor.
+        let mut ordered: Vec<_> = units.iter().collect();
+        ordered.sort_by_key(|unit| unit.2);
+        for &&(cell, dest, id, _, priority) in &ordered {
+            let Some(dest) = dest else { continue };
+            if self.yielded.iter().any(|yielded| yielded.stable_id == id) {
+                continue;
+            }
+            // Priority does not exempt a waiter from clearing
+            // the exit: exempting harvesters measured 0/100 on
+            // an all-harvester crossing (nobody yields, the
+            // deck never drains). Priority buys claim order
+            // and faster ageing flips, not a parked queue.
+            for segment in &self.segments {
+                if segment.contested || segment.direction == 0 || segment.contains(cell) {
+                    continue;
+                }
+                // Travel sign across the segment; fall back to
+                // cell/destination sides when the destination
+                // axis falls inside the segment span (crossing
+                // destinations carry spawn offsets, so some
+                // waiting units are bound for a cell beside the
+                // deck and travel_sign declines them).
+                let sign = match segment.travel_sign(cell, dest) {
+                    Some(sign) => sign,
+                    None => {
+                        let (low, high) = if segment.axis_x {
+                            (i32::from(segment.bounds.0), i32::from(segment.bounds.2))
+                        } else {
+                            (i32::from(segment.bounds.1), i32::from(segment.bounds.3))
+                        };
+                        let cell_axis = segment.axis_of(cell);
+                        let dest_axis = segment.axis_of(dest);
+                        if cell_axis > high && dest_axis < cell_axis {
+                            -1
+                        } else if cell_axis < low && dest_axis > cell_axis {
+                            1
+                        } else {
+                            continue;
+                        }
+                    }
+                };
+                if sign != -segment.direction {
+                    continue;
+                }
+                let (low, high) = if segment.axis_x {
+                    (i32::from(segment.bounds.0), i32::from(segment.bounds.2))
+                } else {
+                    (i32::from(segment.bounds.1), i32::from(segment.bounds.3))
+                };
+                let (lat_low, lat_high) = if segment.axis_x {
+                    (i32::from(segment.bounds.1), i32::from(segment.bounds.3))
+                } else {
+                    (i32::from(segment.bounds.0), i32::from(segment.bounds.2))
+                };
+                let axis = segment.axis_of(cell);
+                let past_exit = if segment.direction > 0 {
+                    axis - high
+                } else {
+                    low - axis
+                };
+                let lateral = segment.lateral_of(cell);
+                // The whole waiting face blocks the exit, not
+                // just the corridor mouth: the crossing
+                // column's destination is the waiting column's
+                // ground, so every waiter within reach of the
+                // exit must clear laterally or the deck cannot
+                // drain (measured: corridor-only yielding
+                // stranded 29 of 50 waiters in the exit face,
+                // arrivals 31-36, flips stuck at 1).
+                if !(1..=18).contains(&past_exit)
+                    || !(lat_low - 8..=lat_high + 8).contains(&lateral)
+                {
+                    continue;
+                }
+                let target_lateral = if lateral - lat_low <= lat_high - lateral {
+                    lat_low - 11
+                } else {
+                    lat_high + 11
+                };
+                if target_lateral < 0 {
+                    continue;
+                }
+                // Park diagonally past the exit, clear of the
+                // corridor the crossing convoy drains into.
+                let target_axis = axis + i32::from(segment.direction) * 3;
+                if target_axis < 0 {
+                    continue;
+                }
+                let target = if segment.axis_x {
+                    (target_axis as u16, target_lateral as u16)
+                } else {
+                    (target_lateral as u16, target_axis as u16)
+                };
+                self.yielded.push(YieldedUnit {
+                    stable_id: id,
+                    original_dest: dest,
+                    yield_target: target,
+                    sign,
+                    segment_bounds: segment.bounds,
+                    priority,
+                    issued_tick: tick,
+                });
+                moves.push((id, target));
+                break;
+            }
+        }
+        moves
     }
 
     /// M4.3 dispersal target for an idle unit parked in a locked
@@ -1403,21 +1674,23 @@ impl BridgeLockState {
     }
 
     pub fn summary(&self) -> String {
-        self.segments
-            .iter()
-            .map(|segment| {
-                format!(
-                    "seg{:?} dir={} drain={} contested={} holders={:?} waiters={:?}",
-                    segment.bounds,
-                    segment.direction,
-                    segment.draining,
-                    segment.contested,
-                    segment.holders,
-                    segment.waiters
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("; ")
+        format!("yielded={} ", self.yielded.len())
+            + &self
+                .segments
+                .iter()
+                .map(|segment| {
+                    format!(
+                        "seg{:?} dir={} drain={} contested={} holders={:?} waiters={:?}",
+                        segment.bounds,
+                        segment.direction,
+                        segment.draining,
+                        segment.contested,
+                        segment.holders,
+                        segment.waiters
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("; ")
     }
 
     pub fn segment_count(&self) -> usize {
@@ -1523,7 +1796,7 @@ impl BridgeLockState {
         &mut self,
         tick: u64,
         grid: &PathGrid,
-        units: &[((u16, u16), Option<(u16, u16)>, u64, u32)],
+        units: &[((u16, u16), Option<(u16, u16)>, u64, u32, u8)],
         grid_id: usize,
         allied: &dyn Fn(u32, u32) -> bool,
     ) {
@@ -1531,8 +1804,14 @@ impl BridgeLockState {
         for segment in &mut self.segments {
             let mut holders = [0u32; 2];
             let mut waiters = [0u32; 2];
-            // Nearest approaching unit per travel sign: (distance, id).
-            let mut nearest: [Option<(i32, u64)>; 2] = [None, None];
+            // M4f priority-weighted waiter count per sign, for
+            // ageing: a harvester waiting counts more than a
+            // tank, so its direction flips sooner.
+            let mut waiter_weight = [0u32; 2];
+            // Nearest approaching unit per travel sign:
+            // (negated priority when M4f priority is on,
+            // distance, id).
+            let mut nearest: [Option<(i32, i32, u64)>; 2] = [None, None];
             // M4e: houses present in the segment zone (on deck,
             // approaching, in the hold-fire zone, or parked in
             // it without a destination -- an intercepting enemy
@@ -1540,7 +1819,7 @@ impl BridgeLockState {
             // segment and suspend the lock for everyone.
             let mut zone_houses: Vec<u32> = Vec::new();
             if self.faction {
-                for &(cell, dest, _, house) in units {
+                for &(cell, dest, _, house, _) in units {
                     let in_zone = segment.contains(cell)
                         || dest.is_some_and(|dest| segment.in_hold_fire_zone(cell, dest))
                         || (dest.is_none() && segment.in_zone_bounds(cell));
@@ -1554,7 +1833,7 @@ impl BridgeLockState {
                     .iter()
                     .enumerate()
                     .any(|(i, &a)| zone_houses[i + 1..].iter().any(|&b| !allied(a, b)));
-            for &(cell, dest, id, _) in units {
+            for &(cell, dest, id, _, priority) in units {
                 let Some(dest) = dest else { continue };
                 let Some(sign) = segment.travel_sign(cell, dest) else {
                     continue;
@@ -1564,9 +1843,42 @@ impl BridgeLockState {
                     holders[side] += 1;
                 } else if let Some(distance) = segment.approach_distance(cell, sign) {
                     waiters[side] += 1;
-                    let claim = (distance, id);
+                    waiter_weight[side] += if self.priority {
+                        u32::from(priority) + 1
+                    } else {
+                        1
+                    };
+                    let claim = (
+                        if self.priority {
+                            -i32::from(priority)
+                        } else {
+                            0
+                        },
+                        distance,
+                        id,
+                    );
                     if nearest[side].is_none_or(|best| claim < best) {
                         nearest[side] = Some(claim);
+                    }
+                }
+            }
+            // M4f: yielded units are waiting too. Their
+            // destination is the lateral parking cell, so the
+            // unit loop above does not count them; without this
+            // the ageing clock never starts, the direction
+            // never flips, and the yielded column is stranded
+            // beside the bridge (measured: flips stuck at 1,
+            // opposite house arrivals 0).
+            if self.convoy {
+                for yielded in &self.yielded {
+                    if yielded.segment_bounds == segment.bounds {
+                        let side = usize::from(yielded.sign > 0);
+                        waiters[side] += 1;
+                        waiter_weight[side] += if self.priority {
+                            u32::from(yielded.priority) + 1
+                        } else {
+                            1
+                        };
                     }
                 }
             }
@@ -1600,7 +1912,7 @@ impl BridgeLockState {
                     self.flips += 1;
                 }
                 let opposite = usize::from(sign < 0);
-                let starved = waiters[opposite] >= BRIDGE_LOCK_Q_MIN
+                let starved = waiter_weight[opposite] >= BRIDGE_LOCK_Q_MIN
                     && tick.saturating_sub(segment.since_tick) >= self.t_max
                     || segment.wait_since[opposite]
                         .is_some_and(|since| tick.saturating_sub(since) >= BRIDGE_LOCK_W_MAX);
@@ -1613,10 +1925,14 @@ impl BridgeLockState {
                 // reopen the current direction and try again later.
                 if segment.draining
                     && tick.saturating_sub(segment.drain_since)
-                        >= if self.clear > 0 { 200 } else { 450 }
+                        >= if self.clear > 0 || self.convoy {
+                            200
+                        } else {
+                            450
+                        }
                 {
                     segment.draining = false;
-                    if self.clear > 0 {
+                    if self.clear > 0 || self.convoy {
                         // M4.2: a drain that cannot clear is the
                         // exit interlock itself. The M4 abort
                         // reopened the same direction and reset
@@ -1652,7 +1968,7 @@ impl BridgeLockState {
             if current != 0 {
                 let side = usize::from(current > 0);
                 let opposite = 1 - side;
-                let held_too_long = waiters[opposite] >= BRIDGE_LOCK_Q_MIN
+                let held_too_long = waiter_weight[opposite] >= BRIDGE_LOCK_Q_MIN
                     && tick.saturating_sub(segment.since_tick) >= self.t_max
                     || segment.wait_since[opposite]
                         .is_some_and(|since| tick.saturating_sub(since) >= BRIDGE_LOCK_W_MAX);
@@ -1823,6 +2139,15 @@ impl BridgeLockState {
         self.meter.hash(hasher);
         self.disperse.hash(hasher);
         self.faction.hash(hasher);
+        self.convoy.hash(hasher);
+        self.priority.hash(hasher);
+        self.yielded.len().hash(hasher);
+        for yielded in &self.yielded {
+            yielded.stable_id.hash(hasher);
+            yielded.original_dest.hash(hasher);
+            yielded.yield_target.hash(hasher);
+            yielded.sign.hash(hasher);
+        }
         self.flips.hash(hasher);
         self.segments.len().hash(hasher);
         for segment in &self.segments {
