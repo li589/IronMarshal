@@ -293,6 +293,13 @@ struct Args {
     /// `--congestion alpha`: IronMarshal congestion pricing, alpha in
     /// quarters (stored x4); `None` is upstream behaviour.
     congestion: Option<u8>,
+    /// `--yield beta`: IronMarshal M4b flat-ground yield order, beta
+    /// (oncoming-flow strength) in quarters (stored x4); beta 0 is
+    /// keep-right only. `None` is upstream behaviour.
+    yield_beta: Option<u8>,
+    /// `--crossing-dump`: print an ASCII map of final crossing unit
+    /// positions (a/A house 0 unarrived/arrived, b/B house 1).
+    crossing_dump: bool,
     serial_scans: bool,
     shared_stream: bool,
     no_sleep: bool,
@@ -386,6 +393,8 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         csv: None,
         serial_paths: false,
         congestion: None,
+        yield_beta: None,
+        crossing_dump: false,
         serial_scans: false,
         shared_stream: false,
         no_sleep: false,
@@ -484,6 +493,17 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
                 }
                 args.congestion = Some(quarters as u8);
             }
+            "--yield" => {
+                let beta: f64 = value()?
+                    .parse()
+                    .map_err(|_| "--yield needs a beta like 1")?;
+                let quarters = (beta * 4.0).round();
+                if !(0.0..=255.0).contains(&quarters) || (quarters / 4.0 - beta).abs() > 1e-9 {
+                    return Err("--yield beta must be a multiple of 0.25".into());
+                }
+                args.yield_beta = Some(quarters as u8);
+            }
+            "--crossing-dump" => args.crossing_dump = true,
             "--frame-profile" => args.frame_profile = true,
             "--lan" => args.lan = true,
             "--watchers" => args.watchers = number(value()?)? as usize,
@@ -1010,6 +1030,47 @@ impl Crossing {
         )
     }
 
+    fn dump(&self) -> String {
+        let mut cells: std::collections::HashMap<(u16, u16), char> = Default::default();
+        for unit in &self.units {
+            if unit.dead {
+                continue;
+            }
+            let ch = match (unit.house, unit.arrived.is_some()) {
+                (0, false) => 'a',
+                (0, true) => 'A',
+                (_, false) => 'b',
+                (_, true) => 'B',
+            };
+            cells
+                .entry(unit.last_cell)
+                .and_modify(|old| {
+                    if *old != ch {
+                        *old = '#';
+                    }
+                })
+                .or_insert(ch);
+        }
+        if cells.is_empty() {
+            return String::new();
+        }
+        let (mut x0, mut y0, mut x1, mut y1) = (u16::MAX, u16::MAX, 0u16, 0u16);
+        for &(x, y) in cells.keys() {
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+        let mut out = format!("crossing dump x={x0}..{x1} y={y0}..{y1} (rows ry, cols rx)\n");
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                out.push(cells.get(&(x, y)).copied().unwrap_or('.'));
+            }
+            out.push('\n');
+        }
+        out
+    }
+
     fn report(&self) -> String {
         let arrived = self
             .units
@@ -1020,9 +1081,35 @@ impl Crossing {
         let completed = self
             .completed_tick
             .map_or_else(|| "none".to_string(), |tick| tick.to_string());
+        // Where the unarrived survivors ended up, per house: the
+        // bounding box of a frozen core says whether the jam is
+        // mid-field head-on or destination convergence.
+        let mut unarrived = String::new();
+        for house in 0..2 {
+            let cells: Vec<(u16, u16)> = self
+                .units
+                .iter()
+                .filter(|unit| unit.house == house && unit.arrived.is_none() && !unit.dead)
+                .map(|unit| unit.last_cell)
+                .collect();
+            if cells.is_empty() {
+                continue;
+            }
+            let (mut x0, mut y0, mut x1, mut y1) = (u16::MAX, u16::MAX, 0u16, 0u16);
+            for (x, y) in &cells {
+                x0 = x0.min(*x);
+                y0 = y0.min(*y);
+                x1 = x1.max(*x);
+                y1 = y1.max(*y);
+            }
+            unarrived.push_str(&format!(
+                " house{house}_unarrived={} bounds={x0},{y0}..{x1},{y1}",
+                cells.len()
+            ));
+        }
         format!(
             "crossing spawned={} arrived={arrived} dead={dead} completed_tick={completed} \
-             stuck_unit_ticks={} peak_stuck={} final_stuck={}",
+             stuck_unit_ticks={} peak_stuck={} final_stuck={}{unarrived}",
             self.units.len(),
             self.stuck_unit_ticks,
             self.peak_stuck,
@@ -1967,7 +2054,7 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
                  [--ticks 300 (match: 1800, skirmish: 9000, battle: 3000)] \
                  [--types E1,E2,MTNK,HTNK] [--order-spread 30] [--return-at T] (march) \
                  [--crossing-a x,y --crossing-b x,y [--arrive-radius 6]] (crossing) \
-                 [--hash-every N] [--frame-hash-every 15] [--csv <path>] [--serial-paths] [--serial-scans] [--congestion alpha] \
+                 [--hash-every N] [--frame-hash-every 15] [--csv <path>] [--serial-paths] [--serial-scans] [--congestion alpha] [--yield beta] \
                  [--shared-stream] [--frame-profile] [--lan] [--watchers N (skirmish)] \
                  [--original-ai 1,2 (skirmish)] [--previous-vera 2 (skirmish)] [--legacy-commander 2 (skirmish)] \
                  [--income-cut 1:10 (skirmish)] [--seat-vera-ai-ini 2:<path> (skirmish)] \
@@ -2073,6 +2160,10 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
             .simulation
             .set_congestion(Some(alpha_quarters));
         println!("congestion alpha={}", f64::from(alpha_quarters) / 4.0);
+    }
+    if let Some(beta_quarters) = args.yield_beta {
+        scenario.runtime.simulation.set_yield(Some(beta_quarters));
+        println!("yield beta={}", f64::from(beta_quarters) / 4.0);
     }
     if !args.serial_scans {
         scenario.runtime.simulation.batch_target_scans();
@@ -2264,6 +2355,9 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
     }
     if let Plan::Crossing(crossing) = &plan {
         println!("{}", crossing.report());
+        if args.crossing_dump {
+            print!("{}", crossing.dump());
+        }
     }
     println!("live_objects start={live_at_start} end={live_at_end}");
     // Whether the game's data turned Ares on (`RuleSet::ares`).
