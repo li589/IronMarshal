@@ -1357,6 +1357,8 @@ fn classify_foot_entry_step<'a>(
                     (source.0 as u16, source.1 as u16),
                     (target.0 as u16, target.1 as u16),
                 ) || (args.previous_cell.is_none()
+                    && (!field.interface_hold_move_only()
+                        || mover.mission == Some(MissionType::Move))
                     && dest.is_some_and(|dest| {
                         field.interface_hold_blocks(
                             (source.0 as u16, source.1 as u16),

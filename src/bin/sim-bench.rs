@@ -327,6 +327,9 @@ struct Args {
     interface_lock_lane: Option<i32>,
     interface_lock_budget: u64,
     interface_lock_hold: bool,
+    interface_lock_hold_trip: i32,
+    interface_lock_hold_move: bool,
+    interface_lock_hold_density: u8,
     interface_lock_offset: u64,
     /// `--crossing-dump`: print an ASCII map of final crossing unit
     /// positions (a/A house 0 unarrived/arrived, b/B house 1).
@@ -436,6 +439,9 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         interface_lock_lane: None,
         interface_lock_budget: 1,
         interface_lock_hold: false,
+        interface_lock_hold_trip: 0,
+        interface_lock_hold_move: false,
+        interface_lock_hold_density: 0,
         interface_lock_offset: 0,
         crossing_dump: false,
         serial_scans: false,
@@ -581,6 +587,21 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
                 args.interface_lock_budget = number(value()?)?;
             }
             "--interface-lock-hold" => {
+                args.interface_lock_hold = true;
+                args.interface_lock.get_or_insert(900);
+            }
+            "--interface-lock-hold-trip" => {
+                args.interface_lock_hold_trip = number(value()?)? as i32;
+                args.interface_lock_hold = true;
+                args.interface_lock.get_or_insert(900);
+            }
+            "--interface-lock-hold-move" => {
+                args.interface_lock_hold_move = true;
+                args.interface_lock_hold = true;
+                args.interface_lock.get_or_insert(900);
+            }
+            "--interface-lock-hold-density" => {
+                args.interface_lock_hold_density = number(value()?)? as u8;
                 args.interface_lock_hold = true;
                 args.interface_lock.get_or_insert(900);
             }
@@ -2276,6 +2297,30 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
     if args.interface_lock_hold {
         scenario.runtime.simulation.set_interface_hold(true);
         println!("interface_lock hold=true");
+    }
+    if args.interface_lock_hold_trip > 0 {
+        scenario
+            .runtime
+            .simulation
+            .set_interface_hold_trip(args.interface_lock_hold_trip);
+        println!("interface_lock hold_trip={}", args.interface_lock_hold_trip);
+    }
+    if args.interface_lock_hold_density > 0 {
+        scenario
+            .runtime
+            .simulation
+            .set_interface_hold_density(args.interface_lock_hold_density);
+        println!(
+            "interface_lock hold_density={}",
+            args.interface_lock_hold_density
+        );
+    }
+    if args.interface_lock_hold_move {
+        scenario
+            .runtime
+            .simulation
+            .set_interface_hold_move_only(true);
+        println!("interface_lock hold_move=true");
     }
     if let Some(lane_q) = args.interface_lock_lane {
         scenario.runtime.simulation.set_interface_lane(Some(lane_q));

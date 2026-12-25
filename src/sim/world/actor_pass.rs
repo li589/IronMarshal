@@ -401,6 +401,30 @@ impl Simulation {
         }
     }
 
+    /// IronMarshal M4d scoped batch hold: minimum remaining
+    /// trip in cells for the hold to apply (0 is M4c).
+    pub fn set_interface_hold_trip(&mut self, trip: i32) {
+        if let Some(state) = &mut self.congestion {
+            state.set_interface_hold_trip(trip);
+        }
+    }
+
+    /// IronMarshal M4d scoped batch hold: hold plain Move
+    /// orders only, never attack-move.
+    pub fn set_interface_hold_move_only(&mut self, move_only: bool) {
+        if let Some(state) = &mut self.congestion {
+            state.set_interface_hold_move_only(move_only);
+        }
+    }
+
+    /// IronMarshal M4d scoped batch hold: neighbourhood
+    /// density cap above which a unit is exempt (0 is no cap).
+    pub fn set_interface_hold_density(&mut self, density: u8) {
+        if let Some(state) = &mut self.congestion {
+            state.set_interface_hold_density(density);
+        }
+    }
+
     pub fn set_interface_offset(&mut self, offset: u64) {
         if let Some(state) = &mut self.congestion {
             state.set_interface_offset(offset);
