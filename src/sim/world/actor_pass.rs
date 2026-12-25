@@ -474,6 +474,33 @@ impl Simulation {
         }
     }
 
+    /// IronMarshal M4e faction awareness (opt-in sub-switch,
+    /// sim-bench `--faction`): bridge segments with enemy
+    /// houses in their zone are contested and the lock,
+    /// setback, waiting cap and hold-fire suspend for
+    /// everyone; pricing fields are built per house from
+    /// allied units only (no pricing around an enemy), and
+    /// enemy contact releases the batch hold. Call after the
+    /// mechanism setters; with no mechanism on it is a no-op.
+    pub fn set_faction(&mut self, faction: bool) {
+        if let Some(lock) = &mut self.bridge_lock {
+            lock.set_faction(faction);
+        }
+        if let Some(state) = &mut self.congestion {
+            state.set_faction(faction);
+        }
+    }
+
+    /// Ally two houses both ways (sim-bench allied crossing).
+    pub fn ironmarshal_make_allied(
+        &mut self,
+        a: crate::sim::intern::InternedId,
+        b: crate::sim::intern::InternedId,
+        _rules: &RuleSet,
+    ) {
+        self.ironmarshal_set_allied(a, b);
+    }
+
     /// Bridge-lock direction flips so far, when the mode is on.
     pub fn bridge_lock_flips(&self) -> Option<u64> {
         self.bridge_lock.as_ref().map(|lock| lock.flips())
@@ -493,7 +520,7 @@ impl Simulation {
             return;
         };
         let tick = self.session.tick();
-        let units: Vec<((u16, u16), Option<(u16, u16)>, u64)> = self
+        let units: Vec<((u16, u16), Option<(u16, u16)>, u64, u32)> = self
             .substrate
             .entities
             .iter_with_hot()
@@ -508,12 +535,28 @@ impl Simulation {
                     Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) => Some((rx, ry)),
                     _ => None,
                 };
-                (cell, dest, actor.stable_id())
+                (cell, dest, actor.stable_id(), actor.owner().index())
             })
             .collect();
         if let Some(lock) = &mut self.bridge_lock {
             let grid_id = std::sync::Arc::as_ptr(&grid) as usize;
-            lock.refresh(tick, &grid, &units, grid_id);
+            let alliances = &self.house_alliances;
+            let interner = &self.interner;
+            // Mutual alliance: one-way ally masks do not make
+            // two columns friendly for traffic purposes.
+            let allied = |a: u32, b: u32| {
+                a == b
+                    || (alliances.is_allied(
+                        interner,
+                        crate::sim::intern::InternedId::from_index(a),
+                        crate::sim::intern::InternedId::from_index(b),
+                    ) && alliances.is_allied(
+                        interner,
+                        crate::sim::intern::InternedId::from_index(b),
+                        crate::sim::intern::InternedId::from_index(a),
+                    ))
+            };
+            lock.refresh(tick, &grid, &units, grid_id, &allied);
         }
     }
 
@@ -521,6 +564,10 @@ impl Simulation {
     /// has built one.
     pub(crate) fn congestion_field(&self) -> Option<&crate::sim::pathfinding::CongestionField> {
         self.congestion.as_ref().and_then(|state| state.field())
+    }
+
+    pub(crate) fn congestion_state(&self) -> Option<&crate::sim::pathfinding::CongestionState> {
+        self.congestion.as_ref()
     }
 
     /// Rebuild the congestion snapshot for this tick, when on and stale:
@@ -537,7 +584,7 @@ impl Simulation {
             return;
         };
         let (width, height) = (grid.width(), grid.height());
-        let units: Vec<((u16, u16), Option<(i8, i8)>)> = self
+        let units: Vec<((u16, u16), Option<(i8, i8)>, u32)> = self
             .substrate
             .entities
             .iter_with_hot()
@@ -573,14 +620,28 @@ impl Simulation {
                     }
                     _ => None,
                 };
-                (cell, heading)
+                (cell, heading, actor.owner().index())
             })
             .collect();
-        state.rebuild(tick, width, height, units.into_iter());
-        if let Some(lock) = &self.bridge_lock
-            && let Some(field) = state.field_mut()
-        {
-            lock.stamp_clear_flow(field);
+        let alliances = &self.house_alliances;
+        let interner = &self.interner;
+        let allied = |a: u32, b: u32| {
+            a == b
+                || (alliances.is_allied(
+                    interner,
+                    crate::sim::intern::InternedId::from_index(a),
+                    crate::sim::intern::InternedId::from_index(b),
+                ) && alliances.is_allied(
+                    interner,
+                    crate::sim::intern::InternedId::from_index(b),
+                    crate::sim::intern::InternedId::from_index(a),
+                ))
+        };
+        state.rebuild(tick, width, height, units.into_iter(), &allied);
+        if let Some(lock) = &self.bridge_lock {
+            for field in state.all_fields_mut() {
+                lock.stamp_clear_flow(field);
+            }
         }
     }
 
@@ -595,7 +656,11 @@ impl Simulation {
         let Some(lock) = &self.bridge_lock else {
             return;
         };
-        if !lock.hold_fire_on() {
+        if !lock.hold_fire_on() || lock.faction_on() {
+            // M4e: clearing held targets cannot tell an explicit
+            // attack order from retaliation, so faction mode
+            // never clears; the ceasefire is passive-acquisition
+            // only and suspends entirely on a contested segment.
             return;
         }
         let ids: Vec<u64> = self

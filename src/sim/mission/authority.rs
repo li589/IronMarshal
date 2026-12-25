@@ -693,6 +693,7 @@ impl Simulation {
         if requested.is_some()
             && let Some(lock) = &self.bridge_lock
             && lock.hold_fire_on()
+            && !lock.faction_on()
             && let Some(entity) = self.substrate.entities.get(receiver)
             && lock.hold_fire_waiting(
                 (entity.position.rx(), entity.position.ry()),

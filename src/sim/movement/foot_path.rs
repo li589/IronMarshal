@@ -1472,6 +1472,7 @@ pub(super) fn foot_core_search(
         rules,
         facts,
         congestion,
+        congestion_state,
         ..
     } = live;
     let id = request.entity_id;
@@ -1568,6 +1569,12 @@ pub(super) fn foot_core_search(
             && object.is_some_and(|object| object.passive),
         keep_searching,
         friends: (alliances, interner),
+    };
+    // M4e: price this search from the mover's own allied-only
+    // field when faction awareness built one.
+    let congestion = match congestion_state {
+        Some(state) => state.field_for(actor.owner().index()),
+        None => congestion,
     };
     let searched = request.search_with(
         goal,

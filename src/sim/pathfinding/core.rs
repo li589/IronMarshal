@@ -389,6 +389,13 @@ pub struct CongestionField {
     /// order (flat120, 100 a side) batches cleanly. 0 is no
     /// cap (M4c behaviour).
     interface_hold_density: u8,
+    /// IronMarshal M4e faction awareness: this snapshot is one
+    /// house's view -- density/flow stamped from allied units
+    /// only, and `contact` stamped (radius 6) from enemy units.
+    /// A held unit with enemy contact is released from the
+    /// batch hold instead of queueing under fire.
+    faction: bool,
+    contact: Vec<u8>,
 }
 
 impl CongestionField {
@@ -414,6 +421,32 @@ impl CongestionField {
             interface_hold_trip: 0,
             interface_hold_move_only: false,
             interface_hold_density: 0,
+            faction: false,
+            contact: vec![0; cells],
+        }
+    }
+
+    pub fn set_faction(&mut self, faction: bool) {
+        self.faction = faction;
+    }
+
+    pub fn faction_on(&self) -> bool {
+        self.faction
+    }
+
+    /// Stamp enemy contact around `cell` (Chebyshev radius 6,
+    /// about a tank gun's reach): a batch-held unit standing in
+    /// contact is released by `interface_hold_blocks`.
+    pub fn stamp_contact(&mut self, cell: (u16, u16)) {
+        for dy in -6i32..=6 {
+            for dx in -6i32..=6 {
+                let (x, y) = (i32::from(cell.0) + dx, i32::from(cell.1) + dy);
+                if x < 0 || y < 0 || x >= i32::from(self.width) || y >= i32::from(self.height) {
+                    continue;
+                }
+                let index = y as usize * usize::from(self.width) + x as usize;
+                self.contact[index] = 1;
+            }
         }
     }
 
@@ -550,6 +583,15 @@ impl CongestionField {
         // as it crosses, so the flip does not freeze it
         // mid-interface.
         if toward.0.abs() + toward.1.abs() <= self.interface_hold_trip {
+            return false;
+        }
+        // M4e enemy-contact interrupt: never batch-hold a unit
+        // with an enemy in reach; it may move and fight back.
+        if self.faction
+            && from.0 < self.width
+            && from.1 < self.height
+            && self.contact[usize::from(from.1) * usize::from(self.width) + usize::from(from.0)] > 0
+        {
             return false;
         }
         if self.interface_hold_density > 0
@@ -815,8 +857,15 @@ pub struct CongestionState {
     interface_hold_move_only: bool,
     interface_hold_density: u8,
     interface_offset: u64,
+    /// M4e faction awareness (opt-in sub-switch): pricing fields
+    /// are built per house from allied units only, so a column
+    /// is never priced around an enemy it was ordered to attack
+    /// (strategic rerouting), and enemy contact releases the
+    /// batch hold. Off is the M3/M4b/M4d global field.
+    faction: bool,
     built_tick: Option<u64>,
     field: Option<CongestionField>,
+    house_fields: Vec<(u32, CongestionField)>,
 }
 
 impl CongestionState {
@@ -834,8 +883,10 @@ impl CongestionState {
             interface_hold_move_only: false,
             interface_hold_density: 0,
             interface_offset: 0,
+            faction: false,
             built_tick: None,
             field: None,
+            house_fields: Vec::new(),
         }
     }
 
@@ -898,6 +949,15 @@ impl CongestionState {
         self.built_tick = None;
     }
 
+    pub fn set_faction(&mut self, faction: bool) {
+        self.faction = faction;
+        self.built_tick = None;
+    }
+
+    pub fn faction_on(&self) -> bool {
+        self.faction
+    }
+
     pub fn set_clear_beta_quarters(&mut self, beta_quarters: Option<u8>) {
         self.clear_beta_quarters = beta_quarters;
         self.built_tick = None;
@@ -922,6 +982,26 @@ impl CongestionState {
         self.field.as_mut()
     }
 
+    /// The pricing field for one house: its allied-only view
+    /// when faction awareness is on and a field was built for
+    /// it, else the global field.
+    pub fn field_for(&self, house: u32) -> Option<&CongestionField> {
+        if self.faction
+            && let Some((_, field)) = self.house_fields.iter().find(|(h, _)| *h == house)
+        {
+            return Some(field);
+        }
+        self.field.as_ref()
+    }
+
+    /// Every built field (global plus per-house), for stamping
+    /// shared overlays like the M4.2 exit-clear flow.
+    pub fn all_fields_mut(&mut self) -> impl Iterator<Item = &mut CongestionField> {
+        self.field
+            .iter_mut()
+            .chain(self.house_fields.iter_mut().map(|(_, field)| field))
+    }
+
     /// Whether the snapshot is missing or from an earlier tick.
     pub fn stale(&self, tick: u64) -> bool {
         self.built_tick != Some(tick)
@@ -935,36 +1015,69 @@ impl CongestionState {
         tick: u64,
         width: u16,
         height: u16,
-        units: impl Iterator<Item = ((u16, u16), Option<(i8, i8)>)>,
+        units: impl Iterator<Item = ((u16, u16), Option<(i8, i8)>, u32)>,
+        allied: &dyn Fn(u32, u32) -> bool,
     ) {
-        let mut field = CongestionField::new(width, height, self.alpha_quarters);
-        if let Some(beta_quarters) = self.yield_beta_quarters {
-            field.set_yield(beta_quarters);
-        }
-        if let Some(beta_quarters) = self.clear_beta_quarters {
-            field.set_clear_beta(beta_quarters);
-        }
-        field.set_interface_budget(self.interface_budget);
-        field.set_interface_hold(self.interface_hold);
-        field.set_interface_hold_trip(self.interface_hold_trip);
-        field.set_interface_hold_move_only(self.interface_hold_move_only);
-        field.set_interface_hold_density(self.interface_hold_density);
-        if let Some(lane_q) = self.interface_lane_q {
-            field.set_interface_lane(lane_q);
-        }
-        if let Some(period) = self.interface_period {
-            let phase = period > 0 && ((tick + self.interface_offset) / period) % 2 == 1;
-            field.set_interface(phase, self.interface_gate);
-        }
-        for (cell, heading) in units {
-            field.stamp(cell);
-            if (field.yield_on() || field.interface_on())
-                && let Some(heading) = heading
-            {
-                field.stamp_flow(cell, heading);
+        let units: Vec<((u16, u16), Option<(i8, i8)>, u32)> = units.collect();
+        let make_field = |state: &Self| {
+            let mut field = CongestionField::new(width, height, state.alpha_quarters);
+            if let Some(beta_quarters) = state.yield_beta_quarters {
+                field.set_yield(beta_quarters);
+            }
+            if let Some(beta_quarters) = state.clear_beta_quarters {
+                field.set_clear_beta(beta_quarters);
+            }
+            field.set_interface_budget(state.interface_budget);
+            field.set_interface_hold(state.interface_hold);
+            field.set_interface_hold_trip(state.interface_hold_trip);
+            field.set_interface_hold_move_only(state.interface_hold_move_only);
+            field.set_interface_hold_density(state.interface_hold_density);
+            field.set_faction(state.faction);
+            if let Some(lane_q) = state.interface_lane_q {
+                field.set_interface_lane(lane_q);
+            }
+            if let Some(period) = state.interface_period {
+                let phase = period > 0 && ((tick + state.interface_offset) / period) % 2 == 1;
+                field.set_interface(phase, state.interface_gate);
+            }
+            field
+        };
+        let stamp_into = |field: &mut CongestionField,
+                          units: &[((u16, u16), Option<(i8, i8)>, u32)]| {
+            for &(cell, heading, _) in units {
+                field.stamp(cell);
+                if (field.yield_on() || field.interface_on())
+                    && let Some(heading) = heading
+                {
+                    field.stamp_flow(cell, heading);
+                }
+            }
+        };
+        let mut field = make_field(self);
+        stamp_into(&mut field, &units);
+        self.field = Some(field);
+        self.house_fields.clear();
+        if self.faction {
+            let mut houses: Vec<u32> = units.iter().map(|&(_, _, house)| house).collect();
+            houses.sort_unstable();
+            houses.dedup();
+            for house in houses {
+                let mut view = make_field(self);
+                for &(cell, heading, other) in &units {
+                    if allied(house, other) {
+                        view.stamp(cell);
+                        if (view.yield_on() || view.interface_on())
+                            && let Some(heading) = heading
+                        {
+                            view.stamp_flow(cell, heading);
+                        }
+                    } else {
+                        view.stamp_contact(cell);
+                    }
+                }
+                self.house_fields.push((house, view));
             }
         }
-        self.field = Some(field);
         self.built_tick = Some(tick);
     }
 }
@@ -1031,6 +1144,17 @@ pub struct BridgeLockState {
     /// just past the exit do not plug it for the next batch.
     #[serde(default)]
     disperse: bool,
+    /// IronMarshal M4e faction awareness: a segment with enemy
+    /// houses in its zone is contested -- the direction lock,
+    /// setback, waiting-urgency cap and hold-fire all suspend
+    /// for everyone, symmetrically. The lock is a global
+    /// simulation mechanism, not one side's tool: an enemy
+    /// column must not claim a direction and freeze ours at
+    /// the entrance under fire, and a ceasefire must not cover
+    /// a fight. Allied (or same-house) columns keep the full
+    /// M4 behaviour. Off is M4 as measured.
+    #[serde(default)]
+    faction: bool,
     segments: Vec<BridgeSegment>,
     /// Geometry fingerprint of the path grid the segments were built
     /// from; a bridge built, destroyed or repaired rebuilds them.
@@ -1069,6 +1193,10 @@ struct BridgeSegment {
     waiters: [u32; 2],
     /// When each side's current wait began, for ageing.
     wait_since: [Option<u64>; 2],
+    /// M4e: enemy houses present in the segment zone at the
+    /// last refresh; the lock suspends while contested.
+    #[serde(default)]
+    contested: bool,
 }
 
 /// How far from a segment an approaching unit counts for claiming
@@ -1089,6 +1217,7 @@ impl BridgeLockState {
             clear: 0,
             meter: 0,
             disperse: false,
+            faction: false,
             segments: Vec::new(),
             built_for: None,
             built_grid: 0,
@@ -1124,6 +1253,14 @@ impl BridgeLockState {
         self.disperse
     }
 
+    pub fn set_faction(&mut self, faction: bool) {
+        self.faction = faction;
+    }
+
+    pub fn faction_on(&self) -> bool {
+        self.faction
+    }
+
     /// M4.3 dispersal target for an idle unit parked in a locked
     /// segment's exit corridor: the same axial position, laterally
     /// clear of the segment span. `None` outside every corridor.
@@ -1132,7 +1269,7 @@ impl BridgeLockState {
             return None;
         }
         for segment in &self.segments {
-            if segment.direction == 0 || segment.contains(cell) {
+            if segment.direction == 0 || segment.contains(cell) || segment.contested {
                 continue;
             }
             let (low, high) = if segment.axis_x {
@@ -1194,7 +1331,7 @@ impl BridgeLockState {
         let Some(dest) = dest else { return false };
         self.segments
             .iter()
-            .any(|segment| segment.in_hold_fire_zone(cell, dest))
+            .any(|segment| !segment.contested && segment.in_hold_fire_zone(cell, dest))
     }
 
     /// IronMarshal M4.2 exit clear, pricing half: stamp the
@@ -1218,7 +1355,7 @@ impl BridgeLockState {
             return;
         }
         for segment in &self.segments {
-            if segment.direction == 0 {
+            if segment.direction == 0 || segment.contested {
                 continue;
             }
             let (low, high) = if segment.axis_x {
@@ -1270,10 +1407,11 @@ impl BridgeLockState {
             .iter()
             .map(|segment| {
                 format!(
-                    "seg{:?} dir={} drain={} holders={:?} waiters={:?}",
+                    "seg{:?} dir={} drain={} contested={} holders={:?} waiters={:?}",
                     segment.bounds,
                     segment.direction,
                     segment.draining,
+                    segment.contested,
                     segment.holders,
                     segment.waiters
                 )
@@ -1368,6 +1506,7 @@ impl BridgeLockState {
                     holders: [0, 0],
                     waiters: [0, 0],
                     wait_since: old.map_or([None, None], |segment| segment.wait_since),
+                    contested: old.is_some_and(|segment| segment.contested),
                 });
             }
         }
@@ -1384,8 +1523,9 @@ impl BridgeLockState {
         &mut self,
         tick: u64,
         grid: &PathGrid,
-        units: &[((u16, u16), Option<(u16, u16)>, u64)],
+        units: &[((u16, u16), Option<(u16, u16)>, u64, u32)],
         grid_id: usize,
+        allied: &dyn Fn(u32, u32) -> bool,
     ) {
         self.rebuild_segments(grid, grid_id);
         for segment in &mut self.segments {
@@ -1393,7 +1533,28 @@ impl BridgeLockState {
             let mut waiters = [0u32; 2];
             // Nearest approaching unit per travel sign: (distance, id).
             let mut nearest: [Option<(i32, u64)>; 2] = [None, None];
-            for &(cell, dest, id) in units {
+            // M4e: houses present in the segment zone (on deck,
+            // approaching, in the hold-fire zone, or parked in
+            // it without a destination -- an intercepting enemy
+            // at the exit). Enemy houses together contest the
+            // segment and suspend the lock for everyone.
+            let mut zone_houses: Vec<u32> = Vec::new();
+            if self.faction {
+                for &(cell, dest, _, house) in units {
+                    let in_zone = segment.contains(cell)
+                        || dest.is_some_and(|dest| segment.in_hold_fire_zone(cell, dest))
+                        || (dest.is_none() && segment.in_zone_bounds(cell));
+                    if in_zone && !zone_houses.contains(&house) {
+                        zone_houses.push(house);
+                    }
+                }
+            }
+            segment.contested = self.faction
+                && zone_houses
+                    .iter()
+                    .enumerate()
+                    .any(|(i, &a)| zone_houses[i + 1..].iter().any(|&b| !allied(a, b)));
+            for &(cell, dest, id, _) in units {
                 let Some(dest) = dest else { continue };
                 let Some(sign) = segment.travel_sign(cell, dest) else {
                     continue;
@@ -1545,6 +1706,9 @@ impl BridgeLockState {
         admission: bool,
     ) -> bool {
         for segment in &self.segments {
+            if segment.contested {
+                continue;
+            }
             let Some(index) = segment.cell_index(target) else {
                 continue;
             };
@@ -1598,7 +1762,7 @@ impl BridgeLockState {
         // so nobody is frozen in place.
         if self.setback > 0 {
             for segment in &self.segments {
-                if segment.contains(source) || segment.contains(target) {
+                if segment.contested || segment.contains(source) || segment.contains(target) {
                     continue;
                 }
                 let Some(sign) = dest.and_then(|dest| segment.travel_sign(source, dest)) else {
@@ -1624,7 +1788,7 @@ impl BridgeLockState {
     pub fn is_waiting(&self, cell: (u16, u16), dest: Option<(u16, u16)>) -> bool {
         let Some(dest) = dest else { return false };
         self.segments.iter().any(|segment| {
-            if segment.contains(cell) {
+            if segment.contested || segment.contains(cell) {
                 return false;
             }
             let Some(sign) = segment.travel_sign(cell, dest) else {
@@ -1658,12 +1822,14 @@ impl BridgeLockState {
         self.clear.hash(hasher);
         self.meter.hash(hasher);
         self.disperse.hash(hasher);
+        self.faction.hash(hasher);
         self.flips.hash(hasher);
         self.segments.len().hash(hasher);
         for segment in &self.segments {
             segment.cells.first().hash(hasher);
             segment.direction.hash(hasher);
             segment.draining.hash(hasher);
+            segment.contested.hash(hasher);
             segment.since_tick.hash(hasher);
             segment.wait_since.hash(hasher);
         }
@@ -1752,6 +1918,23 @@ impl BridgeSegment {
     /// measured no change: the queue tail behind the approach
     /// zone and units just past the exit, already through, kept
     /// trading fire with the waiting column.
+    /// The hold-fire zone's rectangle alone (axis +-14,
+    /// lateral +-8), for units parked in it with no trip.
+    fn in_zone_bounds(&self, cell: (u16, u16)) -> bool {
+        let (low, high) = if self.axis_x {
+            (i32::from(self.bounds.0), i32::from(self.bounds.2))
+        } else {
+            (i32::from(self.bounds.1), i32::from(self.bounds.3))
+        };
+        let (lat_low, lat_high) = if self.axis_x {
+            (i32::from(self.bounds.1), i32::from(self.bounds.3))
+        } else {
+            (i32::from(self.bounds.0), i32::from(self.bounds.2))
+        };
+        (low - 14..=high + 14).contains(&self.axis_of(cell))
+            && (lat_low - 8..=lat_high + 8).contains(&self.lateral_of(cell))
+    }
+
     fn in_hold_fire_zone(&self, cell: (u16, u16), dest: (u16, u16)) -> bool {
         let (low, high) = if self.axis_x {
             (i32::from(self.bounds.0), i32::from(self.bounds.2))
