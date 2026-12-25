@@ -319,6 +319,16 @@ struct Args {
     /// dispersal of idle units parked in an exit corridor.
     /// Implies `--bridge-lock`.
     bridge_lock_disperse: bool,
+    /// `--convoy`: IronMarshal M4f convoy commitment: friendly
+    /// units waiting against a bridge lock inside its exit
+    /// corridor move laterally clear of it, original destination
+    /// restored on the flip. Implies `--bridge-lock`,
+    /// `--faction` and `--bridge-lock-disperse`.
+    convoy: bool,
+    /// `--priority`: IronMarshal M4f traffic priority (harvester
+    /// > attack missions > move) for bridge claim/ageing.
+    /// Implies `--convoy`.
+    priority: bool,
     /// `--interface-lock [period]`: IronMarshal M4c interface
     /// direction commitment; period ticks between right-of-way
     /// flips (default 600, 0 never flips). `None` is upstream.
@@ -445,6 +455,8 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         bridge_lock_clear: 0,
         bridge_lock_meter: 0,
         bridge_lock_disperse: false,
+        convoy: false,
+        priority: false,
         interface_lock: None,
         interface_lock_gate: 0,
         interface_lock_lane: None,
@@ -624,6 +636,24 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
             }
             "--crossing-dump" => args.crossing_dump = true,
             "--faction" => args.faction = true,
+            "--convoy" => {
+                args.convoy = true;
+                args.faction = true;
+                // Convoy commitment includes dispersing idle
+                // arrivals out of the exit corridor: without it
+                // the crossing column parks in its own exit and
+                // the deck never drains (Potomac allied 35 with
+                // convoy alone, 74 with dispersal).
+                args.bridge_lock_disperse = true;
+                args.bridge_lock.get_or_insert(1200);
+            }
+            "--priority" => {
+                args.priority = true;
+                args.convoy = true;
+                args.faction = true;
+                args.bridge_lock_disperse = true;
+                args.bridge_lock.get_or_insert(1200);
+            }
             "--crossing-allied" => args.crossing_allied = true,
             "--crossing-intercept" => args.crossing_intercept = true,
             "--frame-profile" => args.frame_profile = true,
@@ -2387,14 +2417,18 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
             args.bridge_lock_clear,
             args.bridge_lock_meter,
             args.bridge_lock_disperse,
+            args.convoy,
+            args.priority,
         );
         println!(
-            "bridge_lock t_max={t_max} holdfire={} setback={} clear={} meter={} disperse={}",
+            "bridge_lock t_max={t_max} holdfire={} setback={} clear={} meter={} disperse={} convoy={} priority={}",
             args.bridge_lock_holdfire,
             args.bridge_lock_setback,
             args.bridge_lock_clear,
             args.bridge_lock_meter,
-            args.bridge_lock_disperse
+            args.bridge_lock_disperse,
+            args.convoy,
+            args.priority
         );
     }
     if args.faction {
