@@ -396,6 +396,16 @@ pub struct CongestionField {
     /// batch hold instead of queueing under fire.
     faction: bool,
     contact: Vec<u8>,
+    /// IronMarshal M4g adaptive grading (opt-in, `--adaptive`):
+    /// the density cap becomes a smooth phase-fraction gate
+    /// instead of a cliff, and batch-held units suppress
+    /// re-path escalation (see `interface_hold_waiting`).
+    adaptive: bool,
+    /// Position inside the current interface period, permille.
+    interface_phase_frac: u16,
+    /// Live mobile units stamped into this snapshot: the
+    /// scale grade for the hold (see `rebuild`).
+    unit_count: u32,
 }
 
 impl CongestionField {
@@ -423,6 +433,9 @@ impl CongestionField {
             interface_hold_density: 0,
             faction: false,
             contact: vec![0; cells],
+            adaptive: false,
+            interface_phase_frac: 0,
+            unit_count: 0,
         }
     }
 
@@ -543,6 +556,125 @@ impl CongestionField {
         self.interface_hold_density = density;
     }
 
+    pub fn set_adaptive(&mut self, adaptive: bool) {
+        self.adaptive = adaptive;
+    }
+
+    pub fn adaptive_on(&self) -> bool {
+        self.adaptive
+    }
+
+    /// M4g density grading. Non-adaptive is the M4d hard cap:
+    /// neighbourhood density above the cap exempts the unit.
+    /// Adaptive smooths the cliff (validation: cap 25/26/27
+    /// swung flat arrivals 106/133/116): density at or below
+    /// cap-4 holds for the whole phase, cap+4 or above never
+    /// holds, and the band between holds for a phase fraction
+    /// that shrinks linearly with density, so a one-point cap
+    /// change moves only a slice of the phase instead of
+    /// flipping whole columns.
+    fn density_exempts(&self, density: u8) -> bool {
+        let cap = i32::from(self.interface_hold_density);
+        let density = i32::from(density);
+        if !self.adaptive {
+            return density > cap;
+        }
+        if density <= cap - 4 {
+            return false;
+        }
+        if density > cap {
+            return true;
+        }
+        // The 4 density points below the cap hold for a
+        // shrinking share of the phase instead of the whole
+        // phase, so a one-point cap change moves a slice of
+        // the phase (validation cliff: cap 25/26/27 swung
+        // arrivals 106/133/116). Above the cap stays exempt:
+        // holding the densest core measured worse, it is the
+        // packed mass the cap exists to release. Scaled by
+        // the army-size grade.
+        i32::from(self.interface_phase_frac) * 5 >= (cap + 1 - density) * self.hold_scale_permille()
+    }
+
+    /// M4g army-size grade for the batch hold, permille of
+    /// the phase the hold may occupy. Validation: a 200-unit
+    /// crossing column and a 2,000-unit march batch cleanly,
+    /// a 400-unit march floods re-paths -- a medium army has
+    /// room to flow around the interface and batching only
+    /// freezes it, while a small column interlocks whole and
+    /// a mass army saturates the map either way. The share
+    /// ramps down across 240..320 live mobile units, rests
+    /// at zero through the medium band, and ramps back up
+    /// across 900..1,400.
+    fn hold_scale_permille(&self) -> i32 {
+        if !self.adaptive {
+            return 1000;
+        }
+        let count = i32::try_from(self.unit_count).unwrap_or(i32::MAX);
+        match count {
+            ..=240 => 1000,
+            241..=320 => (320 - count) * 1000 / 80,
+            321..=900 => 0,
+            901..=1400 => (count - 900) * 1000 / 500,
+            _ => 1000,
+        }
+    }
+
+    /// M4g: whether a unit at `cell` bound for `dest` is in
+    /// the batch-held column this phase. Held units must not
+    /// escalate re-paths: validation measured the 400-unit
+    /// march request flood (7,896 -> 45,380) as held units
+    /// re-pathing against the hold, while the 200-unit
+    /// crossing and 2,000-unit march stayed healthy. The
+    /// movement ladders consult this and simply wait out the
+    /// phase, like bridge-lock waiters.
+    pub fn interface_hold_waiting(&self, cell: (u16, u16), dest: (u16, u16)) -> bool {
+        if !self.adaptive || !self.interface_on || !self.interface_hold {
+            return false;
+        }
+        if self.hold_scale_permille() == 0 {
+            return false;
+        }
+        // Small columns keep the re-path shuffle that helps
+        // them sort at the interface (flat120 enemy measured
+        // worse with suppression); the flood suppression
+        // exists for is a medium/mass-army effect.
+        if self.unit_count <= 240 {
+            return false;
+        }
+        let toward = (
+            i32::from(dest.0) - i32::from(cell.0),
+            i32::from(dest.1) - i32::from(cell.1),
+        );
+        if toward.0.abs() + toward.1.abs() <= self.interface_hold_trip.max(16) {
+            return false;
+        }
+        // Canonical advancing step: the diagonal step toward
+        // the destination, whose canonical sign
+        // `interface_hold_blocks` reads from its x component
+        // first. (Dominant-axis reading missed diagonal
+        // marches, whose held units kept re-pathing.)
+        let canonical = if toward.0 != 0 {
+            toward.0 > 0
+        } else {
+            toward.1 > 0
+        };
+        if canonical == self.interface_phase {
+            return false;
+        }
+        if cell.0 >= self.width || cell.1 >= self.height {
+            return false;
+        }
+        let index = usize::from(cell.1) * usize::from(self.width) + usize::from(cell.0);
+        if self.faction && self.contact[index] > 0 {
+            return false;
+        }
+        if self.interface_hold_density > 0 && self.density_exempts(self.density[index]) {
+            return false;
+        }
+        true
+    }
+
     /// M4c batch hold, movement half: during a phase, the
     /// yielding direction may not take an advancing step at
     /// all, so its column waits where it stands while the
@@ -567,6 +699,12 @@ impl CongestionField {
         }
         let canonical = step.0 > 0 || (step.0 == 0 && step.1 > 0);
         if canonical == self.interface_phase {
+            return false;
+        }
+        // M4g army-size grade: in the medium band the hold
+        // rests entirely (see `hold_scale_permille`); the
+        // density band applies the same share per unit.
+        if self.adaptive && self.hold_scale_permille() == 0 {
             return false;
         }
         let toward = (
@@ -597,8 +735,9 @@ impl CongestionField {
         if self.interface_hold_density > 0
             && from.0 < self.width
             && from.1 < self.height
-            && self.density[usize::from(from.1) * usize::from(self.width) + usize::from(from.0)]
-                > self.interface_hold_density
+            && self.density_exempts(
+                self.density[usize::from(from.1) * usize::from(self.width) + usize::from(from.0)],
+            )
         {
             return false;
         }
@@ -781,7 +920,20 @@ impl CongestionField {
         goal: (u16, u16),
     ) -> f32 {
         let mut extra = 0.0;
-        let beta_quarters = if self.yield_on {
+        // M4g context grade: flat-ground yield pricing is for
+        // long marches. A short trip crossing a bridge deck
+        // is the bridge lock's context, and map-wide flow
+        // pricing there measured harmful on every retail
+        // bridge (Deadman allied 66 -> 13 with the full
+        // combo always on). Clear-corridor pricing for a
+        // trip crossing a graded segment still applies.
+        let trip_cells = (i32::from(goal.0) - i32::from(start.0)).abs()
+            + (i32::from(goal.1) - i32::from(start.1)).abs();
+        let clear_trip = self.trip_crosses_clear_segment(start, goal);
+        if self.adaptive && trip_cells <= 48 && !clear_trip {
+            return 0.0;
+        }
+        let beta_quarters = if self.yield_on && !(self.adaptive && trip_cells <= 48) {
             self.yield_beta_quarters
         } else {
             self.clear_beta_quarters
@@ -819,7 +971,8 @@ impl CongestionField {
             if dx.abs() >= dy.abs() { dx.signum() } else { 0 },
             if dy.abs() >= dx.abs() { dy.signum() } else { 0 },
         );
-        if (self.yield_on || self.trip_crosses_clear_segment(start, goal)) && trip != (0, 0) {
+        if ((self.yield_on && !(self.adaptive && trip_cells <= 48)) || clear_trip) && trip != (0, 0)
+        {
             // Lateral offset of `to` from the goal line, in quarter
             // cells, positive to the right.
             let offset = (
@@ -863,6 +1016,8 @@ pub struct CongestionState {
     /// (strategic rerouting), and enemy contact releases the
     /// batch hold. Off is the M3/M4b/M4d global field.
     faction: bool,
+    /// M4g adaptive grading (opt-in, `--adaptive`).
+    adaptive: bool,
     built_tick: Option<u64>,
     field: Option<CongestionField>,
     house_fields: Vec<(u32, CongestionField)>,
@@ -884,6 +1039,7 @@ impl CongestionState {
             interface_hold_density: 0,
             interface_offset: 0,
             faction: false,
+            adaptive: false,
             built_tick: None,
             field: None,
             house_fields: Vec::new(),
@@ -958,6 +1114,15 @@ impl CongestionState {
         self.faction
     }
 
+    pub fn set_adaptive(&mut self, adaptive: bool) {
+        self.adaptive = adaptive;
+        self.built_tick = None;
+    }
+
+    pub fn adaptive_on(&self) -> bool {
+        self.adaptive
+    }
+
     pub fn set_clear_beta_quarters(&mut self, beta_quarters: Option<u8>) {
         self.clear_beta_quarters = beta_quarters;
         self.built_tick = None;
@@ -971,6 +1136,7 @@ impl CongestionState {
             || self.interface_period.is_some()
             || self.interface_lane_q.is_some()
             || self.interface_budget > 1
+            || self.adaptive
     }
 
     /// The current snapshot, if one has been built.
@@ -1033,12 +1199,17 @@ impl CongestionState {
             field.set_interface_hold_move_only(state.interface_hold_move_only);
             field.set_interface_hold_density(state.interface_hold_density);
             field.set_faction(state.faction);
+            field.set_adaptive(state.adaptive);
             if let Some(lane_q) = state.interface_lane_q {
                 field.set_interface_lane(lane_q);
             }
             if let Some(period) = state.interface_period {
                 let phase = period > 0 && ((tick + state.interface_offset) / period) % 2 == 1;
                 field.set_interface(phase, state.interface_gate);
+                if period > 0 {
+                    field.interface_phase_frac =
+                        (((tick + state.interface_offset) % period) * 1000 / period) as u16;
+                }
             }
             field
         };
@@ -1054,6 +1225,7 @@ impl CongestionState {
             }
         };
         let mut field = make_field(self);
+        field.unit_count = units.len() as u32;
         stamp_into(&mut field, &units);
         self.field = Some(field);
         self.house_fields.clear();
@@ -1063,6 +1235,7 @@ impl CongestionState {
             houses.dedup();
             for house in houses {
                 let mut view = make_field(self);
+                view.unit_count = units.len() as u32;
                 for &(cell, heading, other) in &units {
                     if allied(house, other) {
                         view.stamp(cell);
@@ -1175,6 +1348,16 @@ pub struct BridgeLockState {
     /// a waiter from clearing the exit corridor.
     #[serde(default)]
     priority: bool,
+    /// IronMarshal M4g adaptive grading (opt-in, `--adaptive`):
+    /// per-segment parameters graded by bridge geometry (deck
+    /// length/width, nearby bypass segments, exit space) and
+    /// queue size instead of one Potomac-tuned set. Short
+    /// decks with nearby bypasses suspend the lock entirely
+    /// (Deadman: locking one of eight short bridges measured
+    /// worse than off); clear/setback depths and the convoy
+    /// exit face scale with deck length and exit space.
+    #[serde(default)]
+    adaptive: bool,
     /// Units currently displaced by convoy yielding, with the
     /// destination to restore. Simulation state like the lock
     /// itself: a load must not strand a unit beside a bridge
@@ -1243,6 +1426,30 @@ struct BridgeSegment {
     /// last refresh; the lock suspends while contested.
     #[serde(default)]
     contested: bool,
+    /// M4g geometry grade, recomputed on rebuild: other
+    /// segments whose centre is within 64 cells (bypass
+    /// routes a queue could divert to).
+    #[serde(default)]
+    bypass_near: u32,
+    /// M4g geometry grade: walkable ground cells in the
+    /// smaller exit rectangle (18 deep, lateral span +-8),
+    /// the space a waiting queue has to stand in.
+    #[serde(default)]
+    exit_space_min: u32,
+    /// M4g: short deck with nearby bypasses; the lock
+    /// suspends like a contested segment and traffic
+    /// diverts instead of queueing for one bridge.
+    #[serde(default)]
+    suspended: bool,
+    /// M4g unit-type grade, recomputed each refresh: the
+    /// only traffic at this segment is infantry, which
+    /// shares sub-cell positions and shuffles through
+    /// without a direction lock (Potomac allied E1:
+    /// lock 14 arrived vs 21 off). Inactive like
+    /// `suspended` while it holds; a vehicle approaching
+    /// reactivates the lock.
+    #[serde(default)]
+    infantry_only: bool,
 }
 
 /// How far from a segment an approaching unit counts for claiming
@@ -1266,6 +1473,7 @@ impl BridgeLockState {
             faction: false,
             convoy: false,
             priority: false,
+            adaptive: false,
             yielded: Vec::new(),
             segments: Vec::new(),
             built_for: None,
@@ -1326,6 +1534,79 @@ impl BridgeLockState {
         self.priority
     }
 
+    pub fn set_adaptive(&mut self, adaptive: bool) {
+        self.adaptive = adaptive;
+    }
+
+    pub fn adaptive_on(&self) -> bool {
+        self.adaptive
+    }
+
+    /// M4g graded clear depth for one segment. Non-adaptive
+    /// is the configured depth. Adaptive: many nearby
+    /// bypasses price nothing (the queue should divert, not
+    /// be priced out of an exit it can route around --
+    /// Carville clear measured 45 -> 12); a long deck needs
+    /// the full depth to keep its exit draining (Hills
+    /// convoy+clear 17 -> 70); a long deck with a bypass
+    /// nearby and a medium deck take half; a short single
+    /// deck keeps the full depth (Potomac). A cramped exit
+    /// (little walkable ground past the deck) caps at half:
+    /// pricing a queue out of a corridor with nowhere to
+    /// stand just churns it.
+    fn clear_for(&self, segment: &BridgeSegment) -> i32 {
+        if !self.adaptive {
+            return self.clear;
+        }
+        if segment.suspended {
+            return 0;
+        }
+        let length = segment.length();
+        let mut clear = if segment.bypass_near >= 5 {
+            0
+        } else if length >= 20 {
+            self.clear
+        } else if length >= 7 {
+            (self.clear + 1) / 2
+        } else {
+            self.clear
+        };
+        if segment.exit_space_min < 120 {
+            clear = clear.min((self.clear + 1) / 2);
+        }
+        clear
+    }
+
+    /// M4g graded setback for one segment. A long deck's
+    /// queue already waits far from the far exit, so a deep
+    /// setback only freezes it (BayOPigs setback 4 measured
+    /// 99 -> 38, setback 2 with clear 3 kept 98); a medium
+    /// deck with bypasses keeps the deep setback that keeps
+    /// its queue out of the exit face (Carville 45); a short
+    /// single deck keeps it too (Potomac full combo 74).
+    fn setback_for(&self, segment: &BridgeSegment) -> i32 {
+        if !self.adaptive {
+            return self.setback;
+        }
+        if segment.suspended {
+            return 0;
+        }
+        let length = segment.length();
+        let mut setback = if length >= 14 {
+            2.min(self.setback)
+        } else if segment.bypass_near >= 5 {
+            self.setback
+        } else if length >= 7 {
+            2.min(self.setback)
+        } else {
+            self.setback
+        };
+        if segment.exit_space_min < 120 {
+            setback = setback.min(2);
+        }
+        setback
+    }
+
     /// M4f convoy yielding, planning half: given every live
     /// mobile ground unit (cell, destination, stable id, house,
     /// priority), return destination overrides `(stable_id,
@@ -1339,7 +1620,7 @@ impl BridgeLockState {
     pub fn convoy_moves(
         &mut self,
         tick: u64,
-        units: &[((u16, u16), Option<(u16, u16)>, u64, u32, u8)],
+        units: &[((u16, u16), Option<(u16, u16)>, u64, u32, u8, bool)],
     ) -> Vec<(u64, (u16, u16))> {
         if !self.convoy || !self.faction {
             return Vec::new();
@@ -1348,7 +1629,8 @@ impl BridgeLockState {
         // Restore or drop existing yields.
         let mut kept = Vec::new();
         for mut yielded in std::mem::take(&mut self.yielded) {
-            let Some(&(_, dest, _, _, _)) = units.iter().find(|u| u.2 == yielded.stable_id) else {
+            let Some(&(_, dest, _, _, _, _)) = units.iter().find(|u| u.2 == yielded.stable_id)
+            else {
                 continue; // Dead or gone: nothing to restore.
             };
             // No re-order detection here: destination
@@ -1371,7 +1653,9 @@ impl BridgeLockState {
             let restore = match segment {
                 None => true,
                 Some(segment) => {
-                    segment.contested || segment.direction == 0 || segment.direction == yielded.sign
+                    segment.inactive()
+                        || segment.direction == 0
+                        || segment.direction == yielded.sign
                 }
             };
             if restore {
@@ -1398,11 +1682,21 @@ impl BridgeLockState {
                         (i32::from(segment.bounds.0), i32::from(segment.bounds.2))
                     };
                     let lateral = segment.lateral_of(cell);
-                    if (lat_low - 8..=lat_high + 8).contains(&lateral) {
+                    let face_half = if self.adaptive {
+                        (segment.width() + 4).clamp(8, 12)
+                    } else {
+                        8
+                    };
+                    let park = if self.adaptive {
+                        (segment.width() + 7).clamp(11, 15)
+                    } else {
+                        11
+                    };
+                    if (lat_low - face_half..=lat_high + face_half).contains(&lateral) {
                         let target_lateral = if lateral - lat_low <= lat_high - lateral {
-                            lat_low - 11
+                            lat_low - park
                         } else {
-                            lat_high + 11
+                            lat_high + park
                         };
                         let axis = segment.axis_of(cell);
                         let target_axis = axis + i32::from(segment.direction) * 3;
@@ -1425,8 +1719,16 @@ impl BridgeLockState {
         // Displace waiting units blocking an exit corridor.
         let mut ordered: Vec<_> = units.iter().collect();
         ordered.sort_by_key(|unit| unit.2);
-        for &&(cell, dest, id, _, priority) in &ordered {
+        for &&(cell, dest, id, _, priority, vehicle) in &ordered {
             let Some(dest) = dest else { continue };
+            // M4g unit-type grade: infantry share sub-cell
+            // positions and shuffle through an exit face
+            // without displacement; convoy ownership of an
+            // infantry column measured worse than off
+            // (Potomac allied E1 21 -> 14). Vehicles only.
+            if self.adaptive && !vehicle {
+                continue;
+            }
             if self.yielded.iter().any(|yielded| yielded.stable_id == id) {
                 continue;
             }
@@ -1436,7 +1738,7 @@ impl BridgeLockState {
             // deck never drains). Priority buys claim order
             // and faster ageing flips, not a parked queue.
             for segment in &self.segments {
-                if segment.contested || segment.direction == 0 || segment.contains(cell) {
+                if segment.inactive() || segment.direction == 0 || segment.contains(cell) {
                     continue;
                 }
                 // Travel sign across the segment; fall back to
@@ -1492,15 +1794,39 @@ impl BridgeLockState {
                 // drain (measured: corridor-only yielding
                 // stranded 29 of 50 waiters in the exit face,
                 // arrivals 31-36, flips stuck at 1).
-                if !(1..=18).contains(&past_exit)
-                    || !(lat_low - 8..=lat_high + 8).contains(&lateral)
+                // M4g geometry grade: the exit face a waiting
+                // column must clear scales with deck length
+                // (a long deck drains a long column into a
+                // deeper face; Hills 22-long measured 17 with
+                // the Potomac 18-deep face) and the parking
+                // offset with deck width. Queue-size grade: a
+                // short waiting queue shuffles aside on its
+                // own, so displacement only engages once the
+                // opposite waiters reach a batch.
+                let face_depth = if self.adaptive {
+                    (segment.length() + 6).clamp(18, 30)
+                } else {
+                    18
+                };
+                let face_half = if self.adaptive {
+                    (segment.width() + 4).clamp(8, 12)
+                } else {
+                    8
+                };
+                if !(1..=face_depth).contains(&past_exit)
+                    || !(lat_low - face_half..=lat_high + face_half).contains(&lateral)
                 {
                     continue;
                 }
-                let target_lateral = if lateral - lat_low <= lat_high - lateral {
-                    lat_low - 11
+                let park = if self.adaptive {
+                    (segment.width() + 7).clamp(11, 15)
                 } else {
-                    lat_high + 11
+                    11
+                };
+                let target_lateral = if lateral - lat_low <= lat_high - lateral {
+                    lat_low - park
+                } else {
+                    lat_high + park
                 };
                 if target_lateral < 0 {
                     continue;
@@ -1540,7 +1866,7 @@ impl BridgeLockState {
             return None;
         }
         for segment in &self.segments {
-            if segment.direction == 0 || segment.contains(cell) || segment.contested {
+            if segment.direction == 0 || segment.contains(cell) || segment.inactive() {
                 continue;
             }
             let (low, high) = if segment.axis_x {
@@ -1602,7 +1928,7 @@ impl BridgeLockState {
         let Some(dest) = dest else { return false };
         self.segments
             .iter()
-            .any(|segment| !segment.contested && segment.in_hold_fire_zone(cell, dest))
+            .any(|segment| !segment.inactive() && segment.in_hold_fire_zone(cell, dest))
     }
 
     /// IronMarshal M4.2 exit clear, pricing half: stamp the
@@ -1626,7 +1952,11 @@ impl BridgeLockState {
             return;
         }
         for segment in &self.segments {
-            if segment.direction == 0 || segment.contested {
+            if segment.direction == 0 || segment.inactive() {
+                continue;
+            }
+            let clear = self.clear_for(segment);
+            if clear <= 0 {
                 continue;
             }
             let (low, high) = if segment.axis_x {
@@ -1644,7 +1974,7 @@ impl BridgeLockState {
             } else {
                 (0, segment.direction)
             };
-            for gap in 1..=self.clear {
+            for gap in 1..=clear {
                 let axis = if segment.direction > 0 {
                     high + gap
                 } else {
@@ -1680,13 +2010,20 @@ impl BridgeLockState {
                 .iter()
                 .map(|segment| {
                     format!(
-                        "seg{:?} dir={} drain={} contested={} holders={:?} waiters={:?}",
+                        "seg{:?} dir={} drain={} contested={} holders={:?} waiters={:?} len={} wid={} bypass={} exit_space={} suspended={} clear={} setback={}",
                         segment.bounds,
                         segment.direction,
                         segment.draining,
                         segment.contested,
                         segment.holders,
-                        segment.waiters
+                        segment.waiters,
+                        segment.length(),
+                        segment.width(),
+                        segment.bypass_near,
+                        segment.exit_space_min,
+                        segment.suspended,
+                        self.clear_for(segment),
+                        self.setback_for(segment)
                     )
                 })
                 .collect::<Vec<_>>()
@@ -1780,10 +2117,74 @@ impl BridgeLockState {
                     waiters: [0, 0],
                     wait_since: old.map_or([None, None], |segment| segment.wait_since),
                     contested: old.is_some_and(|segment| segment.contested),
+                    bypass_near: 0,
+                    exit_space_min: 0,
+                    suspended: false,
+                    infantry_only: false,
                 });
             }
         }
         segments.sort_by_key(|segment| segment.cells.first().copied());
+        // M4g geometry grades: bypass routes nearby and the
+        // standing room past each exit, from the same grid
+        // the segments were built from. Deterministic in the
+        // map alone; no external configuration.
+        let centres: Vec<(i32, i32)> = segments
+            .iter()
+            .map(|segment| {
+                (
+                    (i32::from(segment.bounds.0) + i32::from(segment.bounds.2)) / 2,
+                    (i32::from(segment.bounds.1) + i32::from(segment.bounds.3)) / 2,
+                )
+            })
+            .collect();
+        for (index, segment) in segments.iter_mut().enumerate() {
+            segment.bypass_near = centres
+                .iter()
+                .enumerate()
+                .filter(|(other, centre)| {
+                    *other != index
+                        && (centre.0 - centres[index].0).abs() <= 64
+                        && (centre.1 - centres[index].1).abs() <= 64
+                })
+                .count() as u32;
+            let (low, high) = if segment.axis_x {
+                (i32::from(segment.bounds.0), i32::from(segment.bounds.2))
+            } else {
+                (i32::from(segment.bounds.1), i32::from(segment.bounds.3))
+            };
+            let (lat_low, lat_high) = if segment.axis_x {
+                (i32::from(segment.bounds.1), i32::from(segment.bounds.3))
+            } else {
+                (i32::from(segment.bounds.0), i32::from(segment.bounds.2))
+            };
+            let mut exit_space_min = u32::MAX;
+            for side in 0..2 {
+                let mut space = 0u32;
+                for gap in 1..=18 {
+                    let axis = if side == 0 { low - gap } else { high + gap };
+                    for lateral in (lat_low - 8)..=(lat_high + 8) {
+                        if axis < 0 || lateral < 0 {
+                            continue;
+                        }
+                        let (x, y) = if segment.axis_x {
+                            (axis as u16, lateral as u16)
+                        } else {
+                            (lateral as u16, axis as u16)
+                        };
+                        if grid
+                            .cell(x, y)
+                            .is_some_and(|cell| cell.ground_walkable && !cell.bridge_walkable)
+                        {
+                            space += 1;
+                        }
+                    }
+                }
+                exit_space_min = exit_space_min.min(space);
+            }
+            segment.exit_space_min = exit_space_min;
+            segment.suspended = self.adaptive && segment.length() <= 5 && segment.bypass_near >= 3;
+        }
         self.segments = segments;
     }
 
@@ -1796,7 +2197,7 @@ impl BridgeLockState {
         &mut self,
         tick: u64,
         grid: &PathGrid,
-        units: &[((u16, u16), Option<(u16, u16)>, u64, u32, u8)],
+        units: &[((u16, u16), Option<(u16, u16)>, u64, u32, u8, bool)],
         grid_id: usize,
         allied: &dyn Fn(u32, u32) -> bool,
     ) {
@@ -1819,7 +2220,7 @@ impl BridgeLockState {
             // segment and suspend the lock for everyone.
             let mut zone_houses: Vec<u32> = Vec::new();
             if self.faction {
-                for &(cell, dest, _, house, _) in units {
+                for &(cell, dest, _, house, _, _) in units {
                     let in_zone = segment.contains(cell)
                         || dest.is_some_and(|dest| segment.in_hold_fire_zone(cell, dest))
                         || (dest.is_none() && segment.in_zone_bounds(cell));
@@ -1833,7 +2234,29 @@ impl BridgeLockState {
                     .iter()
                     .enumerate()
                     .any(|(i, &a)| zone_houses[i + 1..].iter().any(|&b| !allied(a, b)));
-            for &(cell, dest, id, _, priority) in units {
+            if self.adaptive {
+                segment.infantry_only = !units.iter().any(|&(cell, dest, _, _, _, vehicle)| {
+                    vehicle
+                        && dest.is_some_and(|dest| {
+                            segment.contains(cell)
+                                || segment
+                                    .travel_sign(cell, dest)
+                                    .and_then(|sign| segment.approach_distance(cell, sign, true))
+                                    .is_some()
+                        })
+                });
+            }
+            if segment.suspended || segment.infantry_only {
+                // M4g bypass/type grade: no direction is claimed,
+                // so nobody queues for this deck.
+                segment.direction = 0;
+                segment.draining = false;
+                segment.holders = [0, 0];
+                segment.waiters = [0, 0];
+                segment.wait_since = [None, None];
+                continue;
+            }
+            for &(cell, dest, id, _, priority, _) in units {
                 let Some(dest) = dest else { continue };
                 let Some(sign) = segment.travel_sign(cell, dest) else {
                     continue;
@@ -1841,7 +2264,8 @@ impl BridgeLockState {
                 let side = usize::from(sign > 0);
                 if segment.contains(cell) {
                     holders[side] += 1;
-                } else if let Some(distance) = segment.approach_distance(cell, sign) {
+                } else if let Some(distance) = segment.approach_distance(cell, sign, self.adaptive)
+                {
                     waiters[side] += 1;
                     waiter_weight[side] += if self.priority {
                         u32::from(priority) + 1
@@ -2022,7 +2446,7 @@ impl BridgeLockState {
         admission: bool,
     ) -> bool {
         for segment in &self.segments {
-            if segment.contested {
+            if segment.inactive() {
                 continue;
             }
             let Some(index) = segment.cell_index(target) else {
@@ -2078,7 +2502,15 @@ impl BridgeLockState {
         // so nobody is frozen in place.
         if self.setback > 0 {
             for segment in &self.segments {
-                if segment.contested || segment.contains(source) || segment.contains(target) {
+                if segment.contested
+                    || segment.suspended
+                    || segment.contains(source)
+                    || segment.contains(target)
+                {
+                    continue;
+                }
+                let setback = self.setback_for(segment);
+                if setback <= 0 {
                     continue;
                 }
                 let Some(sign) = dest.and_then(|dest| segment.travel_sign(source, dest)) else {
@@ -2087,8 +2519,8 @@ impl BridgeLockState {
                 if !(segment.draining || (segment.direction != 0 && sign == -segment.direction)) {
                     continue;
                 }
-                if segment.in_setback(target, sign, self.setback)
-                    && !segment.in_setback(source, sign, self.setback)
+                if segment.in_setback(target, sign, setback)
+                    && !segment.in_setback(source, sign, setback)
                 {
                     return true;
                 }
@@ -2104,7 +2536,7 @@ impl BridgeLockState {
     pub fn is_waiting(&self, cell: (u16, u16), dest: Option<(u16, u16)>) -> bool {
         let Some(dest) = dest else { return false };
         self.segments.iter().any(|segment| {
-            if segment.contested || segment.contains(cell) {
+            if segment.inactive() || segment.contains(cell) {
                 return false;
             }
             let Some(sign) = segment.travel_sign(cell, dest) else {
@@ -2124,7 +2556,10 @@ impl BridgeLockState {
             // the tail at urgency 2, whose x1000 queue pricing
             // routed it around the far bridge (Potomac arrivals
             // 61 -> 3 at meter 6). Cap the whole held queue.
-            metered || segment.approach_distance(cell, sign).is_some()
+            metered
+                || segment
+                    .approach_distance(cell, sign, self.adaptive)
+                    .is_some()
         })
     }
 
@@ -2141,6 +2576,7 @@ impl BridgeLockState {
         self.faction.hash(hasher);
         self.convoy.hash(hasher);
         self.priority.hash(hasher);
+        self.adaptive.hash(hasher);
         self.yielded.len().hash(hasher);
         for yielded in &self.yielded {
             yielded.stable_id.hash(hasher);
@@ -2155,6 +2591,8 @@ impl BridgeLockState {
             segment.direction.hash(hasher);
             segment.draining.hash(hasher);
             segment.contested.hash(hasher);
+            segment.suspended.hash(hasher);
+            segment.infantry_only.hash(hasher);
             segment.since_tick.hash(hasher);
             segment.wait_since.hash(hasher);
         }
@@ -2162,6 +2600,28 @@ impl BridgeLockState {
 }
 
 impl BridgeSegment {
+    /// Deck length along its long axis, in cells.
+    fn length(&self) -> i32 {
+        if self.axis_x {
+            i32::from(self.bounds.2) - i32::from(self.bounds.0) + 1
+        } else {
+            i32::from(self.bounds.3) - i32::from(self.bounds.1) + 1
+        }
+    }
+
+    /// Deck width across its long axis, in cells.
+    fn inactive(&self) -> bool {
+        self.contested || self.suspended || self.infantry_only
+    }
+
+    fn width(&self) -> i32 {
+        if self.axis_x {
+            i32::from(self.bounds.3) - i32::from(self.bounds.1) + 1
+        } else {
+            i32::from(self.bounds.2) - i32::from(self.bounds.0) + 1
+        }
+    }
+
     fn contains(&self, cell: (u16, u16)) -> bool {
         self.cell_index(cell).is_some()
     }
@@ -2213,7 +2673,7 @@ impl BridgeSegment {
     /// Chebyshev distance to the segment bounds when `cell` is in
     /// the approach zone on the entry side for travel `sign`,
     /// laterally aligned with the segment; `None` otherwise.
-    fn approach_distance(&self, cell: (u16, u16), sign: i8) -> Option<i32> {
+    fn approach_distance(&self, cell: (u16, u16), sign: i8, adaptive: bool) -> Option<i32> {
         let (low, high) = if self.axis_x {
             (i32::from(self.bounds.0), i32::from(self.bounds.2))
         } else {
@@ -2226,12 +2686,26 @@ impl BridgeSegment {
         };
         let axis = self.axis_of(cell);
         let entry_gap = if sign > 0 { low - axis } else { axis - high };
-        if !(1..=BRIDGE_LOCK_APPROACH).contains(&entry_gap) {
+        // M4g: a long deck's batch is claimed from further
+        // out and counted across a wider face, or the empty
+        // segment re-arbitrates between trickling columns
+        // (Hills flips measured 60 with the fixed zone).
+        let approach = if adaptive {
+            self.length().clamp(BRIDGE_LOCK_APPROACH, 18)
+        } else {
+            BRIDGE_LOCK_APPROACH
+        };
+        if !(1..=approach).contains(&entry_gap) {
             return None;
         }
         let lateral = self.lateral_of(cell);
         let lateral_gap = (lat_low - lateral).max(lateral - lat_high).max(0);
-        if lateral_gap > 6 {
+        let lateral_max = if adaptive {
+            (self.width() + 4).clamp(6, 12)
+        } else {
+            6
+        };
+        if lateral_gap > lateral_max {
             return None;
         }
         Some(entry_gap.max(lateral_gap))

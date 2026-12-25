@@ -349,6 +349,11 @@ struct Args {
     /// suspend the lock/hold-fire; allied-only pricing fields;
     /// enemy contact releases the batch hold).
     faction: bool,
+    /// `--adaptive`: IronMarshal M4g graded parameters; implies
+    /// the full validated combo (yield 0.5, scoped hold,
+    /// bridge lock + holdfire/setback/clear, convoy, priority,
+    /// faction) with per-segment/per-scale grading.
+    adaptive: bool,
     /// `--crossing-allied`: the two crossing houses are allied
     /// (friendly crossing instead of enemy head-on).
     crossing_allied: bool,
@@ -468,6 +473,7 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         interface_lock_offset: 0,
         crossing_dump: false,
         faction: false,
+        adaptive: false,
         crossing_allied: false,
         crossing_intercept: false,
         serial_scans: false,
@@ -653,6 +659,29 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
                 args.faction = true;
                 args.bridge_lock_disperse = true;
                 args.bridge_lock.get_or_insert(1200);
+            }
+            "--adaptive" => {
+                args.adaptive = true;
+                args.yield_beta.get_or_insert(2);
+                args.interface_lock.get_or_insert(900);
+                args.interface_lock_hold = true;
+                if args.interface_lock_hold_trip == 0 {
+                    args.interface_lock_hold_trip = 48;
+                }
+                if args.interface_lock_hold_density == 0 {
+                    args.interface_lock_hold_density = 26;
+                }
+                args.bridge_lock.get_or_insert(1200);
+                args.bridge_lock_holdfire = true;
+                if args.bridge_lock_setback == 0 {
+                    args.bridge_lock_setback = 4;
+                }
+                if args.bridge_lock_clear == 0 {
+                    args.bridge_lock_clear = 6;
+                }
+                args.bridge_lock_disperse = true;
+                args.convoy = true;
+                args.priority = true;
             }
             "--crossing-allied" => args.crossing_allied = true,
             "--crossing-intercept" => args.crossing_intercept = true,
@@ -2434,6 +2463,10 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
     if args.faction {
         scenario.runtime.simulation.set_faction(true);
         println!("faction=true");
+    }
+    if args.adaptive {
+        scenario.runtime.simulation.set_adaptive(true);
+        println!("adaptive=true");
     }
     if !args.serial_scans {
         scenario.runtime.simulation.batch_target_scans();
