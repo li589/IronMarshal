@@ -331,6 +331,60 @@ impl Simulation {
         }
     }
 
+    /// Turn the IronMarshal M4 bridge direction lock on
+    /// (`t_max` ticks of one-way admission before a waiting opposite
+    /// column forces a drain-and-flip) or off (`None`, the default
+    /// and upstream behaviour). The lock state is simulation state:
+    /// it serializes and hashes with the world.
+    pub fn set_bridge_lock(&mut self, t_max: Option<u64>) {
+        self.bridge_lock = t_max.map(crate::sim::pathfinding::BridgeLockState::new);
+    }
+
+    /// Bridge-lock direction flips so far, when the mode is on.
+    pub fn bridge_lock_flips(&self) -> Option<u64> {
+        self.bridge_lock.as_ref().map(|lock| lock.flips())
+    }
+
+    pub fn bridge_lock_summary(&self) -> Option<String> {
+        self.bridge_lock.as_ref().map(|lock| lock.summary())
+    }
+
+    /// Advance the bridge locks from live occupancy, once per tick
+    /// before searches and movement read the entry gate.
+    fn refresh_bridge_lock(&mut self) {
+        if self.bridge_lock.is_none() {
+            return;
+        }
+        let Some(grid) = self.map.path_grid.clone() else {
+            return;
+        };
+        let tick = self.session.tick();
+        let units: Vec<((u16, u16), Option<(u16, u16)>, u64)> = self
+            .substrate
+            .entities
+            .iter_with_hot()
+            .filter(|(_, actor, hot)| {
+                actor.category().is_foot()
+                    && actor.locomotor.is_some()
+                    && hot.status().reachable_in_cell_list(hot.is_alive())
+            })
+            .map(|(_, actor, _)| {
+                let cell = (actor.position.rx(), actor.position.ry());
+                let dest = match actor.navigation.nav_com() {
+                    Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) => {
+                        Some((rx, ry))
+                    }
+                    _ => None,
+                };
+                (cell, dest, actor.stable_id())
+            })
+            .collect();
+        if let Some(lock) = &mut self.bridge_lock {
+            let grid_id = std::sync::Arc::as_ptr(&grid) as usize;
+            lock.refresh(tick, &grid, &units, grid_id);
+        }
+    }
+
     /// The current congestion snapshot, when the mode is on and a tick
     /// has built one.
     pub(crate) fn congestion_field(&self) -> Option<&crate::sim::pathfinding::CongestionField> {
@@ -405,6 +459,7 @@ impl Simulation {
             .logic
             .sync_entity_slots(entities.slot_layout_version(), |id| entities.slot_of(id));
         self.refresh_congestion_field();
+        self.refresh_bridge_lock();
         let scan_enabled = self.scan_batch.is_some() && self.map.resolved_terrain.is_some();
         let path_area =
             crate::sim::frame_profile::area(crate::sim::frame_profile::phase::PATHFINDING);

@@ -641,6 +641,7 @@ impl Simulation {
                 cell,
                 direction,
                 height,
+                self.bridge_lock.as_ref(),
             )?;
             self.foot_mark_put(id, rules, Some(call.rules.overlay_registry()));
             code
@@ -668,6 +669,7 @@ impl Simulation {
                 cell,
                 direction,
                 height,
+                self.bridge_lock.as_ref(),
             )?
         } else {
             let registry = Some(call.rules.overlay_registry());
@@ -708,6 +710,7 @@ impl Simulation {
                 cell,
                 direction,
                 height,
+                self.bridge_lock.as_ref(),
             );
             foot_mark_query_restore(
                 self.playfield_bounds(),
@@ -944,6 +947,23 @@ impl Simulation {
             .entities
             .get(id)
             .ok_or("retired Drive/Ship code-2 owner")?;
+        // IronMarshal M4: a unit waiting at a locked bridge entrance
+        // must not escalate to an urgency-2 re-path; that pricing
+        // routes it around a distant bridge instead of queueing.
+        let urgency = if urgency > 1
+            && self.bridge_lock.as_ref().is_some_and(|lock| {
+                let dest = match actor.navigation.nav_com() {
+                    Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) => {
+                        Some((rx, ry))
+                    }
+                    _ => None,
+                };
+                lock.is_waiting((actor.position.rx(), actor.position.ry()), dest)
+            }) {
+            1
+        } else {
+            urgency
+        };
         // Keep the queued directions while the file is moving. A sustained
         // blockage still escalates to the normal urgent re-path.
         if urgency == 1
@@ -1294,6 +1314,7 @@ impl Simulation {
                     second_cell,
                     second as u8,
                     height2,
+                    self.bridge_lock.as_ref(),
                 )?;
                 let overlay = track_overlay(
                     self.map.resolved_terrain.as_ref(),
@@ -1601,10 +1622,11 @@ pub(super) fn track_can_enter(
     cell: (i16, i16),
     direction: u8,
     height: i32,
+    bridge_lock: Option<&crate::sim::pathfinding::BridgeLockState>,
 ) -> Result<u8, String> {
     let terrain = resolved_terrain.ok_or("Drive/Ship candidate query requires map cells")?;
     let native_cell = terrain.native_cell_identity(cell);
-    let code = crate::sim::world::entry_reads(
+    let mut reads = crate::sim::world::entry_reads(
         playfield_bounds,
         object_placement_scope_depth,
         occupancy,
@@ -1623,8 +1645,12 @@ pub(super) fn track_can_enter(
         overlays,
         ares_firestorm,
         rules,
-    )
-    .foot_can_enter(
+    );
+    // IronMarshal M4 bridge direction lock: the movement admission
+    // must see the same lock the search priced, or a queued column
+    // enters against it on its old route.
+    reads.bridge_lock = bridge_lock;
+    let code = reads.foot_can_enter(
         id,
         native_cell,
         InfantryEntryArgs {

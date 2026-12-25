@@ -576,6 +576,495 @@ impl CongestionState {
     }
 }
 
+/// IronMarshal M4 bottleneck direction lock (opt-in; see
+/// `docs/ironmarshal/BENCH.md`): one direction lock per bridge segment
+/// (a connected component of bridge-walkable cells). Upstream derives
+/// bridge lanes afresh in every search and no reservation survives a
+/// search, so two columns meeting on a narrow deck interlock and the
+/// queues behind them freeze. The lock is cross-frame simulation
+/// state: it is serialized and hashed (unlike the congestion pricing
+/// snapshot), because a load that dropped it would leave opposing
+/// units on a deck with no right-of-way. Absent (`None` on the
+/// simulation) is the upstream behaviour, bit for bit.
+///
+/// Enforcement is admission, not pricing: entering a segment against
+/// the locked direction classifies as code 2, the friendly-queue
+/// class, so searches price the wait and movement queues at the
+/// entrance instead of entering. Units already on the segment are
+/// never gated; they clear it. Holder counts are recomputed from
+/// live occupancy every tick, so a death, a re-order or a push off
+/// the deck cannot leak a holder and lock the map.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct BridgeLockState {
+    /// Longest one direction may keep admitting new units while the
+    /// other side waits before the gate closes to drain and flip.
+    t_max: u64,
+    segments: Vec<BridgeSegment>,
+    /// Geometry fingerprint of the path grid the segments were built
+    /// from; a bridge built, destroyed or repaired rebuilds them.
+    built_for: Option<(u16, u16, u64)>,
+    /// Identity of the path grid allocation the segments were built
+    /// from; the geometry fingerprint is only recomputed when the
+    /// grid is replaced (bridge built/destroyed/repaired).
+    #[serde(skip)]
+    built_grid: usize,
+    /// Direction flips so far, for bench diagnostics.
+    flips: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct BridgeSegment {
+    /// Segment cells, sorted; binary-searched by the entry gate.
+    cells: Vec<(u16, u16)>,
+    /// Deck and ground level per cell, parallel to `cells`, so the
+    /// gate can tell deck traffic from traffic passing underneath.
+    levels: Vec<(u8, u8)>,
+    bounds: (u16, u16, u16, u16),
+    /// True when the segment's long axis is x.
+    axis_x: bool,
+    /// Locked travel direction along the axis: +1, -1, or 0 idle.
+    direction: i8,
+    /// Gate closed to new entrants while the segment drains for a
+    /// flip (or while both directions are already inside).
+    draining: bool,
+    /// Tick draining began, for the abort timeout.
+    drain_since: u64,
+    /// Tick the current direction started admitting.
+    since_tick: u64,
+    /// Units on the segment at the last refresh, by travel sign.
+    holders: [u32; 2],
+    /// Approaching units waiting on each side at the last refresh.
+    waiters: [u32; 2],
+    /// When each side's current wait began, for ageing.
+    wait_since: [Option<u64>; 2],
+}
+
+/// How far from a segment an approaching unit counts for claiming
+/// its direction. The claim must happen before either column reaches
+/// the deck, or both enter in the same tick and interlock inside.
+const BRIDGE_LOCK_APPROACH: i32 = 10;
+/// Opposite waiters needed, with `t_max`, to force a drain-and-flip.
+const BRIDGE_LOCK_Q_MIN: u32 = 5;
+/// Longest opposite wait before a drain-and-flip is forced anyway.
+const BRIDGE_LOCK_W_MAX: u64 = 900;
+
+impl BridgeLockState {
+    pub fn new(t_max: u64) -> Self {
+        Self {
+            t_max,
+            segments: Vec::new(),
+            built_for: None,
+            built_grid: 0,
+            flips: 0,
+        }
+    }
+
+    pub fn flips(&self) -> u64 {
+        self.flips
+    }
+
+    pub fn summary(&self) -> String {
+        self.segments
+            .iter()
+            .map(|segment| {
+                format!(
+                    "seg{:?} dir={} drain={} holders={:?} waiters={:?}",
+                    segment.bounds, segment.direction, segment.draining, segment.holders,
+                    segment.waiters
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
+    pub fn segment_count(&self) -> usize {
+        self.segments.len()
+    }
+
+    fn geometry_fingerprint(grid: &PathGrid) -> (u16, u16, u64) {
+        let mut hash = 0u64;
+        for y in 0..grid.height() {
+            for x in 0..grid.width() {
+                if grid.cell(x, y).is_some_and(|cell| cell.bridge_walkable) {
+                    hash ^= (u64::from(x) << 16 | u64::from(y)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                    hash = hash.rotate_left(7);
+                }
+            }
+        }
+        (grid.width(), grid.height(), hash)
+    }
+
+    /// (Re)build segments from the grid's bridge-walkable components,
+    /// keeping each surviving segment's lock state by its first cell.
+    fn rebuild_segments(&mut self, grid: &PathGrid, grid_id: usize) {
+        if self.built_grid == grid_id && self.built_for.is_some() {
+            return;
+        }
+        self.built_grid = grid_id;
+        let fingerprint = Self::geometry_fingerprint(grid);
+        if self.built_for == Some(fingerprint) {
+            return;
+        }
+        self.built_for = Some(fingerprint);
+        let (width, height) = (grid.width(), grid.height());
+        let walkable = |x: u16, y: u16| grid.cell(x, y).is_some_and(|cell| cell.bridge_walkable);
+        let mut seen = vec![false; usize::from(width) * usize::from(height)];
+        let mut segments = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                let index = usize::from(y) * usize::from(width) + usize::from(x);
+                if seen[index] || !walkable(x, y) {
+                    continue;
+                }
+                let mut stack = vec![(x, y)];
+                seen[index] = true;
+                let mut cells = Vec::new();
+                while let Some((cx, cy)) = stack.pop() {
+                    cells.push((cx, cy));
+                    for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+                        let (nx, ny) = (i32::from(cx) + dx, i32::from(cy) + dy);
+                        if nx < 0 || ny < 0 || nx >= i32::from(width) || ny >= i32::from(height) {
+                            continue;
+                        }
+                        let (nx, ny) = (nx as u16, ny as u16);
+                        let nindex = usize::from(ny) * usize::from(width) + usize::from(nx);
+                        if !seen[nindex] && walkable(nx, ny) {
+                            seen[nindex] = true;
+                            stack.push((nx, ny));
+                        }
+                    }
+                }
+                cells.sort_unstable();
+                let bounds = cells.iter().fold((x, y, x, y), |b, &(cx, cy)| {
+                    (b.0.min(cx), b.1.min(cy), b.2.max(cx), b.3.max(cy))
+                });
+                let levels = cells
+                    .iter()
+                    .map(|&(cx, cy)| {
+                        grid.cell(cx, cy)
+                            .map(|cell| (cell.bridge_deck_level, cell.ground_level))
+                            .unwrap_or((0, 0))
+                    })
+                    .collect();
+                let axis_x = bounds.2 - bounds.0 >= bounds.3 - bounds.1;
+                let old = self
+                    .segments
+                    .iter()
+                    .find(|segment| segment.cells.first() == cells.first());
+                segments.push(BridgeSegment {
+                    cells,
+                    levels,
+                    bounds,
+                    axis_x,
+                    direction: old.map_or(0, |segment| segment.direction),
+                    draining: old.is_some_and(|segment| segment.draining),
+                    drain_since: old.map_or(0, |segment| segment.drain_since),
+                    since_tick: old.map_or(0, |segment| segment.since_tick),
+                    holders: [0, 0],
+                    waiters: [0, 0],
+                    wait_since: old.map_or([None, None], |segment| segment.wait_since),
+                });
+            }
+        }
+        segments.sort_by_key(|segment| segment.cells.first().copied());
+        self.segments = segments;
+    }
+
+    /// Advance every segment's lock from live occupancy. `units` is
+    /// every live mobile ground unit: stable id, cell, and its
+    /// destination cell when it has one. Called once per tick before
+    /// searches and movement read the gate, so every reader in the
+    /// tick sees the same lock and the result is thread-count free.
+    pub fn refresh(
+        &mut self,
+        tick: u64,
+        grid: &PathGrid,
+        units: &[((u16, u16), Option<(u16, u16)>, u64)],
+        grid_id: usize,
+    ) {
+        self.rebuild_segments(grid, grid_id);
+        for segment in &mut self.segments {
+            let mut holders = [0u32; 2];
+            let mut waiters = [0u32; 2];
+            // Nearest approaching unit per travel sign: (distance, id).
+            let mut nearest: [Option<(i32, u64)>; 2] = [None, None];
+            for &(cell, dest, id) in units {
+                let Some(dest) = dest else { continue };
+                let Some(sign) = segment.travel_sign(cell, dest) else {
+                    continue;
+                };
+                let side = usize::from(sign > 0);
+                if segment.contains(cell) {
+                    holders[side] += 1;
+                } else if let Some(distance) = segment.approach_distance(cell, sign) {
+                    waiters[side] += 1;
+                    let claim = (distance, id);
+                    if nearest[side].is_none_or(|best| claim < best) {
+                        nearest[side] = Some(claim);
+                    }
+                }
+            }
+            segment.holders = holders;
+            segment.waiters = waiters;
+            for side in 0..2 {
+                let sign = if side == 1 { 1 } else { -1 };
+                if waiters[side] > 0 && segment.direction == -sign {
+                    segment.wait_since[side].get_or_insert(tick);
+                } else {
+                    segment.wait_since[side] = None;
+                }
+            }
+            let inside = holders[0] + holders[1];
+            if holders[0] > 0 && holders[1] > 0 {
+                // Both directions already inside (claimed before the
+                // lock saw them, or pushed in): admit nobody new
+                // until one direction clears.
+                segment.direction = 0;
+                if !segment.draining {
+                    segment.drain_since = tick;
+                }
+                segment.draining = true;
+                continue;
+            }
+            if inside > 0 {
+                let sign = if holders[1] > 0 { 1 } else { -1 };
+                if segment.direction != sign {
+                    segment.direction = sign;
+                    segment.since_tick = tick;
+                    self.flips += 1;
+                }
+                let opposite = usize::from(sign < 0);
+                let starved = waiters[opposite] >= BRIDGE_LOCK_Q_MIN
+                    && tick.saturating_sub(segment.since_tick) >= self.t_max
+                    || segment.wait_since[opposite]
+                        .is_some_and(|since| tick.saturating_sub(since) >= BRIDGE_LOCK_W_MAX);
+                if starved && !segment.draining {
+                    segment.draining = true;
+                    segment.drain_since = tick;
+                }
+                // A drain that cannot clear (the exit is packed by
+                // the waiting column) must not freeze the segment:
+                // reopen the current direction and try again later.
+                if segment.draining
+                    && tick.saturating_sub(segment.drain_since) >= 450
+                {
+                    segment.draining = false;
+                    segment.since_tick = tick;
+                    segment.wait_since = [None, None];
+                }
+                continue;
+            }
+            // Empty segment: settle who may enter next.
+            if segment.draining {
+                segment.draining = false;
+                let waiting = [waiters[0] > 0, waiters[1] > 0];
+                if waiting[0] != waiting[1] {
+                    segment.direction = if waiting[1] { 1 } else { -1 };
+                    segment.since_tick = tick;
+                    self.flips += 1;
+                    continue;
+                }
+            }
+            let current = segment.direction;
+            if current != 0 {
+                let side = usize::from(current > 0);
+                let opposite = 1 - side;
+                let held_too_long = waiters[opposite] >= BRIDGE_LOCK_Q_MIN
+                    && tick.saturating_sub(segment.since_tick) >= self.t_max
+                    || segment.wait_since[opposite]
+                        .is_some_and(|since| tick.saturating_sub(since) >= BRIDGE_LOCK_W_MAX);
+                if waiters[side] > 0 && !held_too_long {
+                    continue; // The batch is still coming; keep admitting it.
+                }
+                if held_too_long && waiters[opposite] > 0 {
+                    segment.direction = -current;
+                    segment.since_tick = tick;
+                    self.flips += 1;
+                    continue;
+                }
+                if waiters[side] == 0 && waiters[opposite] == 0 {
+                    segment.direction = 0;
+                    continue;
+                }
+            }
+            // Arbitrate between approaching columns: nearest unit
+            // claims the segment, stable id breaks ties, so every
+            // observer agrees without a race.
+            segment.direction = match (nearest[0], nearest[1]) {
+                (Some(a), Some(b)) => {
+                    if a <= b {
+                        -1
+                    } else {
+                        1
+                    }
+                }
+                (Some(_), None) => -1,
+                (None, Some(_)) => 1,
+                (None, None) => 0,
+            };
+            if segment.direction != current && segment.direction != 0 {
+                segment.since_tick = tick;
+                self.flips += 1;
+            }
+        }
+    }
+
+    /// Whether a unit stepping from `source` into `target` at
+    /// `height`, bound for `dest`, must wait at the entrance: the
+    /// segment is locked against its travel direction, or draining
+    /// for a flip. Units already on the segment, bound for a cell
+    /// on it, or passing underneath the deck are never gated.
+    pub fn blocks_entry(
+        &self,
+        source: (u16, u16),
+        target: (u16, u16),
+        height: i32,
+        dest: Option<(u16, u16)>,
+    ) -> bool {
+        for segment in &self.segments {
+            let Some(index) = segment.cell_index(target) else {
+                continue;
+            };
+            if segment.contains(source) {
+                return false;
+            }
+            let (deck, ground) = segment.levels[index];
+            if height < i32::from(deck) && height <= i32::from(ground) && deck != ground {
+                return false; // Passing underneath the deck.
+            }
+            let sign = match dest {
+                Some(dest) => match segment.travel_sign(source, dest) {
+                    Some(sign) => sign,
+                    None => return false,
+                },
+                None => {
+                    let step = if segment.axis_x {
+                        i32::from(target.0) - i32::from(source.0)
+                    } else {
+                        i32::from(target.1) - i32::from(source.1)
+                    };
+                    if step == 0 {
+                        return false;
+                    }
+                    step.signum() as i8
+                }
+            };
+            return segment.draining || (segment.direction != 0 && sign == -segment.direction);
+        }
+        false
+    }
+
+    /// Whether a unit at `cell` bound for `dest` is waiting on a
+    /// segment locked against it (or draining): its re-path urgency
+    /// must not escalate, or the queue pricing routes it around a
+    /// distant bridge and the request flood returns.
+    pub fn is_waiting(&self, cell: (u16, u16), dest: Option<(u16, u16)>) -> bool {
+        let Some(dest) = dest else { return false };
+        self.segments.iter().any(|segment| {
+            !segment.contains(cell)
+                && segment.travel_sign(cell, dest).is_some_and(|sign| {
+                    segment.draining
+                        || (segment.direction != 0 && sign == -segment.direction)
+                })
+                && segment.approach_distance(cell, segment.travel_sign(cell, dest).unwrap()).is_some()
+        })
+    }
+
+    /// Fold the lock state into a state hash. Only called when the
+    /// mode is on, so the default hash is untouched.
+    pub fn hash_state(&self, hasher: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        self.t_max.hash(hasher);
+        self.flips.hash(hasher);
+        self.segments.len().hash(hasher);
+        for segment in &self.segments {
+            segment.cells.first().hash(hasher);
+            segment.direction.hash(hasher);
+            segment.draining.hash(hasher);
+            segment.since_tick.hash(hasher);
+            segment.wait_since.hash(hasher);
+        }
+    }
+}
+
+impl BridgeSegment {
+    fn contains(&self, cell: (u16, u16)) -> bool {
+        self.cell_index(cell).is_some()
+    }
+
+    fn cell_index(&self, cell: (u16, u16)) -> Option<usize> {
+        if cell.0 < self.bounds.0
+            || cell.0 > self.bounds.2
+            || cell.1 < self.bounds.1
+            || cell.1 > self.bounds.3
+        {
+            return None;
+        }
+        self.cells.binary_search(&cell).ok()
+    }
+
+    fn axis_of(&self, cell: (u16, u16)) -> i32 {
+        i32::from(if self.axis_x { cell.0 } else { cell.1 })
+    }
+
+    fn lateral_of(&self, cell: (u16, u16)) -> i32 {
+        i32::from(if self.axis_x { cell.1 } else { cell.0 })
+    }
+
+    /// Travel sign of a unit at `cell` bound for `dest` across this
+    /// segment: +1 toward the high end, -1 toward the low end.
+    /// `None` when the trip does not cross the segment (destination
+    /// on it, or on the same side the unit already is).
+    fn travel_sign(&self, cell: (u16, u16), dest: (u16, u16)) -> Option<i8> {
+        let (low, high) = if self.axis_x {
+            (i32::from(self.bounds.0), i32::from(self.bounds.2))
+        } else {
+            (i32::from(self.bounds.1), i32::from(self.bounds.3))
+        };
+        let dest_axis = self.axis_of(dest);
+        if (low..=high).contains(&dest_axis) {
+            return None;
+        }
+        let sign = if dest_axis > high { 1 } else { -1 };
+        // A unit already past the segment, bound further the same
+        // way, is not crossing it.
+        let cell_axis = self.axis_of(cell);
+        if !self.contains(cell)
+            && ((sign > 0 && cell_axis > high) || (sign < 0 && cell_axis < low))
+        {
+            return None;
+        }
+        Some(sign)
+    }
+
+    /// Chebyshev distance to the segment bounds when `cell` is in
+    /// the approach zone on the entry side for travel `sign`,
+    /// laterally aligned with the segment; `None` otherwise.
+    fn approach_distance(&self, cell: (u16, u16), sign: i8) -> Option<i32> {
+        let (low, high) = if self.axis_x {
+            (i32::from(self.bounds.0), i32::from(self.bounds.2))
+        } else {
+            (i32::from(self.bounds.1), i32::from(self.bounds.3))
+        };
+        let (lat_low, lat_high) = if self.axis_x {
+            (i32::from(self.bounds.1), i32::from(self.bounds.3))
+        } else {
+            (i32::from(self.bounds.0), i32::from(self.bounds.2))
+        };
+        let axis = self.axis_of(cell);
+        let entry_gap = if sign > 0 { low - axis } else { axis - high };
+        if !(1..=BRIDGE_LOCK_APPROACH).contains(&entry_gap) {
+            return None;
+        }
+        let lateral = self.lateral_of(cell);
+        let lateral_gap = (lat_low - lateral).max(lateral - lat_high).max(0);
+        if lateral_gap > 6 {
+            return None;
+        }
+        Some(entry_gap.max(lateral_gap))
+    }
+}
+
 /// The chosen zone corridor and the graph that gives each cell its zone.
 #[derive(Debug, Clone, Copy)]
 pub struct HierarchyGate<'a> {

@@ -423,6 +423,12 @@ impl Simulation {
                     if self.turn_streams {
                         b"turn-streams-v1".hash(h);
                     }
+                    // IronMarshal M4 bridge direction lock; absent
+                    // (the default) folds nothing.
+                    if let Some(lock) = &self.bridge_lock {
+                        b"bridge-lock-v1".hash(h);
+                        lock.hash_state(h);
+                    }
                 }),
             ),
             (

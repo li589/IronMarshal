@@ -1276,6 +1276,14 @@ pub struct Simulation {
     /// host (sim-bench `--congestion`) turns it on per run.
     #[serde(skip)]
     pub(crate) congestion: Option<crate::sim::pathfinding::CongestionState>,
+    /// IronMarshal M4 bridge direction lock (opt-in, default off):
+    /// one direction lock per bridge segment. Unlike congestion
+    /// pricing this is simulation state, saved and hashed with the
+    /// world, because a load that dropped it would leave opposing
+    /// units on a deck with no right-of-way. The host (sim-bench
+    /// `--bridge-lock`) turns it on per run.
+    #[serde(default)]
+    pub(crate) bridge_lock: Option<crate::sim::pathfinding::BridgeLockState>,
     /// Idle objects sleep (`idle_sleep`). A runtime setting: never saved or
     /// hashed, and no result depends on it.
     #[serde(skip)]
