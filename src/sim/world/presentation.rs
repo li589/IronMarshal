@@ -147,6 +147,7 @@ impl Simulation {
                 expiry_listeners: super::expiry_listeners::ExpiryListeners::detached(),
                 path_batch: None,
                 congestion: None,
+                bridge_lock: None,
                 idle_sleep: self.idle_sleep.clone(),
                 scan_batch: None,
                 effect_anims: self.effect_anims.clone(),

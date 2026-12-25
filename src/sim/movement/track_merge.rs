@@ -149,6 +149,7 @@ pub(super) fn try_file_merge(
         target,
         d,
         height,
+        None,
     )?;
     if entry != 0 || !call.accept_chain(&mut state, index as i32) {
         return Ok(false);

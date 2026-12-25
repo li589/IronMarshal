@@ -90,6 +90,9 @@ pub struct EntryReadContext<'a> {
     /// IronMarshal congestion pricing snapshot, when the opt-in mode is
     /// on; `None` (the default) is upstream behaviour.
     pub(in crate::sim) congestion: Option<&'a crate::sim::pathfinding::CongestionField>,
+    /// IronMarshal M4 bridge direction lock, when the opt-in mode is
+    /// on; `None` (the default) is upstream behaviour.
+    pub(in crate::sim) bridge_lock: Option<&'a crate::sim::pathfinding::BridgeLockState>,
 }
 
 impl Simulation {
@@ -116,6 +119,7 @@ impl Simulation {
             rules,
         );
         reads.congestion = self.congestion_field();
+        reads.bridge_lock = self.bridge_lock.as_ref();
         reads
     }
 }
@@ -163,6 +167,7 @@ pub fn entry_reads<'a>(
         rules,
         facts: None,
         congestion: None,
+        bridge_lock: None,
     }
 }
 
@@ -1317,6 +1322,37 @@ fn classify_foot_entry_step<'a>(
     args: crate::sim::movement::infantry_entry::InfantryEntryArgs,
     backstep_verified: bool,
 ) -> Result<u8, String> {
+    // IronMarshal M4 bridge direction lock: entering a locked
+    // segment against its direction (or while it drains for a flip)
+    // is the friendly-queue class, so searches price the wait and
+    // movement queues at the entrance. Search and movement share
+    // this decision, so a route never promises an entry the step
+    // would refuse. Trains keep their own directional constraints.
+    if let Some(lock) = live.bridge_lock
+        && !mover.obj.is_train
+    {
+        let target = live.coord(cell);
+        if target.0 >= 0 && target.1 >= 0 {
+            let source = match args.previous_cell {
+                Some(previous) => live.coord(previous),
+                None => (mover.e.position.rx() as i16, mover.e.position.ry() as i16),
+            };
+            if source.0 >= 0 && source.1 >= 0 {
+                let dest = match mover.e.navigation.nav_com() {
+                    Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) => Some((rx, ry)),
+                    _ => None,
+                };
+                if lock.blocks_entry(
+                    (source.0 as u16, source.1 as u16),
+                    (target.0 as u16, target.1 as u16),
+                    args.height,
+                    dest,
+                ) {
+                    return Ok(2);
+                }
+            }
+        }
+    }
     if let Some(step) = mover_plain_step(live, mover, cell, args, backstep_verified) {
         if let Some(code) = plain_step_entry(live, mover, step, args.direction) {
             debug_assert!(

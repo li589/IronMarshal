@@ -297,6 +297,11 @@ struct Args {
     /// (oncoming-flow strength) in quarters (stored x4); beta 0 is
     /// keep-right only. `None` is upstream behaviour.
     yield_beta: Option<u8>,
+    /// `--bridge-lock [t_max]`: IronMarshal M4 bridge direction
+    /// lock; t_max ticks of one-way admission before a waiting
+    /// opposite column forces a drain-and-flip (default 1200).
+    /// `None` is upstream behaviour.
+    bridge_lock: Option<u64>,
     /// `--crossing-dump`: print an ASCII map of final crossing unit
     /// positions (a/A house 0 unarrived/arrived, b/B house 1).
     crossing_dump: bool,
@@ -394,6 +399,7 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         serial_paths: false,
         congestion: None,
         yield_beta: None,
+        bridge_lock: None,
         crossing_dump: false,
         serial_scans: false,
         shared_stream: false,
@@ -503,6 +509,8 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
                 }
                 args.yield_beta = Some(quarters as u8);
             }
+            "--bridge-lock" => args.bridge_lock = Some(1200),
+            "--bridge-lock-tmax" => args.bridge_lock = Some(number(value()?)?),
             "--crossing-dump" => args.crossing_dump = true,
             "--frame-profile" => args.frame_profile = true,
             "--lan" => args.lan = true,
@@ -2165,6 +2173,10 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
         scenario.runtime.simulation.set_yield(Some(beta_quarters));
         println!("yield beta={}", f64::from(beta_quarters) / 4.0);
     }
+    if let Some(t_max) = args.bridge_lock {
+        scenario.runtime.simulation.set_bridge_lock(Some(t_max));
+        println!("bridge_lock t_max={t_max}");
+    }
     if !args.serial_scans {
         scenario.runtime.simulation.batch_target_scans();
     }
@@ -2371,6 +2383,12 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
     frames?;
     csv_written?;
     frame_hashes_written?;
+    if let Some(flips) = runtime.simulation.bridge_lock_flips() {
+        println!("bridge_lock flips={flips}");
+        if let Some(summary) = runtime.simulation.bridge_lock_summary() {
+            println!("bridge_lock {summary}");
+        }
+    }
     let final_hash = runtime.simulation.state_hash();
     println!("final_hash={final_hash:016x}");
     let (asleep, counted) = runtime.simulation.idle_sleep_counts();

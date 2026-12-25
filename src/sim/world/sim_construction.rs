@@ -293,6 +293,7 @@ impl Simulation {
             expiry_listeners: Default::default(),
             path_batch: None,
             congestion: None,
+            bridge_lock: None,
             idle_sleep: Default::default(),
             scan_batch: None,
             effect_anims: Default::default(),
