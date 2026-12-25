@@ -335,6 +335,14 @@ pub struct CongestionField {
     /// keep-right lane preference.
     yield_on: bool,
     yield_beta_quarters: u8,
+    /// M4.2 exit-clear flow strength when yield itself is off:
+    /// prices only the stamped corridor flow, without turning
+    /// on keep-right or unit-flow pricing map-wide.
+    clear_beta_quarters: u8,
+    /// M4.2: bridge segments whose exit corridor is priced;
+    /// keep-right lane pricing applies to trips crossing one
+    /// even when M4b yield is off, and nowhere else.
+    clear_segments: Vec<((u16, u16, u16, u16), bool)>,
     /// Summed travel heading of the units around each cell, stamped
     /// with the same 5x5 kernel as the density. A step against the
     /// local flow is priced, a step with it is not, so two columns
@@ -355,6 +363,8 @@ impl CongestionField {
             density: vec![0; cells],
             yield_on: false,
             yield_beta_quarters: 0,
+            clear_beta_quarters: 0,
+            clear_segments: Vec::new(),
             flow_x: vec![0; cells],
             flow_y: vec![0; cells],
         }
@@ -369,6 +379,41 @@ impl CongestionField {
 
     pub fn yield_on(&self) -> bool {
         self.yield_on
+    }
+
+    pub fn set_clear_beta(&mut self, beta_quarters: u8) {
+        self.clear_beta_quarters = beta_quarters;
+    }
+
+    pub fn note_clear_segment(&mut self, bounds: (u16, u16, u16, u16), axis_x: bool) {
+        self.clear_segments.push((bounds, axis_x));
+    }
+
+    fn trip_crosses_clear_segment(&self, start: (u16, u16), goal: (u16, u16)) -> bool {
+        self.clear_segments.iter().any(|&(bounds, axis_x)| {
+            let (low, high, from, to) = if axis_x {
+                (
+                    i32::from(bounds.0),
+                    i32::from(bounds.2),
+                    i32::from(start.0),
+                    i32::from(goal.0),
+                )
+            } else {
+                (
+                    i32::from(bounds.1),
+                    i32::from(bounds.3),
+                    i32::from(start.1),
+                    i32::from(goal.1),
+                )
+            };
+            (from < low && to > high) || (from > high && to < low)
+        })
+    }
+
+    /// Whether searches should price steps against the flow
+    /// field at all (M4b yield, or M4.2 corridor flow alone).
+    pub fn flow_pricing_on(&self) -> bool {
+        self.yield_on || self.clear_beta_quarters > 0
     }
 
     /// Stamp one unit at `cell` with the 5x5 kernel.
@@ -454,7 +499,12 @@ impl CongestionField {
         goal: (u16, u16),
     ) -> f32 {
         let mut extra = 0.0;
-        if self.yield_beta_quarters > 0 && to.0 < self.width && to.1 < self.height {
+        let beta_quarters = if self.yield_on {
+            self.yield_beta_quarters
+        } else {
+            self.clear_beta_quarters
+        };
+        if beta_quarters > 0 && to.0 < self.width && to.1 < self.height {
             let index = usize::from(to.1) * usize::from(self.width) + usize::from(to.0);
             let step = (
                 i32::from(to.0) - i32::from(from.0),
@@ -463,8 +513,7 @@ impl CongestionField {
             let against =
                 -(step.0 * i32::from(self.flow_x[index]) + step.1 * i32::from(self.flow_y[index]));
             if against > 0 {
-                extra +=
-                    f32::from(self.yield_beta_quarters) * f32::from(against.min(16) as u8) / 32.0;
+                extra += f32::from(beta_quarters) * f32::from(against.min(16) as u8) / 32.0;
             }
         }
         // Eight-way trip direction, as `corridor::heading` quantizes.
@@ -476,7 +525,7 @@ impl CongestionField {
             if dx.abs() >= dy.abs() { dx.signum() } else { 0 },
             if dy.abs() >= dx.abs() { dy.signum() } else { 0 },
         );
-        if trip != (0, 0) {
+        if (self.yield_on || self.trip_crosses_clear_segment(start, goal)) && trip != (0, 0) {
             // Lateral offset of `to` from the goal line, in quarter
             // cells, positive to the right.
             let offset = (
@@ -502,6 +551,7 @@ pub struct CongestionState {
     /// M4b yield order: `Some(beta_quarters)` is on (beta 0 keeps
     /// only the keep-right preference), `None` is off.
     yield_beta_quarters: Option<u8>,
+    clear_beta_quarters: Option<u8>,
     built_tick: Option<u64>,
     field: Option<CongestionField>,
 }
@@ -511,6 +561,7 @@ impl CongestionState {
         Self {
             alpha_quarters,
             yield_beta_quarters: None,
+            clear_beta_quarters: None,
             built_tick: None,
             field: None,
         }
@@ -534,14 +585,25 @@ impl CongestionState {
         self.yield_beta_quarters.is_some()
     }
 
+    pub fn set_clear_beta_quarters(&mut self, beta_quarters: Option<u8>) {
+        self.clear_beta_quarters = beta_quarters;
+        self.built_tick = None;
+    }
+
     /// Whether either opt-in pricing mode is on.
     pub fn any_on(&self) -> bool {
-        self.alpha_quarters > 0 || self.yield_beta_quarters.is_some()
+        self.alpha_quarters > 0
+            || self.yield_beta_quarters.is_some()
+            || self.clear_beta_quarters.is_some()
     }
 
     /// The current snapshot, if one has been built.
     pub fn field(&self) -> Option<&CongestionField> {
         self.field.as_ref()
+    }
+
+    pub fn field_mut(&mut self) -> Option<&mut CongestionField> {
+        self.field.as_mut()
     }
 
     /// Whether the snapshot is missing or from an earlier tick.
@@ -562,6 +624,9 @@ impl CongestionState {
         let mut field = CongestionField::new(width, height, self.alpha_quarters);
         if let Some(beta_quarters) = self.yield_beta_quarters {
             field.set_yield(beta_quarters);
+        }
+        if let Some(beta_quarters) = self.clear_beta_quarters {
+            field.set_clear_beta(beta_quarters);
         }
         for (cell, heading) in units {
             field.stamp(cell);
@@ -615,6 +680,14 @@ pub struct BridgeLockState {
     /// instead of packing the entrance. 0 disables it.
     #[serde(default)]
     setback: i32,
+    /// IronMarshal M4.2: exit-corridor clear depth in cells.
+    /// The locked direction's flow is stamped into the corridor
+    /// this many cells past the segment exit (see
+    /// `stamp_clear_flow`), pricing the waiting column out of
+    /// the exit, and the waiting urgency cap covers the whole
+    /// held queue. 0 disables.
+    #[serde(default)]
+    clear: i32,
     segments: Vec<BridgeSegment>,
     /// Geometry fingerprint of the path grid the segments were built
     /// from; a bridge built, destroyed or repaired rebuilds them.
@@ -670,6 +743,7 @@ impl BridgeLockState {
             t_max,
             hold_fire: false,
             setback: 0,
+            clear: 0,
             segments: Vec::new(),
             built_for: None,
             built_grid: 0,
@@ -689,6 +763,10 @@ impl BridgeLockState {
         self.setback = setback.max(0);
     }
 
+    pub fn set_clear(&mut self, clear: i32) {
+        self.clear = clear.max(0);
+    }
+
     /// Whether a unit at `cell` bound for `dest` is under M4.1
     /// hold-fire: its trip crosses a segment and it is on the
     /// segment or in its approach zone. Suppressing only the
@@ -705,6 +783,70 @@ impl BridgeLockState {
         self.segments
             .iter()
             .any(|segment| segment.in_hold_fire_zone(cell, dest))
+    }
+
+    /// IronMarshal M4.2 exit clear, pricing half: stamp the
+    /// locked direction's flow into the exit corridor (the
+    /// `clear` cells past the segment on the side the locked
+    /// column exits, laterally the segment span widened by 4).
+    /// The waiting column's searches then price steps against
+    /// that flow -- advancing into the exit -- at the yield
+    /// rate, while sidestepping beside the corridor or backing
+    /// out is free, so the queue sorts itself beside the exit
+    /// instead of packing it. Gating the corridor (code 2 on
+    /// every non-leaving step) and actively evicting incumbents
+    /// to sidestep slots both measured far worse on Potomac
+    /// (arrivals 54 -> 6..32): the queue head spawns inside the
+    /// corridor, a gate freezes it in the exit, and eviction
+    /// destinations are occupied or unreachable through the
+    /// queue itself. Pricing keeps the shuffle that lets the
+    /// exiting column trickle through, and biases it aside.
+    pub fn stamp_clear_flow(&self, field: &mut CongestionField) {
+        if self.clear <= 0 {
+            return;
+        }
+        for segment in &self.segments {
+            if segment.direction == 0 {
+                continue;
+            }
+            let (low, high) = if segment.axis_x {
+                (i32::from(segment.bounds.0), i32::from(segment.bounds.2))
+            } else {
+                (i32::from(segment.bounds.1), i32::from(segment.bounds.3))
+            };
+            let (lat_low, lat_high) = if segment.axis_x {
+                (i32::from(segment.bounds.1), i32::from(segment.bounds.3))
+            } else {
+                (i32::from(segment.bounds.0), i32::from(segment.bounds.2))
+            };
+            let heading = if segment.axis_x {
+                (segment.direction, 0)
+            } else {
+                (0, segment.direction)
+            };
+            for gap in 1..=self.clear {
+                let axis = if segment.direction > 0 {
+                    high + gap
+                } else {
+                    low - gap
+                };
+                if axis < 0 {
+                    continue;
+                }
+                for lateral in (lat_low - 4)..=(lat_high + 4) {
+                    if lateral < 0 {
+                        continue;
+                    }
+                    let cell = if segment.axis_x {
+                        (axis as u16, lateral as u16)
+                    } else {
+                        (lateral as u16, axis as u16)
+                    };
+                    field.stamp_flow(cell, heading);
+                }
+            }
+            field.note_clear_segment(segment.bounds, segment.axis_x);
+        }
     }
 
     pub fn flips(&self) -> u64 {
@@ -896,10 +1038,29 @@ impl BridgeLockState {
                 // A drain that cannot clear (the exit is packed by
                 // the waiting column) must not freeze the segment:
                 // reopen the current direction and try again later.
-                if segment.draining && tick.saturating_sub(segment.drain_since) >= 450 {
+                if segment.draining
+                    && tick.saturating_sub(segment.drain_since)
+                        >= if self.clear > 0 { 200 } else { 450 }
+                {
                     segment.draining = false;
-                    segment.since_tick = tick;
-                    segment.wait_since = [None, None];
+                    if self.clear > 0 {
+                        // M4.2: a drain that cannot clear is the
+                        // exit interlock itself. The M4 abort
+                        // reopened the same direction and reset
+                        // both clocks, so the batch kept admitting,
+                        // the deck stayed packed, and the opposite
+                        // column starved (flips stay at 1 on
+                        // Potomac). Keep the ageing instead: the
+                        // starved test re-fires on the next tick,
+                        // so the gate stays effectively closed to
+                        // new entrants until the deck empties and
+                        // the flip can happen, with only a one-tick
+                        // reopen pulse per drain timeout.
+                        segment.since_tick = tick.saturating_sub(self.t_max);
+                    } else {
+                        segment.since_tick = tick;
+                        segment.wait_since = [None, None];
+                    }
                 }
                 continue;
             }
@@ -1035,13 +1196,16 @@ impl BridgeLockState {
     pub fn is_waiting(&self, cell: (u16, u16), dest: Option<(u16, u16)>) -> bool {
         let Some(dest) = dest else { return false };
         self.segments.iter().any(|segment| {
-            !segment.contains(cell)
-                && segment.travel_sign(cell, dest).is_some_and(|sign| {
-                    segment.draining || (segment.direction != 0 && sign == -segment.direction)
-                })
-                && segment
-                    .approach_distance(cell, segment.travel_sign(cell, dest).unwrap())
-                    .is_some()
+            if segment.contains(cell) {
+                return false;
+            }
+            let Some(sign) = segment.travel_sign(cell, dest) else {
+                return false;
+            };
+            if !(segment.draining || (segment.direction != 0 && sign == -segment.direction)) {
+                return false;
+            }
+            segment.approach_distance(cell, sign).is_some()
         })
     }
 
@@ -1052,6 +1216,7 @@ impl BridgeLockState {
         self.t_max.hash(hasher);
         self.hold_fire.hash(hasher);
         self.setback.hash(hasher);
+        self.clear.hash(hasher);
         self.flips.hash(hasher);
         self.segments.len().hash(hasher);
         for segment in &self.segments {
@@ -2307,7 +2472,7 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
     // IronMarshal M4b yield order: vehicle searches on a real trip
     // only, so final parking manoeuvres keep upstream behaviour.
     let yield_lane = congestion.filter(|field| {
-        field.yield_on()
+        field.flow_pricing_on()
             && foot_entry.corridor_driver()
             && corridor::distance(start, goal) > 2 * corridor::POSITIONING_RADIUS
     });

@@ -344,10 +344,25 @@ impl Simulation {
     /// IronMarshal M4.1 sub-options on the bridge lock: hold-fire
     /// for waiting units and the waiting setback in cells. No-op
     /// when the lock itself is off.
-    pub fn set_bridge_lock_options(&mut self, hold_fire: bool, setback: i32) {
+    pub fn set_bridge_lock_options(&mut self, hold_fire: bool, setback: i32, clear: i32) {
         if let Some(lock) = &mut self.bridge_lock {
             lock.set_hold_fire(hold_fire);
             lock.set_setback(setback);
+            lock.set_clear(clear);
+        }
+        // M4.2 exit clear prices through the flow field; make
+        // sure a field exists at a strength that moves the queue
+        // (beta 2). This is corridor-only pricing: it does not
+        // turn on M4b keep-right or unit-flow pricing map-wide.
+        if clear > 0 && self.bridge_lock.is_some() {
+            match &mut self.congestion {
+                Some(state) => state.set_clear_beta_quarters(Some(8)),
+                None => {
+                    let mut state = crate::sim::pathfinding::CongestionState::new(0);
+                    state.set_clear_beta_quarters(Some(8));
+                    self.congestion = Some(state);
+                }
+            }
         }
     }
 
@@ -454,6 +469,11 @@ impl Simulation {
             })
             .collect();
         state.rebuild(tick, width, height, units.into_iter());
+        if let Some(lock) = &self.bridge_lock
+            && let Some(field) = state.field_mut()
+        {
+            lock.stamp_clear_flow(field);
+        }
     }
 
     /// IronMarshal M4.1 hold-fire, enforcement half: a unit
@@ -516,8 +536,8 @@ impl Simulation {
         self.substrate
             .logic
             .sync_entity_slots(entities.slot_layout_version(), |id| entities.slot_of(id));
-        self.refresh_congestion_field();
         self.refresh_bridge_lock();
+        self.refresh_congestion_field();
         self.clear_bridge_hold_fire_targets(rules);
         let scan_enabled = self.scan_batch.is_some() && self.map.resolved_terrain.is_some();
         let path_area =
