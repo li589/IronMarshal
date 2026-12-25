@@ -290,11 +290,45 @@ impl Simulation {
     /// Turn IronMarshal congestion pricing on (`alpha_quarters` = alpha
     /// x 4, so 2 is alpha 0.5) or off (`None`, the default and upstream
     /// behaviour). The density snapshot rebuilds once per tick in
-    /// [`Self::prepare_actor_pass`].
+    /// [`Self::prepare_actor_pass`]. Independent of the M4b yield
+    /// order below; both share the one snapshot.
     pub fn set_congestion(&mut self, alpha_quarters: Option<u8>) {
-        self.congestion = alpha_quarters
-            .filter(|&alpha| alpha > 0)
-            .map(crate::sim::pathfinding::CongestionState::new);
+        let alpha = alpha_quarters.filter(|&alpha| alpha > 0).unwrap_or(0);
+        match &mut self.congestion {
+            Some(state) => {
+                state.set_alpha_quarters(alpha);
+                if !state.any_on() {
+                    self.congestion = None;
+                }
+            }
+            None if alpha > 0 => {
+                self.congestion = Some(crate::sim::pathfinding::CongestionState::new(alpha));
+            }
+            None => {}
+        }
+    }
+
+    /// Turn the IronMarshal M4b flat-ground yield order on
+    /// (`beta_quarters` = beta x 4, the oncoming-flow strength; beta
+    /// 0 keeps only the keep-right lane preference) or off (`None`,
+    /// the default and upstream behaviour). Shares the congestion
+    /// snapshot, which also stamps each moving unit's travel heading
+    /// into a flow field while this is on.
+    pub fn set_yield(&mut self, beta_quarters: Option<u8>) {
+        match &mut self.congestion {
+            Some(state) => {
+                state.set_yield_beta_quarters(beta_quarters);
+                if !state.any_on() {
+                    self.congestion = None;
+                }
+            }
+            None if beta_quarters.is_some() => {
+                let mut state = crate::sim::pathfinding::CongestionState::new(0);
+                state.set_yield_beta_quarters(beta_quarters);
+                self.congestion = Some(state);
+            }
+            None => {}
+        }
     }
 
     /// The current congestion snapshot, when the mode is on and a tick
@@ -317,7 +351,7 @@ impl Simulation {
             return;
         };
         let (width, height) = (grid.width(), grid.height());
-        let cells: Vec<(u16, u16)> = self
+        let units: Vec<((u16, u16), Option<(i8, i8)>)> = self
             .substrate
             .entities
             .iter_with_hot()
@@ -326,9 +360,37 @@ impl Simulation {
                     && actor.locomotor.is_some()
                     && hot.status().reachable_in_cell_list(hot.is_alive())
             })
-            .map(|(_, actor, _)| (actor.position.rx(), actor.position.ry()))
+            .map(|(_, actor, _)| {
+                let cell = (actor.position.rx(), actor.position.ry());
+                // Eight-way travel heading toward the navigation
+                // destination, for the M4b flow field; a unit with no
+                // destination (parked, arrived) stamps no flow.
+                let heading = match actor.navigation.nav_com() {
+                    Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) => {
+                        let (dx, dy) = (
+                            i32::from(rx) - i32::from(cell.0),
+                            i32::from(ry) - i32::from(cell.1),
+                        );
+                        let heading = (
+                            if dx.abs() >= dy.abs() {
+                                dx.signum() as i8
+                            } else {
+                                0
+                            },
+                            if dy.abs() >= dx.abs() {
+                                dy.signum() as i8
+                            } else {
+                                0
+                            },
+                        );
+                        (heading != (0, 0)).then_some(heading)
+                    }
+                    _ => None,
+                };
+                (cell, heading)
+            })
             .collect();
-        state.rebuild(tick, width, height, cells.into_iter());
+        state.rebuild(tick, width, height, units.into_iter());
     }
 
     pub(super) fn prepare_actor_pass(

@@ -329,16 +329,46 @@ pub struct CongestionField {
     height: u16,
     alpha_quarters: u8,
     density: Vec<u8>,
+    /// IronMarshal M4b flat-ground yield order (opt-in, `--yield` in
+    /// sim-bench): whether the yield pricing below is on, and its
+    /// oncoming-flow strength beta in quarters. Beta 0 keeps only the
+    /// keep-right lane preference.
+    yield_on: bool,
+    yield_beta_quarters: u8,
+    /// Summed travel heading of the units around each cell, stamped
+    /// with the same 5x5 kernel as the density. A step against the
+    /// local flow is priced, a step with it is not, so two columns
+    /// meeting on open ground sort into lanes instead of widening
+    /// into each other the way direction-blind density pricing made
+    /// them do (see `docs/ironmarshal/BENCH.md`, M3 sweep).
+    flow_x: Vec<i16>,
+    flow_y: Vec<i16>,
 }
 
 impl CongestionField {
     pub fn new(width: u16, height: u16, alpha_quarters: u8) -> Self {
+        let cells = usize::from(width) * usize::from(height);
         Self {
             width,
             height,
             alpha_quarters,
-            density: vec![0; usize::from(width) * usize::from(height)],
+            density: vec![0; cells],
+            yield_on: false,
+            yield_beta_quarters: 0,
+            flow_x: vec![0; cells],
+            flow_y: vec![0; cells],
         }
+    }
+
+    /// Turn the M4b yield pricing on at strength `beta_quarters`
+    /// (beta x 4; 0 is keep-right only).
+    pub fn set_yield(&mut self, beta_quarters: u8) {
+        self.yield_on = true;
+        self.yield_beta_quarters = beta_quarters;
+    }
+
+    pub fn yield_on(&self) -> bool {
+        self.yield_on
     }
 
     /// Stamp one unit at `cell` with the 5x5 kernel.
@@ -370,6 +400,96 @@ impl CongestionField {
             self.density[usize::from(cell.1) * usize::from(self.width) + usize::from(cell.0)];
         f32::from(self.alpha_quarters) * f32::from(density.min(16)) / 16.0
     }
+
+    /// Stamp one unit travelling in `heading` (an eight-way step) at
+    /// `cell` into the flow field, with the density kernel's weights.
+    /// (A forward-projected cone was tried and made flat120 worse:
+    /// it priced the opposing column's whole approach, so searches
+    /// spread wider instead of sorting into lanes. See BENCH.md.)
+    pub fn stamp_flow(&mut self, cell: (u16, u16), heading: (i8, i8)) {
+        for dy in -2i32..=2 {
+            for dx in -2i32..=2 {
+                let (x, y) = (i32::from(cell.0) + dx, i32::from(cell.1) + dy);
+                if x < 0 || y < 0 || x >= i32::from(self.width) || y >= i32::from(self.height) {
+                    continue;
+                }
+                let weight = match dx.abs().max(dy.abs()) {
+                    0 => 4,
+                    1 => 2,
+                    _ => 1,
+                };
+                let index = y as usize * usize::from(self.width) + x as usize;
+                self.flow_x[index] =
+                    self.flow_x[index].saturating_add(weight * i16::from(heading.0));
+                self.flow_y[index] =
+                    self.flow_y[index].saturating_add(weight * i16::from(heading.1));
+            }
+        }
+    }
+
+    /// The M4b yield extra for one step `from` -> `to` of a search
+    /// from `start` to `goal`: oncoming-flow pricing plus a
+    /// keep-right lane preference. Both terms are exact binary
+    /// fractions, so edge costs stay exact and searches
+    /// deterministic. Prices routes only; admission is unchanged.
+    ///
+    /// Keep-right is a potential on the signed lateral offset from
+    /// the line through `goal` along the trip direction: cells up to
+    /// four to the right of the line are cheapest, cells to the left
+    /// pay up to 1/2 a step extra. (A 4x stronger gradient was tried
+    /// and made flat120 worse: searches spent their expansion budget
+    /// hugging the lane instead of routing around the interface.) Anchoring the line at `goal`
+    /// (not `start`) keeps the lane absolute across re-plans instead
+    /// of drifting further right at every window. Two opposing
+    /// columns read the same geographic line from opposite ends, so
+    /// each one's right is the other's left and the columns separate
+    /// before they meet. In this isometric grid the cross product
+    /// `trip x offset` is positive on the screen right-hand side.
+    #[inline]
+    pub fn yield_extra(
+        &self,
+        from: (u16, u16),
+        to: (u16, u16),
+        start: (u16, u16),
+        goal: (u16, u16),
+    ) -> f32 {
+        let mut extra = 0.0;
+        if self.yield_beta_quarters > 0 && to.0 < self.width && to.1 < self.height {
+            let index = usize::from(to.1) * usize::from(self.width) + usize::from(to.0);
+            let step = (
+                i32::from(to.0) - i32::from(from.0),
+                i32::from(to.1) - i32::from(from.1),
+            );
+            let against =
+                -(step.0 * i32::from(self.flow_x[index]) + step.1 * i32::from(self.flow_y[index]));
+            if against > 0 {
+                extra +=
+                    f32::from(self.yield_beta_quarters) * f32::from(against.min(16) as u8) / 32.0;
+            }
+        }
+        // Eight-way trip direction, as `corridor::heading` quantizes.
+        let (dx, dy) = (
+            i32::from(goal.0) - i32::from(start.0),
+            i32::from(goal.1) - i32::from(start.1),
+        );
+        let trip = (
+            if dx.abs() >= dy.abs() { dx.signum() } else { 0 },
+            if dy.abs() >= dx.abs() { dy.signum() } else { 0 },
+        );
+        if trip != (0, 0) {
+            // Lateral offset of `to` from the goal line, in quarter
+            // cells, positive to the right.
+            let offset = (
+                i32::from(to.0) - i32::from(goal.0),
+                i32::from(to.1) - i32::from(goal.1),
+            );
+            let cross = trip.0 * offset.1 - trip.1 * offset.0;
+            let lateral_q = cross * 4 / (trip.0.abs() + trip.1.abs());
+            const CAP_Q: i32 = 16; // four cells of lane offset
+            extra += (CAP_Q - lateral_q.clamp(-CAP_Q, CAP_Q)) as f32 / 64.0;
+        }
+        extra
+    }
 }
 
 /// The opt-in congestion mode's state: the chosen alpha and the latest
@@ -379,6 +499,9 @@ impl CongestionField {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CongestionState {
     alpha_quarters: u8,
+    /// M4b yield order: `Some(beta_quarters)` is on (beta 0 keeps
+    /// only the keep-right preference), `None` is off.
+    yield_beta_quarters: Option<u8>,
     built_tick: Option<u64>,
     field: Option<CongestionField>,
 }
@@ -387,6 +510,7 @@ impl CongestionState {
     pub fn new(alpha_quarters: u8) -> Self {
         Self {
             alpha_quarters,
+            yield_beta_quarters: None,
             built_tick: None,
             field: None,
         }
@@ -394,6 +518,25 @@ impl CongestionState {
 
     pub fn alpha_quarters(&self) -> u8 {
         self.alpha_quarters
+    }
+
+    pub fn set_alpha_quarters(&mut self, alpha_quarters: u8) {
+        self.alpha_quarters = alpha_quarters;
+        self.built_tick = None;
+    }
+
+    pub fn set_yield_beta_quarters(&mut self, beta_quarters: Option<u8>) {
+        self.yield_beta_quarters = beta_quarters;
+        self.built_tick = None;
+    }
+
+    pub fn yield_on(&self) -> bool {
+        self.yield_beta_quarters.is_some()
+    }
+
+    /// Whether either opt-in pricing mode is on.
+    pub fn any_on(&self) -> bool {
+        self.alpha_quarters > 0 || self.yield_beta_quarters.is_some()
     }
 
     /// The current snapshot, if one has been built.
@@ -406,17 +549,27 @@ impl CongestionState {
         self.built_tick != Some(tick)
     }
 
-    /// Replace the snapshot with one stamped from `cells` at `tick`.
+    /// Replace the snapshot with one stamped from `units` at `tick`:
+    /// each unit's cell, and its eight-way travel heading when it has
+    /// a destination (for the M4b flow field).
     pub fn rebuild(
         &mut self,
         tick: u64,
         width: u16,
         height: u16,
-        cells: impl Iterator<Item = (u16, u16)>,
+        units: impl Iterator<Item = ((u16, u16), Option<(i8, i8)>)>,
     ) {
         let mut field = CongestionField::new(width, height, self.alpha_quarters);
-        for cell in cells {
+        if let Some(beta_quarters) = self.yield_beta_quarters {
+            field.set_yield(beta_quarters);
+        }
+        for (cell, heading) in units {
             field.stamp(cell);
+            if field.yield_on()
+                && let Some(heading) = heading
+            {
+                field.stamp_flow(cell, heading);
+            }
         }
         self.field = Some(field);
         self.built_tick = Some(tick);
@@ -1530,6 +1683,13 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
         hierarchy_gate.and_then(|g| g.flat_zones_for(grid.width(), grid.height()));
     let mut flat_gate_planes = gate.and_then(|g| g.flat_planes_for(grid.width(), grid.height()));
     let favor_straight = WIDEN && corridor::distance(start, goal) > corridor::POSITIONING_RADIUS;
+    // IronMarshal M4b yield order: vehicle searches on a real trip
+    // only, so final parking manoeuvres keep upstream behaviour.
+    let yield_lane = congestion.filter(|field| {
+        field.yield_on()
+            && foot_entry.corridor_driver()
+            && corridor::distance(start, goal) > 2 * corridor::POSITIONING_RADIUS
+    });
     let direct_steps = favor_straight
         && (FLAT
             || (start_layer == MovementLayer::Ground
@@ -2073,6 +2233,9 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
                     }
                     if let Some(field) = congestion {
                         edge += field.edge_extra((nx, ny));
+                        if let Some(field) = yield_lane {
+                            edge += field.yield_extra((cx, cy), (nx, ny), start, goal);
+                        }
                     }
                     edge
                 }
