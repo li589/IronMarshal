@@ -1681,6 +1681,10 @@ impl<'a> SearchInputs<'a> {
                         .get(id)
                         .is_some_and(|unit| unit.unit_follower().is_some());
                 search_limit(lane, leader, congested)
+                    * reads
+                        .entry
+                        .congestion
+                        .map_or(1, |field| field.interface_budget())
             },
             |id, request, keep_searching| {
                 let group = GroupRoute::for_unit(batch, id);

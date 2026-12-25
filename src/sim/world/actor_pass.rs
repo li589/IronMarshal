@@ -332,6 +332,81 @@ impl Simulation {
         }
     }
 
+    /// Turn the IronMarshal M4c interface direction commitment
+    /// on (`period` ticks between right-of-way flips per travel
+    /// axis; 0 never flips) or off (`None`, the default and
+    /// upstream behaviour). Shares the congestion snapshot; the
+    /// phase derives from the simulation tick.
+    pub fn set_interface_lock(&mut self, period: Option<u64>, gate: u8) {
+        match &mut self.congestion {
+            Some(state) => {
+                state.set_interface_period(period, gate);
+                if !state.any_on() {
+                    self.congestion = None;
+                }
+            }
+            None if period.is_some() => {
+                let mut state = crate::sim::pathfinding::CongestionState::new(0);
+                state.set_interface_period(period, gate);
+                self.congestion = Some(state);
+            }
+            None => {}
+        }
+    }
+
+    /// Turn the IronMarshal M4c lane commitment on (minimum
+    /// right-of-line offset in quarter cells for long trips)
+    /// or off (`None`, upstream behaviour).
+    pub fn set_interface_lane(&mut self, lane_q: Option<i32>) {
+        match &mut self.congestion {
+            Some(state) => {
+                state.set_interface_lane(lane_q);
+                if !state.any_on() {
+                    self.congestion = None;
+                }
+            }
+            None if lane_q.is_some() => {
+                let mut state = crate::sim::pathfinding::CongestionState::new(0);
+                state.set_interface_lane(lane_q);
+                self.congestion = Some(state);
+            }
+            None => {}
+        }
+    }
+
+    /// IronMarshal M4c search-budget multiplier for batched
+    /// searches (1 is upstream). Shares the congestion snapshot.
+    pub fn set_interface_budget(&mut self, budget: u64) {
+        match &mut self.congestion {
+            Some(state) => {
+                state.set_interface_budget(budget);
+                if !state.any_on() {
+                    self.congestion = None;
+                }
+            }
+            None if budget > 1 => {
+                let mut state = crate::sim::pathfinding::CongestionState::new(0);
+                state.set_interface_budget(budget);
+                self.congestion = Some(state);
+            }
+            None => {}
+        }
+    }
+
+    /// IronMarshal M4c batch hold on/off; needs
+    /// `set_interface_lock` for the phase.
+    pub fn set_interface_hold(&mut self, hold: bool) {
+        if let Some(state) = &mut self.congestion {
+            state.set_interface_hold(hold);
+        }
+    }
+
+    pub fn set_interface_offset(&mut self, offset: u64) {
+        if let Some(state) = &mut self.congestion {
+            state.set_interface_offset(offset);
+        }
+    }
+
     /// Turn the IronMarshal M4 bridge direction lock on
     /// (`t_max` ticks of one-way admission before a waiting opposite
     /// column forces a drain-and-flip) or off (`None`, the default
