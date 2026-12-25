@@ -1239,6 +1239,30 @@ impl Simulation {
         house_alliances.set_ally_bit(owner_key, other_key, allied);
         reveal_viewers.forget();
     }
+
+    /// IronMarshal bench: ally two houses both ways by writing
+    /// the ally bits directly. `make_ally`'s CanAlly gates are
+    /// match rules (a passive bench house may not ally at all);
+    /// a controlled friendly-crossing scenario needs the graph
+    /// itself, not a diplomatic event.
+    pub fn ironmarshal_set_allied(&mut self, a: InternedId, b: InternedId) {
+        Self::set_ally_bit(
+            &self.interner,
+            &mut self.house_alliances,
+            &mut self.reveal_viewers,
+            a,
+            b,
+            true,
+        );
+        Self::set_ally_bit(
+            &self.interner,
+            &mut self.house_alliances,
+            &mut self.reveal_viewers,
+            b,
+            a,
+            true,
+        );
+    }
 }
 
 #[cfg(all(test, tests_sim_h_o))]

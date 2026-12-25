@@ -334,6 +334,17 @@ struct Args {
     /// `--crossing-dump`: print an ASCII map of final crossing unit
     /// positions (a/A house 0 unarrived/arrived, b/B house 1).
     crossing_dump: bool,
+    /// `--faction`: IronMarshal M4e faction awareness sub-switch
+    /// for the opt-in mechanisms (contested bridge segments
+    /// suspend the lock/hold-fire; allied-only pricing fields;
+    /// enemy contact releases the batch hold).
+    faction: bool,
+    /// `--crossing-allied`: the two crossing houses are allied
+    /// (friendly crossing instead of enemy head-on).
+    crossing_allied: bool,
+    /// `--crossing-intercept`: house 1 parks at its centre (the
+    /// exit) with no move order; house 0 crosses into it.
+    crossing_intercept: bool,
     serial_scans: bool,
     shared_stream: bool,
     no_sleep: bool,
@@ -444,6 +455,9 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         interface_lock_hold_density: 0,
         interface_lock_offset: 0,
         crossing_dump: false,
+        faction: false,
+        crossing_allied: false,
+        crossing_intercept: false,
         serial_scans: false,
         shared_stream: false,
         no_sleep: false,
@@ -609,6 +623,9 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
                 args.interface_lock_offset = number(value()?)?;
             }
             "--crossing-dump" => args.crossing_dump = true,
+            "--faction" => args.faction = true,
+            "--crossing-allied" => args.crossing_allied = true,
+            "--crossing-intercept" => args.crossing_intercept = true,
             "--frame-profile" => args.frame_profile = true,
             "--lan" => args.lan = true,
             "--watchers" => args.watchers = number(value()?)? as usize,
@@ -1301,6 +1318,17 @@ fn crossing(scenario: &mut HeadlessScenario, args: &Args) -> Result<(usize, Cros
             id
         })
         .collect();
+    if args.crossing_allied {
+        scenario.runtime.simulation.ironmarshal_make_allied(
+            owner_ids[0],
+            owner_ids[1],
+            &scenario.runtime.resources.rules,
+        );
+        println!("crossing allied=true");
+    }
+    if args.crossing_intercept {
+        println!("crossing intercept=true");
+    }
     for line in bridge_clusters(&scenario.runtime) {
         println!("{line}");
     }
@@ -1334,6 +1362,24 @@ fn crossing(scenario: &mut HeadlessScenario, args: &Args) -> Result<(usize, Cros
         let slot = index as u64 % args.order_spread;
         if orders.len() <= slot as usize {
             orders.resize(slot as usize + 1, Vec::new());
+        }
+        if args.crossing_intercept && unit.house == 1 {
+            // Parked interceptors: no move order, they hold the exit.
+            units.push(CrossUnit {
+                id: unit.id,
+                house: unit.house,
+                dest,
+                arrived: None,
+                dead: false,
+                last_cell: (
+                    (i32::from(centres[unit.house].0) + unit.offset.0).clamp(0, i32::from(u16::MAX))
+                        as u16,
+                    (i32::from(centres[unit.house].1) + unit.offset.1).clamp(0, i32::from(u16::MAX))
+                        as u16,
+                ),
+                last_move_tick: 0,
+            });
+            continue;
         }
         orders[slot as usize].push(CommandEnvelope::new(
             owner_ids[unit.house],
@@ -2350,6 +2396,10 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
             args.bridge_lock_meter,
             args.bridge_lock_disperse
         );
+    }
+    if args.faction {
+        scenario.runtime.simulation.set_faction(true);
+        println!("faction=true");
     }
     if !args.serial_scans {
         scenario.runtime.simulation.batch_target_scans();

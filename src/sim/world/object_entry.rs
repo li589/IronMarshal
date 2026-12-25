@@ -90,6 +90,9 @@ pub struct EntryReadContext<'a> {
     /// IronMarshal congestion pricing snapshot, when the opt-in mode is
     /// on; `None` (the default) is upstream behaviour.
     pub(in crate::sim) congestion: Option<&'a crate::sim::pathfinding::CongestionField>,
+    /// M4e: the whole congestion state, so a receiver can swap
+    /// in its own house's allied-only pricing field.
+    pub(in crate::sim) congestion_state: Option<&'a crate::sim::pathfinding::CongestionState>,
     /// IronMarshal M4 bridge direction lock, when the opt-in mode is
     /// on; `None` (the default) is upstream behaviour.
     pub(in crate::sim) bridge_lock: Option<&'a crate::sim::pathfinding::BridgeLockState>,
@@ -119,6 +122,7 @@ impl Simulation {
             rules,
         );
         reads.congestion = self.congestion_field();
+        reads.congestion_state = self.congestion_state();
         reads.bridge_lock = self.bridge_lock.as_ref();
         reads
     }
@@ -167,6 +171,7 @@ pub fn entry_reads<'a>(
         rules,
         facts: None,
         congestion: None,
+        congestion_state: None,
         bridge_lock: None,
     }
 }
@@ -1290,7 +1295,7 @@ impl FootEntryReceiver<'_> {
 impl<'a> EntryReadContext<'a> {
     /// Bind one mover for repeated step checks against this view.
     #[inline]
-    pub fn receiver(self, id: u64) -> Result<FootEntryReceiver<'a>, String> {
+    pub fn receiver(mut self, id: u64) -> Result<FootEntryReceiver<'a>, String> {
         if self.terrain.is_none() {
             return Err("Foot entry requires map cells".into());
         }
@@ -1308,6 +1313,9 @@ impl<'a> EntryReadContext<'a> {
             .interner
             .object_type_in_category(e.type_ref(), e.category().into(), self.rules)
             .ok_or("repair admission missing ObjectType")?;
+        if let Some(state) = self.congestion_state {
+            self.congestion = state.field_for(e.owner().index());
+        }
         let mover = EntryMover::new(&self, slot, e, obj);
         Ok(FootEntryReceiver { live: self, mover })
     }
