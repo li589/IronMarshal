@@ -680,6 +680,30 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) -> Result<(), MissionAuthorityError> {
+        // IronMarshal M4.1 hold-fire, assignment gate: a unit in
+        // a bridge hold-fire zone cannot take a target at all.
+        // Gating passive acquisition and clearing held targets
+        // each tick both measured no change on Potomac:
+        // damage-response retaliation switches the mission to
+        // Attack and reassigns the attacker inside the same
+        // tick, at the bridge edge, and the exchange continues.
+        // The zone ceasefire therefore covers every mission,
+        // explicit attack orders included; that is the opt-in
+        // mode's stated semantics.
+        if requested.is_some()
+            && let Some(lock) = &self.bridge_lock
+            && lock.hold_fire_on()
+            && let Some(entity) = self.substrate.entities.get(receiver)
+            && lock.hold_fire_waiting(
+                (entity.position.rx(), entity.position.ry()),
+                match entity.navigation.nav_com() {
+                    Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) => Some((rx, ry)),
+                    _ => None,
+                },
+            )
+        {
+            return Ok(());
+        }
         let prepared = preflight_represented(
             &self.substrate.entities,
             &self.substrate.voxel_anims,

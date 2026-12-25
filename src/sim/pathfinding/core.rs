@@ -599,6 +599,22 @@ pub struct BridgeLockState {
     /// Longest one direction may keep admitting new units while the
     /// other side waits before the gate closes to drain and flip.
     t_max: u64,
+    /// IronMarshal M4.1: units in a bridge hold-fire zone (see
+    /// `in_hold_fire_zone`) do not passively acquire targets and
+    /// Move-order units there drop held targets, so the waiting
+    /// and crossing columns do not trade fire. Explicit attack
+    /// orders are a different mission and are untouched.
+    #[serde(default)]
+    hold_fire: bool,
+    /// IronMarshal M4.1: cells of setback before a locked entrance.
+    /// A unit bound against the lock may not enter the rectangle
+    /// this many cells deep on its entry side, laterally spanning
+    /// the segment widened by 4 cells each side, so the queue
+    /// waits out of the
+    /// crossing column's immediate reach and clear of its exit
+    /// instead of packing the entrance. 0 disables it.
+    #[serde(default)]
+    setback: i32,
     segments: Vec<BridgeSegment>,
     /// Geometry fingerprint of the path grid the segments were built
     /// from; a bridge built, destroyed or repaired rebuilds them.
@@ -652,11 +668,43 @@ impl BridgeLockState {
     pub fn new(t_max: u64) -> Self {
         Self {
             t_max,
+            hold_fire: false,
+            setback: 0,
             segments: Vec::new(),
             built_for: None,
             built_grid: 0,
             flips: 0,
         }
+    }
+
+    pub fn hold_fire_on(&self) -> bool {
+        self.hold_fire
+    }
+
+    pub fn set_hold_fire(&mut self, hold_fire: bool) {
+        self.hold_fire = hold_fire;
+    }
+
+    pub fn set_setback(&mut self, setback: i32) {
+        self.setback = setback.max(0);
+    }
+
+    /// Whether a unit at `cell` bound for `dest` is under M4.1
+    /// hold-fire: its trip crosses a segment and it is on the
+    /// segment or in its approach zone. Suppressing only the
+    /// waiting side measured no change on Potomac (61/14 vs the
+    /// lock's 62/14): the crossing column keeps shooting the
+    /// queue. The ceasefire therefore covers both columns while
+    /// they are in the bridge zone; past the segment, or bound
+    /// elsewhere, passive acquisition is upstream behaviour.
+    pub fn hold_fire_waiting(&self, cell: (u16, u16), dest: Option<(u16, u16)>) -> bool {
+        if !self.hold_fire {
+            return false;
+        }
+        let Some(dest) = dest else { return false };
+        self.segments
+            .iter()
+            .any(|segment| segment.in_hold_fire_zone(cell, dest))
     }
 
     pub fn flips(&self) -> u64 {
@@ -669,7 +717,10 @@ impl BridgeLockState {
             .map(|segment| {
                 format!(
                     "seg{:?} dir={} drain={} holders={:?} waiters={:?}",
-                    segment.bounds, segment.direction, segment.draining, segment.holders,
+                    segment.bounds,
+                    segment.direction,
+                    segment.draining,
+                    segment.holders,
                     segment.waiters
                 )
             })
@@ -845,9 +896,7 @@ impl BridgeLockState {
                 // A drain that cannot clear (the exit is packed by
                 // the waiting column) must not freeze the segment:
                 // reopen the current direction and try again later.
-                if segment.draining
-                    && tick.saturating_sub(segment.drain_since) >= 450
-                {
+                if segment.draining && tick.saturating_sub(segment.drain_since) >= 450 {
                     segment.draining = false;
                     segment.since_tick = tick;
                     segment.wait_since = [None, None];
@@ -951,6 +1000,31 @@ impl BridgeLockState {
             };
             return segment.draining || (segment.direction != 0 && sign == -segment.direction);
         }
+        // IronMarshal M4.1 setback: entering the waiting rectangle
+        // against the lock (or while it drains) is the same queue
+        // class, so the column waits `setback` cells back from the
+        // entrance, laterally confined to the segment span. A unit
+        // already inside the rectangle when the lock turns against
+        // it may still move within it; only crossing in is gated,
+        // so nobody is frozen in place.
+        if self.setback > 0 {
+            for segment in &self.segments {
+                if segment.contains(source) || segment.contains(target) {
+                    continue;
+                }
+                let Some(sign) = dest.and_then(|dest| segment.travel_sign(source, dest)) else {
+                    continue;
+                };
+                if !(segment.draining || (segment.direction != 0 && sign == -segment.direction)) {
+                    continue;
+                }
+                if segment.in_setback(target, sign, self.setback)
+                    && !segment.in_setback(source, sign, self.setback)
+                {
+                    return true;
+                }
+            }
+        }
         false
     }
 
@@ -963,10 +1037,11 @@ impl BridgeLockState {
         self.segments.iter().any(|segment| {
             !segment.contains(cell)
                 && segment.travel_sign(cell, dest).is_some_and(|sign| {
-                    segment.draining
-                        || (segment.direction != 0 && sign == -segment.direction)
+                    segment.draining || (segment.direction != 0 && sign == -segment.direction)
                 })
-                && segment.approach_distance(cell, segment.travel_sign(cell, dest).unwrap()).is_some()
+                && segment
+                    .approach_distance(cell, segment.travel_sign(cell, dest).unwrap())
+                    .is_some()
         })
     }
 
@@ -975,6 +1050,8 @@ impl BridgeLockState {
     pub fn hash_state(&self, hasher: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
         self.t_max.hash(hasher);
+        self.hold_fire.hash(hasher);
+        self.setback.hash(hasher);
         self.flips.hash(hasher);
         self.segments.len().hash(hasher);
         for segment in &self.segments {
@@ -1029,8 +1106,7 @@ impl BridgeSegment {
         // A unit already past the segment, bound further the same
         // way, is not crossing it.
         let cell_axis = self.axis_of(cell);
-        if !self.contains(cell)
-            && ((sign > 0 && cell_axis > high) || (sign < 0 && cell_axis < low))
+        if !self.contains(cell) && ((sign > 0 && cell_axis > high) || (sign < 0 && cell_axis < low))
         {
             return None;
         }
@@ -1062,6 +1138,62 @@ impl BridgeSegment {
             return None;
         }
         Some(entry_gap.max(lateral_gap))
+    }
+
+    /// M4.1 hold-fire zone: the segment expanded 14 cells along
+    /// its axis and 8 laterally, for a unit whose trip crosses it
+    /// or has just crossed it. The approach-zone-only version
+    /// measured no change: the queue tail behind the approach
+    /// zone and units just past the exit, already through, kept
+    /// trading fire with the waiting column.
+    fn in_hold_fire_zone(&self, cell: (u16, u16), dest: (u16, u16)) -> bool {
+        let (low, high) = if self.axis_x {
+            (i32::from(self.bounds.0), i32::from(self.bounds.2))
+        } else {
+            (i32::from(self.bounds.1), i32::from(self.bounds.3))
+        };
+        let (lat_low, lat_high) = if self.axis_x {
+            (i32::from(self.bounds.1), i32::from(self.bounds.3))
+        } else {
+            (i32::from(self.bounds.0), i32::from(self.bounds.2))
+        };
+        let axis = self.axis_of(cell);
+        let dest_axis = self.axis_of(dest);
+        if !(low - 14..=high + 14).contains(&axis)
+            || !(lat_low - 8..=lat_high + 8).contains(&self.lateral_of(cell))
+            || (low..=high).contains(&dest_axis)
+        {
+            return false;
+        }
+        // Crossing toward the far side, on the deck, or just past
+        // the exit still bound the same way.
+        (axis < low && dest_axis > high)
+            || (axis > high && dest_axis < low)
+            || (low..=high).contains(&axis)
+            || (axis > high && dest_axis > high)
+            || (axis < low && dest_axis < low)
+    }
+
+    /// Whether `cell` is in the M4.1 waiting rectangle on the entry
+    /// side for travel `sign`: axis gap within `setback`, lateral
+    /// position within the segment span widened by 4 cells each
+    /// side, so the queue cannot spread sideways around the
+    /// rectangle and re-block the exit corridor.
+    fn in_setback(&self, cell: (u16, u16), sign: i8, setback: i32) -> bool {
+        let (low, high) = if self.axis_x {
+            (i32::from(self.bounds.0), i32::from(self.bounds.2))
+        } else {
+            (i32::from(self.bounds.1), i32::from(self.bounds.3))
+        };
+        let (lat_low, lat_high) = if self.axis_x {
+            (i32::from(self.bounds.1), i32::from(self.bounds.3))
+        } else {
+            (i32::from(self.bounds.0), i32::from(self.bounds.2))
+        };
+        let axis = self.axis_of(cell);
+        let entry_gap = if sign > 0 { low - axis } else { axis - high };
+        (1..=setback).contains(&entry_gap)
+            && (lat_low - 4..=lat_high + 4).contains(&self.lateral_of(cell))
     }
 }
 

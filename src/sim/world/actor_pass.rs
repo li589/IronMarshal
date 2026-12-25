@@ -239,6 +239,7 @@ impl Simulation {
                 rng: &self.scenario_rng,
                 path_grid: self.map.path_grid.as_deref(),
                 bridge_state: None,
+                bridge_lock: self.bridge_lock.as_ref(),
             },
             healing: crate::sim::world::techno_ai::Healing::at(self.session.binary_frame(), rules),
             check_foot_radiation:
@@ -340,6 +341,16 @@ impl Simulation {
         self.bridge_lock = t_max.map(crate::sim::pathfinding::BridgeLockState::new);
     }
 
+    /// IronMarshal M4.1 sub-options on the bridge lock: hold-fire
+    /// for waiting units and the waiting setback in cells. No-op
+    /// when the lock itself is off.
+    pub fn set_bridge_lock_options(&mut self, hold_fire: bool, setback: i32) {
+        if let Some(lock) = &mut self.bridge_lock {
+            lock.set_hold_fire(hold_fire);
+            lock.set_setback(setback);
+        }
+    }
+
     /// Bridge-lock direction flips so far, when the mode is on.
     pub fn bridge_lock_flips(&self) -> Option<u64> {
         self.bridge_lock.as_ref().map(|lock| lock.flips())
@@ -371,9 +382,7 @@ impl Simulation {
             .map(|(_, actor, _)| {
                 let cell = (actor.position.rx(), actor.position.ry());
                 let dest = match actor.navigation.nav_com() {
-                    Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) => {
-                        Some((rx, ry))
-                    }
+                    Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) => Some((rx, ry)),
                     _ => None,
                 };
                 (cell, dest, actor.stable_id())
@@ -447,6 +456,55 @@ impl Simulation {
         state.rebuild(tick, width, height, units.into_iter());
     }
 
+    /// IronMarshal M4.1 hold-fire, enforcement half: a unit
+    /// inside a bridge hold-fire zone drops its attack
+    /// target. Gating passive acquisition alone measured no
+    /// change on Potomac: targets acquired before the zone (or
+    /// assigned by damage response) are carried in and the
+    /// exchange continues; the assignment gate in
+    /// `assign_target_represented` is the other half.
+    fn clear_bridge_hold_fire_targets(&mut self, rules: &RuleSet) {
+        let Some(lock) = &self.bridge_lock else {
+            return;
+        };
+        if !lock.hold_fire_on() {
+            return;
+        }
+        let ids: Vec<u64> = self
+            .substrate
+            .entities
+            .iter_with_hot()
+            .filter(|(id, actor, _)| {
+                let Some(slot) = self.substrate.entities.slot_of(*id) else {
+                    return false;
+                };
+                self.substrate
+                    .entities
+                    .attack_target_at(slot)
+                    .target()
+                    .is_some()
+                    && lock.hold_fire_waiting(
+                        (actor.position.rx(), actor.position.ry()),
+                        match actor.navigation.nav_com() {
+                            Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) => {
+                                Some((rx, ry))
+                            }
+                            _ => None,
+                        },
+                    )
+            })
+            .map(|(id, _, _)| id)
+            .collect();
+        for id in ids {
+            let _ = self.assign_target_represented(
+                id,
+                None,
+                rules,
+                &mut crate::sim::world::FrameEffects::default(),
+            );
+        }
+    }
+
     pub(super) fn prepare_actor_pass(
         &mut self,
         rules: &RuleSet,
@@ -460,6 +518,7 @@ impl Simulation {
             .sync_entity_slots(entities.slot_layout_version(), |id| entities.slot_of(id));
         self.refresh_congestion_field();
         self.refresh_bridge_lock();
+        self.clear_bridge_hold_fire_targets(rules);
         let scan_enabled = self.scan_batch.is_some() && self.map.resolved_terrain.is_some();
         let path_area =
             crate::sim::frame_profile::area(crate::sim::frame_profile::phase::PATHFINDING);
