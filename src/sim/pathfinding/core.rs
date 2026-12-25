@@ -351,6 +351,24 @@ pub struct CongestionField {
     /// them do (see `docs/ironmarshal/BENCH.md`, M3 sweep).
     flow_x: Vec<i16>,
     flow_y: Vec<i16>,
+    /// IronMarshal M4c interface direction commitment (opt-in,
+    /// `--interface-lock` in sim-bench): on each travel axis one
+    /// direction holds the right of way and the other pays a
+    /// strong oncoming-flow price, so the yielding column routes
+    /// aside instead of both columns detouring into each other
+    /// (symmetric yield pricing, M4b). `interface_phase` flips
+    /// the committed direction every period (ageing), derived
+    /// from the simulation tick, so a load that re-enables the
+    /// mode resumes the same phase.
+    interface_on: bool,
+    interface_phase: bool,
+    interface_gate: u8,
+    /// M4c lane commitment: minimum right-of-line offset in
+    /// quarter cells a long trip must keep (see
+    /// `interface_lane_blocks`).
+    interface_lane_q: Option<i32>,
+    interface_budget: u64,
+    interface_hold: bool,
 }
 
 impl CongestionField {
@@ -367,6 +385,12 @@ impl CongestionField {
             clear_segments: Vec::new(),
             flow_x: vec![0; cells],
             flow_y: vec![0; cells],
+            interface_on: false,
+            interface_phase: false,
+            interface_gate: 0,
+            interface_lane_q: None,
+            interface_budget: 1,
+            interface_hold: false,
         }
     }
 
@@ -379,6 +403,166 @@ impl CongestionField {
 
     pub fn yield_on(&self) -> bool {
         self.yield_on
+    }
+
+    /// Turn the M4c interface direction commitment on for this
+    /// snapshot; `phase` selects which direction of each axis
+    /// yields this period.
+    pub fn set_interface(&mut self, phase: bool, gate: u8) {
+        self.interface_on = true;
+        self.interface_phase = phase;
+        self.interface_gate = gate;
+    }
+
+    /// M4c admission half: a yielding-direction step into a cell
+    /// whose stamped flow runs strongly against it is refused
+    /// (code 2, the friendly-queue class), so the yielding
+    /// column queues before the interface while the committed
+    /// direction passes. Pricing alone measured weak on
+    /// flat120 (97/200 best, and worse stacked on yield): both
+    /// columns were already interlocked before prices could
+    /// separate them. `interface_gate` is the against-flow
+    /// threshold; 0 is pricing only.
+    pub fn interface_blocks(&self, from: (u16, u16), to: (u16, u16)) -> bool {
+        if !self.interface_on || self.interface_gate == 0 {
+            return false;
+        }
+        if to.0 >= self.width || to.1 >= self.height {
+            return false;
+        }
+        let step = (
+            i32::from(to.0) - i32::from(from.0),
+            i32::from(to.1) - i32::from(from.1),
+        );
+        if step == (0, 0) || step.0.abs() > 1 || step.1.abs() > 1 {
+            return false;
+        }
+        let canonical = step.0 > 0 || (step.0 == 0 && step.1 > 0);
+        if canonical == self.interface_phase {
+            return false;
+        }
+        let index = usize::from(to.1) * usize::from(self.width) + usize::from(to.0);
+        let against =
+            -(step.0 * i32::from(self.flow_x[index]) + step.1 * i32::from(self.flow_y[index]));
+        against >= i32::from(self.interface_gate)
+    }
+
+    pub fn interface_on(&self) -> bool {
+        self.interface_on
+    }
+
+    pub fn set_interface_lane(&mut self, lane_q: i32) {
+        self.interface_lane_q = Some(lane_q);
+    }
+
+    pub fn set_interface_budget(&mut self, budget: u64) {
+        self.interface_budget = budget.max(1);
+    }
+
+    pub fn interface_budget(&self) -> u64 {
+        self.interface_budget
+    }
+
+    pub fn set_interface_hold(&mut self, hold: bool) {
+        self.interface_hold = hold;
+    }
+
+    pub fn interface_hold_on(&self) -> bool {
+        self.interface_hold
+    }
+
+    /// M4c batch hold, movement half: during a phase, the
+    /// yielding direction may not take an advancing step at
+    /// all, so its column waits where it stands while the
+    /// committed direction crosses open ground; the phase
+    /// flip releases it. Movement-only (searches still route
+    /// normally), like M4.3 metering.
+    pub fn interface_hold_blocks(
+        &self,
+        from: (u16, u16),
+        to: (u16, u16),
+        dest: (u16, u16),
+    ) -> bool {
+        if !self.interface_on || !self.interface_hold {
+            return false;
+        }
+        let step = (
+            i32::from(to.0) - i32::from(from.0),
+            i32::from(to.1) - i32::from(from.1),
+        );
+        if step == (0, 0) || step.0.abs() > 1 || step.1.abs() > 1 {
+            return false;
+        }
+        let canonical = step.0 > 0 || (step.0 == 0 && step.1 > 0);
+        if canonical == self.interface_phase {
+            return false;
+        }
+        let toward = (
+            i32::from(dest.0) - i32::from(from.0),
+            i32::from(dest.1) - i32::from(from.1),
+        );
+        if step.0 * toward.0 + step.1 * toward.1 <= 0 {
+            return false;
+        }
+        // With a gate threshold set, hold only near the
+        // interface itself (stamped opposing flow at the
+        // target), so columns advance freely until contact
+        // instead of waiting at spawn map-wide.
+        if self.interface_gate > 0 {
+            if to.0 >= self.width || to.1 >= self.height {
+                return false;
+            }
+            let index = usize::from(to.1) * usize::from(self.width) + usize::from(to.0);
+            let against =
+                -(step.0 * i32::from(self.flow_x[index]) + step.1 * i32::from(self.flow_y[index]));
+            return against >= i32::from(self.interface_gate);
+        }
+        true
+    }
+
+    pub fn interface_lane_on(&self) -> bool {
+        self.interface_lane_q.is_some()
+    }
+
+    /// M4c lane commitment, admission half: keep-right upgraded
+    /// from a price (M4b, max 1/2 a step) to a commitment. A
+    /// long trip may not step to a cell less than the lane
+    /// offset to the right of its destination line unless the
+    /// step improves its lateral offset, so each column is
+    /// forced into its right-hand lane before the interface
+    /// and the two lanes are disjoint by construction. Steps
+    /// that improve the offset are always allowed, so a unit
+    /// starting left of its lane can always climb into it.
+    pub fn interface_lane_blocks(
+        &self,
+        from: (u16, u16),
+        to: (u16, u16),
+        dest: (u16, u16),
+    ) -> bool {
+        let Some(lane_q) = self.interface_lane_q else {
+            return false;
+        };
+        let (dx, dy) = (
+            i32::from(dest.0) - i32::from(from.0),
+            i32::from(dest.1) - i32::from(from.1),
+        );
+        let trip = (
+            if dx.abs() >= dy.abs() { dx.signum() } else { 0 },
+            if dy.abs() >= dx.abs() { dy.signum() } else { 0 },
+        );
+        if trip == (0, 0) {
+            return false;
+        }
+        let lateral_q = |cell: (u16, u16)| {
+            let offset = (
+                i32::from(cell.0) - i32::from(dest.0),
+                i32::from(cell.1) - i32::from(dest.1),
+            );
+            let cross = trip.0 * offset.1 - trip.1 * offset.0;
+            cross * 4 / (trip.0.abs() + trip.1.abs())
+        };
+        let to_q = lateral_q(to);
+        to_q < lane_q && to_q <= lateral_q(from)
     }
 
     pub fn set_clear_beta(&mut self, beta_quarters: u8) {
@@ -413,7 +597,7 @@ impl CongestionField {
     /// Whether searches should price steps against the flow
     /// field at all (M4b yield, or M4.2 corridor flow alone).
     pub fn flow_pricing_on(&self) -> bool {
-        self.yield_on || self.clear_beta_quarters > 0
+        self.yield_on || self.clear_beta_quarters > 0 || self.interface_on
     }
 
     /// Stamp one unit at `cell` with the 5x5 kernel.
@@ -504,7 +688,7 @@ impl CongestionField {
         } else {
             self.clear_beta_quarters
         };
-        if beta_quarters > 0 && to.0 < self.width && to.1 < self.height {
+        if (beta_quarters > 0 || self.interface_on) && to.0 < self.width && to.1 < self.height {
             let index = usize::from(to.1) * usize::from(self.width) + usize::from(to.0);
             let step = (
                 i32::from(to.0) - i32::from(from.0),
@@ -514,6 +698,18 @@ impl CongestionField {
                 -(step.0 * i32::from(self.flow_x[index]) + step.1 * i32::from(self.flow_y[index]));
             if against > 0 {
                 extra += f32::from(beta_quarters) * f32::from(against.min(16) as u8) / 32.0;
+            }
+            // M4c: the yielding direction of each axis pays a
+            // further strong price against the local flow; the
+            // committed direction pays nothing extra, so only
+            // one column routes aside. Canonical direction of
+            // an axis is the step whose first nonzero component
+            // is positive; the phase flips which side yields.
+            if self.interface_on && !self.interface_hold && against > 0 {
+                let canonical = step.0 > 0 || (step.0 == 0 && step.1 > 0);
+                if canonical != self.interface_phase {
+                    extra += f32::from(against.min(16) as u8) / 4.0;
+                }
             }
         }
         // Eight-way trip direction, as `corridor::heading` quantizes.
@@ -552,6 +748,14 @@ pub struct CongestionState {
     /// only the keep-right preference), `None` is off.
     yield_beta_quarters: Option<u8>,
     clear_beta_quarters: Option<u8>,
+    /// M4c interface commitment flip period in ticks; `Some(0)`
+    /// never flips, `None` is off.
+    interface_period: Option<u64>,
+    interface_gate: u8,
+    interface_lane_q: Option<i32>,
+    interface_budget: u64,
+    interface_hold: bool,
+    interface_offset: u64,
     built_tick: Option<u64>,
     field: Option<CongestionField>,
 }
@@ -562,6 +766,12 @@ impl CongestionState {
             alpha_quarters,
             yield_beta_quarters: None,
             clear_beta_quarters: None,
+            interface_period: None,
+            interface_gate: 0,
+            interface_lane_q: None,
+            interface_budget: 1,
+            interface_hold: false,
+            interface_offset: 0,
             built_tick: None,
             field: None,
         }
@@ -585,6 +795,32 @@ impl CongestionState {
         self.yield_beta_quarters.is_some()
     }
 
+    pub fn set_interface_period(&mut self, period: Option<u64>, gate: u8) {
+        self.interface_period = period;
+        self.interface_gate = gate;
+        self.built_tick = None;
+    }
+
+    pub fn set_interface_lane(&mut self, lane_q: Option<i32>) {
+        self.interface_lane_q = lane_q;
+        self.built_tick = None;
+    }
+
+    pub fn set_interface_budget(&mut self, budget: u64) {
+        self.interface_budget = budget.max(1);
+        self.built_tick = None;
+    }
+
+    pub fn set_interface_hold(&mut self, hold: bool) {
+        self.interface_hold = hold;
+        self.built_tick = None;
+    }
+
+    pub fn set_interface_offset(&mut self, offset: u64) {
+        self.interface_offset = offset;
+        self.built_tick = None;
+    }
+
     pub fn set_clear_beta_quarters(&mut self, beta_quarters: Option<u8>) {
         self.clear_beta_quarters = beta_quarters;
         self.built_tick = None;
@@ -595,6 +831,9 @@ impl CongestionState {
         self.alpha_quarters > 0
             || self.yield_beta_quarters.is_some()
             || self.clear_beta_quarters.is_some()
+            || self.interface_period.is_some()
+            || self.interface_lane_q.is_some()
+            || self.interface_budget > 1
     }
 
     /// The current snapshot, if one has been built.
@@ -628,9 +867,18 @@ impl CongestionState {
         if let Some(beta_quarters) = self.clear_beta_quarters {
             field.set_clear_beta(beta_quarters);
         }
+        field.set_interface_budget(self.interface_budget);
+        field.set_interface_hold(self.interface_hold);
+        if let Some(lane_q) = self.interface_lane_q {
+            field.set_interface_lane(lane_q);
+        }
+        if let Some(period) = self.interface_period {
+            let phase = period > 0 && ((tick + self.interface_offset) / period) % 2 == 1;
+            field.set_interface(phase, self.interface_gate);
+        }
         for (cell, heading) in units {
             field.stamp(cell);
-            if field.yield_on()
+            if (field.yield_on() || field.interface_on())
                 && let Some(heading) = heading
             {
                 field.stamp_flow(cell, heading);

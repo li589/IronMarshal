@@ -1328,6 +1328,54 @@ fn classify_foot_entry_step<'a>(
     // movement queues at the entrance. Search and movement share
     // this decision, so a route never promises an entry the step
     // would refuse. Trains keep their own directional constraints.
+    // IronMarshal M4c interface direction commitment, admission
+    // half: see `CongestionField::interface_blocks`. Long trips
+    // only, so final parking keeps upstream behaviour. Search
+    // and movement share this decision.
+    if let Some(field) = live.congestion
+        && (field.interface_on() || field.interface_lane_on())
+        && !mover.obj.is_train
+    {
+        let target = live.coord(cell);
+        if target.0 >= 0 && target.1 >= 0 {
+            let source = match args.previous_cell {
+                Some(previous) => live.coord(previous),
+                None => (mover.e.position.rx() as i16, mover.e.position.ry() as i16),
+            };
+            let dest = match mover.e.navigation.nav_com() {
+                Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) => Some((rx, ry)),
+                _ => None,
+            };
+            if source.0 >= 0
+                && source.1 >= 0
+                && dest.is_some_and(|dest| {
+                    (i32::from(dest.0) - i32::from(source.0)).abs()
+                        + (i32::from(dest.1) - i32::from(source.1)).abs()
+                        > 16
+                })
+                && (field.interface_blocks(
+                    (source.0 as u16, source.1 as u16),
+                    (target.0 as u16, target.1 as u16),
+                ) || (args.previous_cell.is_none()
+                    && dest.is_some_and(|dest| {
+                        field.interface_hold_blocks(
+                            (source.0 as u16, source.1 as u16),
+                            (target.0 as u16, target.1 as u16),
+                            dest,
+                        )
+                    }))
+                    || dest.is_some_and(|dest| {
+                        field.interface_lane_blocks(
+                            (source.0 as u16, source.1 as u16),
+                            (target.0 as u16, target.1 as u16),
+                            dest,
+                        )
+                    }))
+            {
+                return Ok(2);
+            }
+        }
+    }
     if let Some(lock) = live.bridge_lock
         && !mover.obj.is_train
     {
@@ -1371,7 +1419,14 @@ fn classify_foot_entry_step<'a>(
             && live
                 .facts
                 .is_some_and(|facts| live.plain_cell(facts, step.source, mover.has_tubes).flat());
-        return full_foot_entry_inner(live, mover, cell, args, backstep_verified, known_flat_ground);
+        return full_foot_entry_inner(
+            live,
+            mover,
+            cell,
+            args,
+            backstep_verified,
+            known_flat_ground,
+        );
     }
     full_foot_entry_inner(live, mover, cell, args, backstep_verified, false)
 }
@@ -1835,7 +1890,8 @@ fn full_foot_entry_inner<'a>(
             }
             if has_tubes {
                 let tube = terrain.tube_for_native_cell(cell);
-                let cross_tube = |tube: Option<&crate::map::tube_facts::TubeFact>, direction: i32| {
+                let cross_tube = |tube: Option<&crate::map::tube_facts::TubeFact>,
+                                  direction: i32| {
                     tube.is_some_and(|tube| {
                         let distance = direction.wrapping_sub(tube.direction).wrapping_abs();
                         distance > 2 && distance < 6 && args.direction != -1

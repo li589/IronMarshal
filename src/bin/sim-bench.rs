@@ -319,6 +319,15 @@ struct Args {
     /// dispersal of idle units parked in an exit corridor.
     /// Implies `--bridge-lock`.
     bridge_lock_disperse: bool,
+    /// `--interface-lock [period]`: IronMarshal M4c interface
+    /// direction commitment; period ticks between right-of-way
+    /// flips (default 600, 0 never flips). `None` is upstream.
+    interface_lock: Option<u64>,
+    interface_lock_gate: u8,
+    interface_lock_lane: Option<i32>,
+    interface_lock_budget: u64,
+    interface_lock_hold: bool,
+    interface_lock_offset: u64,
     /// `--crossing-dump`: print an ASCII map of final crossing unit
     /// positions (a/A house 0 unarrived/arrived, b/B house 1).
     crossing_dump: bool,
@@ -422,6 +431,12 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         bridge_lock_clear: 0,
         bridge_lock_meter: 0,
         bridge_lock_disperse: false,
+        interface_lock: None,
+        interface_lock_gate: 0,
+        interface_lock_lane: None,
+        interface_lock_budget: 1,
+        interface_lock_hold: false,
+        interface_lock_offset: 0,
         crossing_dump: false,
         serial_scans: false,
         shared_stream: false,
@@ -552,6 +567,25 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
             "--bridge-lock-disperse" => {
                 args.bridge_lock_disperse = true;
                 args.bridge_lock.get_or_insert(1200);
+            }
+            "--interface-lock" => args.interface_lock = Some(600),
+            "--interface-lock-period" => args.interface_lock = Some(number(value()?)?),
+            "--interface-lock-gate" => {
+                args.interface_lock_gate = number(value()?)? as u8;
+                args.interface_lock.get_or_insert(600);
+            }
+            "--interface-lock-lane" => {
+                args.interface_lock_lane = Some(number(value()?)? as i32 * 4);
+            }
+            "--interface-lock-budget" => {
+                args.interface_lock_budget = number(value()?)?;
+            }
+            "--interface-lock-hold" => {
+                args.interface_lock_hold = true;
+                args.interface_lock.get_or_insert(900);
+            }
+            "--interface-lock-offset" => {
+                args.interface_lock_offset = number(value()?)?;
             }
             "--crossing-dump" => args.crossing_dump = true,
             "--frame-profile" => args.frame_profile = true,
@@ -2222,6 +2256,37 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
     if let Some(beta_quarters) = args.yield_beta {
         scenario.runtime.simulation.set_yield(Some(beta_quarters));
         println!("yield beta={}", f64::from(beta_quarters) / 4.0);
+    }
+    if let Some(period) = args.interface_lock {
+        scenario
+            .runtime
+            .simulation
+            .set_interface_lock(Some(period), args.interface_lock_gate);
+        println!(
+            "interface_lock period={period} gate={}",
+            args.interface_lock_gate
+        );
+    }
+    if args.interface_lock_offset > 0 {
+        scenario
+            .runtime
+            .simulation
+            .set_interface_offset(args.interface_lock_offset);
+    }
+    if args.interface_lock_hold {
+        scenario.runtime.simulation.set_interface_hold(true);
+        println!("interface_lock hold=true");
+    }
+    if let Some(lane_q) = args.interface_lock_lane {
+        scenario.runtime.simulation.set_interface_lane(Some(lane_q));
+        println!("interface_lock lane_q={lane_q}");
+    }
+    if args.interface_lock_budget > 1 {
+        scenario
+            .runtime
+            .simulation
+            .set_interface_budget(args.interface_lock_budget);
+        println!("interface_lock budget={}", args.interface_lock_budget);
     }
     if let Some(t_max) = args.bridge_lock {
         scenario.runtime.simulation.set_bridge_lock(Some(t_max));
