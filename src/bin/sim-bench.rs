@@ -311,6 +311,14 @@ struct Args {
     /// `--bridge-lock-clear N`: IronMarshal M4.2 exit-corridor
     /// clear depth in cells. Implies `--bridge-lock`.
     bridge_lock_clear: i32,
+    /// `--bridge-lock-meter N`: IronMarshal M4.3 batch metering:
+    /// at most N same-direction units on a segment at once.
+    /// Implies `--bridge-lock`. 0 disables.
+    bridge_lock_meter: u32,
+    /// `--bridge-lock-disperse`: IronMarshal M4.3 destination
+    /// dispersal of idle units parked in an exit corridor.
+    /// Implies `--bridge-lock`.
+    bridge_lock_disperse: bool,
     /// `--crossing-dump`: print an ASCII map of final crossing unit
     /// positions (a/A house 0 unarrived/arrived, b/B house 1).
     crossing_dump: bool,
@@ -412,6 +420,8 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         bridge_lock_holdfire: false,
         bridge_lock_setback: 0,
         bridge_lock_clear: 0,
+        bridge_lock_meter: 0,
+        bridge_lock_disperse: false,
         crossing_dump: false,
         serial_scans: false,
         shared_stream: false,
@@ -533,6 +543,14 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
             }
             "--bridge-lock-clear" => {
                 args.bridge_lock_clear = number(value()?)? as i32;
+                args.bridge_lock.get_or_insert(1200);
+            }
+            "--bridge-lock-meter" => {
+                args.bridge_lock_meter = number(value()?)? as u32;
+                args.bridge_lock.get_or_insert(1200);
+            }
+            "--bridge-lock-disperse" => {
+                args.bridge_lock_disperse = true;
                 args.bridge_lock.get_or_insert(1200);
             }
             "--crossing-dump" => args.crossing_dump = true,
@@ -1010,13 +1028,21 @@ impl Crossing {
                 .collect();
         let mut stuck = 0usize;
         for unit in &mut self.units {
-            if unit.arrived.is_some() || unit.dead {
+            if unit.dead {
                 continue;
             }
             let Some(&cell) = positions.get(&unit.id) else {
-                unit.dead = true;
+                if unit.arrived.is_none() {
+                    unit.dead = true;
+                }
                 continue;
             };
+            if unit.arrived.is_some() {
+                // Keep the dump honest about where arrived units
+                // finally park (destination dispersal checks).
+                unit.last_cell = cell;
+                continue;
+            }
             if cell != unit.last_cell {
                 unit.last_cell = cell;
                 unit.last_move_tick = tick;
@@ -2203,10 +2229,16 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
             args.bridge_lock_holdfire,
             args.bridge_lock_setback,
             args.bridge_lock_clear,
+            args.bridge_lock_meter,
+            args.bridge_lock_disperse,
         );
         println!(
-            "bridge_lock t_max={t_max} holdfire={} setback={} clear={}",
-            args.bridge_lock_holdfire, args.bridge_lock_setback, args.bridge_lock_clear
+            "bridge_lock t_max={t_max} holdfire={} setback={} clear={} meter={} disperse={}",
+            args.bridge_lock_holdfire,
+            args.bridge_lock_setback,
+            args.bridge_lock_clear,
+            args.bridge_lock_meter,
+            args.bridge_lock_disperse
         );
     }
     if !args.serial_scans {

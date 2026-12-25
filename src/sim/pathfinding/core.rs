@@ -688,6 +688,21 @@ pub struct BridgeLockState {
     /// held queue. 0 disables.
     #[serde(default)]
     clear: i32,
+    /// IronMarshal M4.3: batch metering cap. At most this many
+    /// same-direction units may be on a segment at once; further
+    /// entrants wait at the entrance (code 2) even though the
+    /// direction is theirs. A deck packed to 15-17 of 24 cells
+    /// (Potomac) drains slowly and the exit queue backs onto it;
+    /// metering keeps the deck flowing and shortens each drain.
+    /// 0 disables.
+    #[serde(default)]
+    meter: u32,
+    /// IronMarshal M4.3: destination dispersal. Idle units parked
+    /// in a locked segment's exit corridor are given a lateral
+    /// destination beside the corridor, so arrivals at a centre
+    /// just past the exit do not plug it for the next batch.
+    #[serde(default)]
+    disperse: bool,
     segments: Vec<BridgeSegment>,
     /// Geometry fingerprint of the path grid the segments were built
     /// from; a bridge built, destroyed or repaired rebuilds them.
@@ -744,6 +759,8 @@ impl BridgeLockState {
             hold_fire: false,
             setback: 0,
             clear: 0,
+            meter: 0,
+            disperse: false,
             segments: Vec::new(),
             built_for: None,
             built_grid: 0,
@@ -765,6 +782,73 @@ impl BridgeLockState {
 
     pub fn set_clear(&mut self, clear: i32) {
         self.clear = clear.max(0);
+    }
+
+    pub fn set_meter(&mut self, meter: u32) {
+        self.meter = meter;
+    }
+
+    pub fn set_disperse(&mut self, disperse: bool) {
+        self.disperse = disperse;
+    }
+
+    pub fn disperse_on(&self) -> bool {
+        self.disperse
+    }
+
+    /// M4.3 dispersal target for an idle unit parked in a locked
+    /// segment's exit corridor: the same axial position, laterally
+    /// clear of the segment span. `None` outside every corridor.
+    pub fn exit_dispersal_target(&self, cell: (u16, u16)) -> Option<(u16, u16)> {
+        if !self.disperse {
+            return None;
+        }
+        for segment in &self.segments {
+            if segment.direction == 0 || segment.contains(cell) {
+                continue;
+            }
+            let (low, high) = if segment.axis_x {
+                (i32::from(segment.bounds.0), i32::from(segment.bounds.2))
+            } else {
+                (i32::from(segment.bounds.1), i32::from(segment.bounds.3))
+            };
+            let (lat_low, lat_high) = if segment.axis_x {
+                (i32::from(segment.bounds.1), i32::from(segment.bounds.3))
+            } else {
+                (i32::from(segment.bounds.0), i32::from(segment.bounds.2))
+            };
+            let axis = segment.axis_of(cell);
+            let past_exit = if segment.direction > 0 {
+                (1..=10).contains(&(axis - high))
+            } else {
+                (1..=10).contains(&(low - axis))
+            };
+            let lateral = segment.lateral_of(cell);
+            if !past_exit || !(lat_low..=lat_high).contains(&lateral) {
+                continue;
+            }
+            let target_lateral = if lateral - lat_low <= lat_high - lateral {
+                lat_low - 6
+            } else {
+                lat_high + 6
+            };
+            if target_lateral < 0 {
+                continue;
+            }
+            // Park diagonally past the exit, not merely beside
+            // it: a purely lateral move crosses the waiting
+            // queue's face and churns it.
+            let target_axis = axis + i32::from(segment.direction) * 8;
+            if target_axis < 0 {
+                return None;
+            }
+            return Some(if segment.axis_x {
+                (target_axis as u16, target_lateral as u16)
+            } else {
+                (target_lateral as u16, target_axis as u16)
+            });
+        }
+        None
     }
 
     /// Whether a unit at `cell` bound for `dest` is under M4.1
@@ -1130,6 +1214,7 @@ impl BridgeLockState {
         target: (u16, u16),
         height: i32,
         dest: Option<(u16, u16)>,
+        admission: bool,
     ) -> bool {
         for segment in &self.segments {
             let Some(index) = segment.cell_index(target) else {
@@ -1159,7 +1244,22 @@ impl BridgeLockState {
                     step.signum() as i8
                 }
             };
-            return segment.draining || (segment.direction != 0 && sign == -segment.direction);
+            if segment.draining || (segment.direction != 0 && sign == -segment.direction) {
+                return true;
+            }
+            // M4.3 metering: the direction is ours but the deck
+            // already holds a full batch; wait at the entrance.
+            // Holder counts are last tick's refresh, so a same-tick
+            // burst can overshoot by the units already mid-step,
+            // but the cap binds the steady state.
+            // Admission only, never search pricing: pricing the
+            // metered entrance as code 2 made searches route
+            // around the far bridge instead of queueing (Potomac
+            // base 61 -> 3..35 across meter 4..12). The route
+            // still promises the crossing; the step waits.
+            return admission
+                && self.meter > 0
+                && segment.holders[usize::from(sign > 0)] >= self.meter;
         }
         // IronMarshal M4.1 setback: entering the waiting rectangle
         // against the lock (or while it drains) is the same queue
@@ -1202,10 +1302,21 @@ impl BridgeLockState {
             let Some(sign) = segment.travel_sign(cell, dest) else {
                 return false;
             };
-            if !(segment.draining || (segment.direction != 0 && sign == -segment.direction)) {
+            let metered = self.meter > 0
+                && segment.direction == sign
+                && segment.holders[usize::from(sign > 0)] >= self.meter;
+            if !(segment.draining
+                || (segment.direction != 0 && sign == -segment.direction)
+                || metered)
+            {
                 return false;
             }
-            segment.approach_distance(cell, sign).is_some()
+            // Metered same-direction waiters queue far past the
+            // approach zone; capping only the approach zone left
+            // the tail at urgency 2, whose x1000 queue pricing
+            // routed it around the far bridge (Potomac arrivals
+            // 61 -> 3 at meter 6). Cap the whole held queue.
+            metered || segment.approach_distance(cell, sign).is_some()
         })
     }
 
@@ -1217,6 +1328,8 @@ impl BridgeLockState {
         self.hold_fire.hash(hasher);
         self.setback.hash(hasher);
         self.clear.hash(hasher);
+        self.meter.hash(hasher);
+        self.disperse.hash(hasher);
         self.flips.hash(hasher);
         self.segments.len().hash(hasher);
         for segment in &self.segments {
