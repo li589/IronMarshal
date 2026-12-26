@@ -578,7 +578,7 @@ fn ironmarshal_any_mechanism_or_parameter_changes_fingerprint() {
         let fingerprint = variant.fingerprint();
         assert_ne!(fingerprint, base);
         assert!(seen.insert(fingerprint), "fingerprints must differ");
-        assert!(variant.canonical().starts_with("ironmarshal-sim-v1;"));
+        assert!(variant.canonical().starts_with("ironmarshal-sim-v2;"));
     }
     // Same configuration, same fingerprint, every time.
     assert_eq!(variants[0].fingerprint(), variants[0].fingerprint());
@@ -612,4 +612,56 @@ fn ironmarshal_config_round_trips_through_states() {
     let restored = BridgeLockState::from_ironmarshal_config(&bridge).unwrap();
     assert_eq!(restored.ironmarshal_config(), bridge);
     assert!(BridgeLockState::from_ironmarshal_config(&IronMarshalConfig::default()).is_none());
+}
+
+#[test]
+fn owner_order_cancels_convoy_yield() {
+    // 2026-12-26 semantics decision: a new owner order for a
+    // yielded unit cancels the yield and exits the convoy
+    // commitment; the ratchet/restore must not override it.
+    let mut lock = BridgeLockState::new(1200);
+    lock.set_faction(true);
+    lock.set_convoy(true);
+    lock.yielded.push(YieldedUnit {
+        stable_id: 42,
+        original_dest: (90, 50),
+        yield_target: (70, 30),
+        sign: 1,
+        segment_bounds: (80, 47, 86, 50),
+        priority: 1,
+        issued_tick: 100,
+    });
+    lock.yielded.push(YieldedUnit {
+        stable_id: 43,
+        original_dest: (90, 52),
+        yield_target: (70, 32),
+        sign: 1,
+        segment_bounds: (80, 47, 86, 50),
+        priority: 1,
+        issued_tick: 100,
+    });
+    // Cancelling a unit that is not yielded is a no-op.
+    assert!(!lock.cancel_yield_for_owner_order(7));
+    assert_eq!(lock.yielded.len(), 2);
+    // The owner order cancels exactly that unit's yield.
+    assert!(lock.cancel_yield_for_owner_order(42));
+    assert_eq!(lock.yielded.len(), 1);
+    assert_eq!(lock.yielded[0].stable_id, 43);
+    // No restore move is issued for the cancelled unit even
+    // though its segment is gone (which restores the other).
+    let units = [
+        ((70, 30), Some((10, 10)), 42, 0, 1, true),
+        ((70, 32), Some((70, 32)), 43, 0, 1, true),
+    ];
+    let moves = lock.convoy_moves(200, &units, &|a, b| a == b);
+    assert!(
+        !moves.iter().any(|(id, _)| *id == 42),
+        "cancelled yield must not restore over the owner order: {moves:?}"
+    );
+    assert!(
+        moves
+            .iter()
+            .any(|(id, dest)| *id == 43 && *dest == (90, 52))
+    );
+    assert!(lock.yielded.is_empty());
 }

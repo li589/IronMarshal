@@ -2518,6 +2518,22 @@ impl Simulation {
                 ))
             }
         };
+        // IronMarshal convoy ownership (2026-12-26 semantics
+        // decision): an owner order that was applied cancels
+        // any convoy yield on the ordered unit, so the
+        // mechanism's ratchet/restore never overrides it.
+        // Mechanism orders bypass this receiver
+        // (`set_unit_destination` directly), so reaching here
+        // with an ordered object is owner intent -- player,
+        // house commander or Wasm module. Refused commands
+        // change nothing. Default off: no bridge lock, no-op.
+        if result.is_ok()
+            && let Some(actor) = ordinary_actor
+            && let Some(lock) = self.bridge_lock.as_mut()
+            && let Some(unit) = self.substrate.entities.get_if_object_alive(actor)
+        {
+            lock.cancel_yield_for_owner_order(unit.stable_id());
+        }
         if result.is_ok()
             && let Some(actor) = ordinary_actor
             && let Some(batch) = self.path_batch.as_mut()
