@@ -1,4 +1,4 @@
-# IronMarshal Bot (M5c)
+# IronMarshal Bot
 
 Wasm seat bot for VERA20K: economy, strategic and tactical layers (M5c defend micro). Decision
 design: `docs/ironmarshal/AI-DESIGN.md`; route decision:
@@ -23,6 +23,11 @@ Attack waves stay one deathball: formation splits, focus chasing and
 attack retreats were ablated on amazon and all lost a won game.
 Fair play: enemy information only via `Visible`; no cheat orders
 (`bot_audit` stays zero). Allied/Soviet/Yuri.
+
+Difficulty tiers: the seat's room difficulty selects the tier --
+easy (later waves, slower economy/reaction, no playbook), normal
+(the tuned baseline), hard/Marshal (playbook gates relaxed).
+Tiers only tune decision parameters; no money or fog cheats.
 
 ## Build
 

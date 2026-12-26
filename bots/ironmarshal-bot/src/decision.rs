@@ -33,6 +33,212 @@ pub const HARVESTER_CAP: i64 = 12;
 /// to vehicles and buildings.
 pub const INFANTRY_CAP: i64 = 10;
 
+// ------------------------------------------------------------ Bot tiers
+// Difficulty tiers (AI-DESIGN "Bot 分级"): the seat house Difficulty
+// (0 easy / 1 normal / 2 hard) selects one parameter row. Tiers only
+// tune decision parameters -- no money, no fog cheat, no production
+// rule changes; bot_audit stays all zero on every tier. Normal is
+// exactly the pre-tier parameter set, so normal matches reproduce the
+// M5f baseline item for item. Hard doubles as the "Marshal" tier
+// (plan A in AI-DESIGN: single file, room difficulty is the input).
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Tier {
+    /// Engine difficulty code this row was selected by (0/1/2).
+    pub code: i64,
+    pub attack_base: i64,
+    pub hoard_cap: i64,
+    pub wave_cooldown: i64,
+    pub reserve_percent: i64,
+    pub harvesters_per_refinery: i64,
+    pub harvester_cap: i64,
+    pub infantry_cap: i64,
+    /// Playbook squads (harass/air/ambush/dual/wei-jiu/hero/kite/lure).
+    pub playbook: bool,
+    /// Minimum army before a harass squad may launch.
+    pub harass_min_army: i64,
+    /// Influence factor for harass: squad power must beat decayed
+    /// enemy influence by num/den.
+    pub harass_im_num: i64,
+    pub harass_im_den: i64,
+    /// Money gate for advanced-armor composition picks.
+    pub advanced_money_gate: i64,
+    /// Surplus-money building conversion threshold.
+    pub surplus_money: i64,
+    /// Production queue depth kept per factory.
+    pub queue_cap: i64,
+    /// Air production gates (money / army).
+    pub air_money: i64,
+    pub air_army: i64,
+    /// Hero queue gates (money / army).
+    pub hero_money: i64,
+    pub hero_army: i64,
+    /// Adapter cadence: act only every Nth visit (easy reacts slower).
+    pub visit_divisor: i64,
+    /// Adapter cadence: build and strategy both run every visit
+    /// instead of alternating (hard reacts faster).
+    pub both_jobs: bool,
+}
+
+pub fn tier_params(difficulty: i64) -> Tier {
+    match difficulty {
+        // Easy: later, smaller waves; slower economy and reaction;
+        // no playbook. A sparring partner a new player can beat.
+        0 => Tier {
+            code: 0,
+            attack_base: 24,
+            hoard_cap: 32,
+            wave_cooldown: 2400,
+            reserve_percent: 35,
+            harvesters_per_refinery: 2,
+            harvester_cap: 8,
+            infantry_cap: 6,
+            playbook: false,
+            harass_min_army: 40,
+            harass_im_num: 3,
+            harass_im_den: 2,
+            advanced_money_gate: 3000,
+            surplus_money: 9000,
+            queue_cap: 3,
+            air_money: 4000,
+            air_army: 24,
+            hero_money: 3500,
+            hero_army: 20,
+            visit_divisor: 2,
+            both_jobs: false,
+        },
+        // Hard (= Marshal, plan A): earlier waves, faster tempo,
+        // playbook all on with relaxed harass gates, aggressive
+        // composition. Guardrails (reserve/occupation/caps) unchanged.
+        2 => Tier {
+            code: 2,
+            attack_base: 18,
+            hoard_cap: 36,
+            wave_cooldown: 1200,
+            reserve_percent: 25,
+            harvesters_per_refinery: 3,
+            harvester_cap: 14,
+            infantry_cap: 10,
+            playbook: true,
+            harass_min_army: 24,
+            harass_im_num: 1,
+            harass_im_den: 1,
+            advanced_money_gate: 2000,
+            surplus_money: 6000,
+            queue_cap: 5,
+            air_money: 2000,
+            air_army: 14,
+            hero_money: 2000,
+            hero_army: 14,
+            visit_divisor: 1,
+            both_jobs: false,
+        },
+        // Normal: the pre-tier parameter set, unchanged.
+        _ => Tier {
+            code: 1,
+            attack_base: ATTACK_THRESHOLD,
+            hoard_cap: HOARD_CAP,
+            wave_cooldown: WAVE_COOLDOWN,
+            reserve_percent: RESERVE_PERCENT,
+            harvesters_per_refinery: HARVESTERS_PER_REFINERY,
+            harvester_cap: HARVESTER_CAP,
+            infantry_cap: INFANTRY_CAP,
+            playbook: true,
+            harass_min_army: 32,
+            harass_im_num: 5,
+            harass_im_den: 4,
+            advanced_money_gate: 2000,
+            surplus_money: 6000,
+            queue_cap: 5,
+            air_money: 3000,
+            air_army: 18,
+            hero_money: 2500,
+            hero_army: 16,
+            visit_divisor: 1,
+            both_jobs: false,
+        },
+    }
+}
+
+impl Tier {
+    pub fn name(self) -> &'static str {
+        match self.code {
+            0 => "easy",
+            2 => "hard",
+            _ => "normal",
+        }
+    }
+
+    pub fn attack_threshold(self, money: i64, refineries: i64) -> i64 {
+        let rich = (money / 4000).clamp(0, 6);
+        let grown = ((refineries - 1).max(0) * 2).min(6);
+        (self.attack_base + rich + grown).min(self.hoard_cap - 4)
+    }
+
+    pub fn should_attack(
+        self,
+        mode: Mode,
+        army: i64,
+        frames_since_wave: i64,
+        threshold: i64,
+    ) -> bool {
+        mode == Mode::Attack && army >= threshold && frames_since_wave >= self.wave_cooldown
+    }
+
+    pub fn reserve_count(self, mode: Mode, army: i64) -> i64 {
+        match mode {
+            Mode::Defend => 0,
+            _ => army * self.reserve_percent / 100,
+        }
+    }
+
+    pub fn harvester_target(self, refineries: i64) -> i64 {
+        (refineries * self.harvesters_per_refinery).min(self.harvester_cap)
+    }
+
+    pub fn may_train_combat(self, army: i64) -> bool {
+        army < self.hoard_cap
+    }
+
+    pub fn infantry_cap(self, enemy_infantry: i64, enemy_vehicles: i64) -> i64 {
+        if enemy_infantry >= 10 {
+            self.infantry_cap + 8
+        } else if enemy_vehicles >= 10 {
+            self.infantry_cap / 2
+        } else {
+            self.infantry_cap
+        }
+    }
+
+    /// Surplus spending: convert piled-up money into buildings.
+    /// Slot kind code: 0 none, 1 refinery, 2 war factory,
+    /// 3 barracks, 4 defense, 5 power.
+    pub fn surplus_build(
+        self,
+        money: i64,
+        refineries: i64,
+        war_factories: i64,
+        defenses: i64,
+    ) -> i64 {
+        if money < self.surplus_money {
+            return 0;
+        }
+        if refineries < 4 {
+            1
+        } else if war_factories < 4 {
+            2
+        } else if defenses < 8 {
+            4
+        } else {
+            5
+        }
+    }
+
+    pub fn harass_im_ok(self, squad_power: i64, enemy_influence: i64) -> bool {
+        squad_power * self.harass_im_den > enemy_influence * self.harass_im_num
+    }
+}
+
 // ------------------------------------------------------------------- HFSM
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -71,16 +277,6 @@ impl Mode {
     }
 }
 
-/// One strategic evaluation. `threat` is the count of visible enemy
-/// combat units near the base; `wave_due` says the cooldown has elapsed.
-/// Effective attack threshold: richer economy, bigger waves, capped so
-/// the anti-hoard rule still bites.
-pub fn attack_threshold(money: i64, refineries: i64) -> i64 {
-    let rich = (money / 4000).clamp(0, 6);
-    let grown = ((refineries - 1).max(0) * 2).min(6);
-    (ATTACK_THRESHOLD + rich + grown).min(HOARD_CAP - 4)
-}
-
 pub fn next_mode(current: Mode, army: i64, threat: i64, wave_due: bool, threshold: i64) -> Mode {
     if threat >= THREAT_UNITS {
         return Mode::Defend;
@@ -114,32 +310,7 @@ pub fn next_mode(current: Mode, army: i64, threat: i64, wave_due: bool, threshol
     }
 }
 
-/// Whether an attack wave should be ordered now.
-pub fn should_attack(mode: Mode, army: i64, frames_since_wave: i64, threshold: i64) -> bool {
-    mode == Mode::Attack && army >= threshold && frames_since_wave >= WAVE_COOLDOWN
-}
-
-/// Units to keep home out of `army` in the given mode.
-pub fn reserve_count(mode: Mode, army: i64) -> i64 {
-    match mode {
-        Mode::Defend => 0,
-        _ => army * RESERVE_PERCENT / 100,
-    }
-}
-
 // ---------------------------------------------------------------- Economy
-
-/// Harvesters wanted for the current refinery count.
-pub fn harvester_target(refineries: i64) -> i64 {
-    (refineries * HARVESTERS_PER_REFINERY).min(HARVESTER_CAP)
-}
-
-/// Anti-hoard rule for combat production: never queue combat units past
-/// the cap; the money and the exit space are worth more than a bigger
-/// parked army.
-pub fn may_train_combat(army: i64) -> bool {
-    army < HOARD_CAP
-}
 
 /// Next build-order step: the first entry whose standing count is below
 /// its target. (Low power is handled by the adapter queueing a power
@@ -175,6 +346,7 @@ pub enum VehiclePick {
 /// utility-style: keep anti-air near one per three visible aircraft
 /// (minimum two once any aircraft is seen), advanced near half of main.
 pub fn pick_vehicle(
+    tier: Tier,
     enemy_air: i64,
     enemy_vehicles: i64,
     own_anti_air: i64,
@@ -191,25 +363,13 @@ pub fn pick_vehicle(
     if own_anti_air < want_aa {
         return VehiclePick::AntiAir;
     }
-    if lab && money >= 2000 && own_advanced * 2 < own_main.max(4) {
+    if lab && money >= tier.advanced_money_gate && own_advanced * 2 < own_main.max(4) {
         return VehiclePick::Advanced;
     }
-    if enemy_vehicles >= 8 && lab && money >= 2000 && own_advanced < own_main {
+    if enemy_vehicles >= 8 && lab && money >= tier.advanced_money_gate && own_advanced < own_main {
         return VehiclePick::Advanced;
     }
     VehiclePick::Main
-}
-
-/// Infantry cap grows when visible enemy infantry is numerous (cheap
-/// bodies to trade) and shrinks against vehicle-heavy enemies.
-pub fn infantry_cap(enemy_infantry: i64, enemy_vehicles: i64) -> i64 {
-    if enemy_infantry >= 10 {
-        INFANTRY_CAP + 8
-    } else if enemy_vehicles >= 10 {
-        INFANTRY_CAP / 2
-    } else {
-        INFANTRY_CAP
-    }
 }
 
 // --------------------------------------------------------------- Expansion
@@ -218,25 +378,6 @@ pub fn infantry_cap(enemy_infantry: i64, enemy_vehicles: i64) -> i64 {
 /// worth most, distance from the yard and visible threat subtract.
 pub fn expansion_utility(ore_cells: i64, dist2_to_yard: i64, threat: i64) -> i64 {
     ore_cells * 400 - dist2_to_yard - threat * 2000
-}
-
-/// Surplus spending: when money piles up past what unit queues can
-/// absorb, convert it into production/economy buildings. Returns a
-/// build-order slot kind code the adapter maps to a type:
-/// 0 none, 1 refinery, 2 war factory, 3 barracks, 4 defense, 5 power.
-pub fn surplus_build(money: i64, refineries: i64, war_factories: i64, defenses: i64) -> i64 {
-    if money < 6000 {
-        return 0;
-    }
-    if refineries < 4 {
-        1
-    } else if war_factories < 4 {
-        2
-    } else if defenses < 8 {
-        4
-    } else {
-        5
-    }
 }
 
 // ---------------------------------------------------------- Tactical (M5c)
@@ -286,6 +427,7 @@ pub const AIR_ABORT_HP_LOSS_PERCENT: i64 = 25;
 /// (harvester cost + mining pause, adapter-estimated) beats expected
 /// loss by the 1.5 conservative factor. Unknown intel = no play.
 pub fn harass_eligible(
+    tier: Tier,
     army: i64,
     squad: i64,
     intel_age_frames: i64,
@@ -294,11 +436,11 @@ pub fn harass_eligible(
     expected_kill_value: i64,
     expected_loss_value: i64,
 ) -> bool {
-    army >= 32
+    army >= tier.harass_min_army
         && squad >= 3
         && squad <= HARASS_MAX_UNITS
         && squad * 100 <= army * HARASS_ARMY_PERCENT
-        && army - squad >= army * RESERVE_PERCENT / 100
+        && army - squad >= army * tier.reserve_percent / 100
         && intel_age_frames <= INTEL_VALID_FRAMES
         && (enemy_harvesters_seen >= 2 || naked_refinery)
         && expected_kill_value * 2 > expected_loss_value * 3
@@ -375,12 +517,6 @@ pub fn sector_count(map_span_cells: i64, army: i64, ore_points: i64) -> i64 {
 /// bottleneck read is added by the caller.
 pub fn eta_frames(dist_cells: i64, speed_percent: i64) -> i64 {
     dist_cells.max(0) * 45 * 100 / speed_percent.max(25)
-}
-
-/// Harass target selection by influence: the squad must locally
-/// out-power the decayed enemy influence at the intel cell.
-pub fn harass_im_ok(squad_power: i64, enemy_influence: i64) -> bool {
-    squad_power > enemy_influence * 5 / 4
 }
 
 // ------------------------------------------------------- Crisis (M5d)

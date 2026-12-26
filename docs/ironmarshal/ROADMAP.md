@@ -193,3 +193,7 @@ Potomac 窄桥到达 20→**61**、死亡 6→**0**、最终卡死 74→39、换
 - M5f (2026-12-26): building placement stall fixed -- defense factory
   queue polled/placed, lab before defense, queue watchdog. Buildings
   9 -> 25-30, hero/lure trigger. See BENCH.md M5f section.
+- Bot tiers (2026-12-26): seat Difficulty maps easy/normal/hard
+  (hard = Marshal, plan A); parameters only, audit zero all tiers;
+  normal reproduces M5f baseline item for item, easy clearly weaker,
+  hard gradient modest/mixed on two seeds. See BENCH.md tiers section.

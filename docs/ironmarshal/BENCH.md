@@ -1247,3 +1247,47 @@ economy/defense and wins later on amazon seed1 / not at all on
 Dustbowl13 within 40000, with consistently better unit exchange.
 Hero/lure now trigger; kite still gated by unavailable SDK range
 readings.
+
+## Bot difficulty tiers (2026-12-26)
+
+Seat house `Difficulty` (0 easy / 1 normal / 2 hard, read once in
+`start()` via the named property) selects one parameter row in
+`decision::tier_params`; tiers only tune decision parameters -- no
+money, no fog cheat, no production-rule changes, `bot_audit` all
+zero on every tier. Hard doubles as the Marshal tier (AI-DESIGN
+plan A: single file, room difficulty is the input).
+
+- Easy: attack base 24, hoard cap 32, wave cooldown 2400, reserve
+  35%, harvesters 2/refinery (cap 8), infantry cap 6, queue cap 3,
+  surplus conversion at 9000, no playbook (harass/air/ambush/dual/
+  wei-jiu/hero/kite/lure all off), acts every other visit.
+- Normal: exactly the pre-tier parameter set.
+- Hard: same wave tempo as normal (18/36/1200/25% -- earlier/smaller
+  waves 15/750 and later/bigger 20/900 both lost amazon seed1 in
+  tuning, as did build+strategy every visit), playbook all on with
+  relaxed gates (harass min army 24 vs 32, IM factor 1.0 vs 1.25,
+  air/hero money 2000 / army 14 vs 3000/18 and 2500/16), harvester
+  cap 14. Guardrails unchanged.
+
+Acceptance (sim-bench --bot, amazon, `--difficulty <tier>,normal`,
+40000 ticks, watchers 1):
+- seed1 easy: alive, no win, buildings 25, spent 80558 vs 70388,
+  losses 50/29, ops_max 140606.
+- seed1 normal: win tick 35441, buildings 30, spent 114631 vs
+  45409, losses 37/51 -- item-for-item the M5f baseline.
+- seed1 hard: win tick 38186, buildings 31, spent 132013 vs 65626,
+  losses 52/68, ops_max 110019.
+- seed7 easy: alive, spent 80307, losses 46/45, AI buildings lost 14.
+- seed7 normal: alive, spent 111943, losses 62/48, AI buildings 9.
+- seed7 hard: alive, spent 105676, losses 53/39, AI buildings 10.
+- Default-off flat120 crossing 84/4/112,
+  final_hash cd280674714a981d, ironmarshal_sim=0 unchanged.
+- bot_audit all zero on every tier; ops_max <= 141560 of 500000.
+
+Gradient read: easy is clearly weaker (spent ~80k vs ~112-132k, no
+win on seed1). Hard vs normal is not a clean gradient on two seeds:
+hard spends more and wins seed1 later, spends less with a better
+exchange on seed7. Single-seed wave timing is chaotic (see tuning
+above); hard differentiation is currently modest and mostly in
+playbook gates. More seeds / a hard-specific tempo that survives
+ablation are follow-ups, recorded honestly rather than claimed.
