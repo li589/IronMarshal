@@ -521,3 +521,80 @@ pub fn weijiu_eligible(
 pub fn weijiu_should_exit(elapsed: i64, yard_hp_percent: i64, threat_cleared: bool) -> bool {
     elapsed >= WEIJIU_TIME_LIMIT || yard_hp_percent < 40 || threat_cleared
 }
+
+// ---------------------------------------------------- Playbook (M5e-3)
+// Spec: TACTICS-RESEARCH 2.3/2.6/2.8 + guardrails. Squad-level only.
+
+/// Hero: retreat below 40% HP, escort cap 15% of army, sortie cooldown.
+pub const HERO_RETREAT_HP: i64 = 40;
+pub const HERO_ESCORT_PERCENT: i64 = 15;
+pub const HERO_COOLDOWN: i64 = 900;
+pub const HERO_MAX_SORTIES: i64 = 6;
+/// Kite: range advantage at least 2 cells, re-evaluate every 450.
+pub const KITE_RANGE_ADVANTAGE: i64 = 2;
+pub const KITE_EVAL_FRAMES: i64 = 450;
+pub const KITE_MAX_PER_MATCH: i64 = 8;
+/// Defensive lure: pocket needs >=2 defenses, 450-frame chase window.
+pub const LURE_MIN_DEFENSES: i64 = 2;
+pub const LURE_CHASE_FRAMES: i64 = 450;
+pub const LURE_COOLDOWN: i64 = 1800;
+pub const LURE_MAX_PER_MATCH: i64 = 6;
+
+/// Hero sortie gate: hero healthy, escort within cap and at least
+/// hero-cost-equivalent power, target value at least hero cost,
+/// reserve stays home, combined occupation within cap.
+pub fn hero_eligible(
+    army: i64,
+    escort: i64,
+    occupied: i64,
+    hero_hp: i64,
+    hero_cost: i64,
+    escort_power: i64,
+    target_value: i64,
+) -> bool {
+    army >= 18
+        && hero_hp >= HERO_RETREAT_HP
+        && escort >= 2
+        && escort * 100 <= army * HERO_ESCORT_PERCENT
+        && (occupied + escort) * 100 <= army * PLAYBOOK_OCCUPY_PERCENT
+        && army - occupied - escort >= army * RESERVE_PERCENT / 100
+        && escort_power * 100 >= hero_cost
+        && target_value >= hero_cost
+}
+
+pub fn hero_should_retreat(hero_hp: i64, escort_alive: i64) -> bool {
+    hero_hp < HERO_RETREAT_HP || escort_alive <= 0
+}
+
+/// Kite gate: range advantage >= 2 cells and speed not inferior.
+/// Ranges/speeds are adapter-read type values (cells / type Speed).
+pub fn kite_eligible(own_range: i64, enemy_range: i64, own_speed: i64, enemy_speed: i64) -> bool {
+    own_range - enemy_range >= KITE_RANGE_ADVANTAGE && own_speed >= enemy_speed && enemy_speed > 0
+}
+
+/// Kite stop: enemy closed inside (range - 1) or exchange degraded.
+pub fn kite_should_stop(dist_cells: i64, own_range: i64, hp_loss_percent: i64) -> bool {
+    dist_cells < own_range - 1 || hp_loss_percent > 25
+}
+
+/// Lure gate: defense pocket formed, bait faster than chaser and
+/// wounded-but-mobile (15..40% HP), enemy actually near the bait.
+pub fn lure_eligible(
+    defenses: i64,
+    bait_hp: i64,
+    bait_speed: i64,
+    enemy_speed: i64,
+    enemy_near: bool,
+) -> bool {
+    defenses >= LURE_MIN_DEFENSES
+        && (15..40).contains(&bait_hp)
+        && bait_speed > enemy_speed
+        && enemy_speed > 0
+        && enemy_near
+}
+
+/// Lure exit: no chase within the window, bait too wounded, or the
+/// enemy entered the pocket (success handled by caller logging).
+pub fn lure_should_exit(elapsed: i64, bait_hp: i64, enemy_in_pocket: bool) -> bool {
+    elapsed >= LURE_CHASE_FRAMES || bait_hp < 15 || enemy_in_pocket
+}
