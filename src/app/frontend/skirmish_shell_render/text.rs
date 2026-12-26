@@ -392,13 +392,27 @@ fn label_items(
         .collect()
 }
 
-/// A bot row's word (RFC 0001 6j): its file name without `.wasm`.
-fn bot_label(shell: &crate::ui::skirmish_shell::SkirmishShellState, n: u8) -> String {
+/// A bot row's word (RFC 0001 6j): its file name without `.wasm`, then
+/// its IronMarshal tier (Novice/Standard/Expert).
+fn bot_label(
+    shell: &crate::ui::skirmish_shell::SkirmishShellState,
+    n: u8,
+    difficulty: crate::skirmish_launch::AiDifficulty,
+) -> String {
+    use crate::skirmish_launch::AiDifficulty;
     let name = shell
         .bots()
         .get(n)
         .map_or("", |bot| strip_wasm_suffix(&bot.file));
-    crate::i18n::tr_fill("VERA:BotChoice", &[("name", &name)])
+    let tier = crate::i18n::tr(match difficulty {
+        AiDifficulty::Easy => "VERA:BotTierNovice",
+        AiDifficulty::Hard => "VERA:BotTierExpert",
+        _ => "VERA:BotTierStandard",
+    });
+    format!(
+        "{} {tier}",
+        crate::i18n::tr_fill("VERA:BotChoice", &[("name", &name)])
+    )
 }
 
 fn strip_wasm_suffix(file: &str) -> &str {
@@ -422,7 +436,9 @@ pub fn skirmish_labels(
         .into_iter()
         .map(|item| {
             let label = match item {
-                SkirmishComboItem::AiType(SkirmishAiRowType::Bot(n)) => bot_label(shell, n),
+                SkirmishComboItem::AiType(SkirmishAiRowType::Bot(n, difficulty)) => {
+                    bot_label(shell, n, difficulty)
+                }
                 SkirmishComboItem::ProfileChoice(idx) => shell
                     .profile_choices()
                     .get(idx)

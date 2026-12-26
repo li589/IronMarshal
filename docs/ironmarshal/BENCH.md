@@ -1348,3 +1348,19 @@ from the M5f/tiers runs, so same-parameter old-wasm comparison):
   and stopped the bot -- fixed, recorded).
 - bot_audit all zero; default-off flat120 84/4/112
   final_hash cd280674714a981d, ironmarshal_sim=0 unchanged.
+
+## Bot tier UI entry (2026-12-27)
+Skirmish computer-row dropdown now lists each bot three times:
+IronMarshal Novice/Standard/Expert (zh: tier names in i18n
+VERA:BotTierNovice/Standard/Expert), mapping to seat difficulty
+easy/normal/hard. SkirmishAiRowType::Bot carries the tier;
+launch packing, saved setup (in-memory row type) and persisted
+row codes (tier native code; pre-tier saves read Standard) follow.
+Room item_data reads as the tier difficulty; rooms still offer
+no bots. Multiplier audit: bot seats already play the player's
+Normal difficulty row (bot_uses_player_economy default on), so
+tiers change only bot parameters, audit zero. Smoke: sim-bench
+amazon seed1 3000 ticks tier easy/normal/hard logs match,
+stopped=no, audit zero, ops_max <=91301; UI unit test
+bot_row_types_carry_ironmarshal_tiers passes (tests_ui);
+default-off flat120 final_hash cd280674714a981d unchanged.

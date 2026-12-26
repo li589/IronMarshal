@@ -204,3 +204,7 @@ Potomac 窄桥到达 20→**61**、死亡 6→**0**、最终卡死 74→39、换
   Mixed bench vs same-parameter old wasm (seed1/7 better, seed13
   worse); several counters evaluated but untriggered in bench.
   See BENCH.md playtest section.
+- Bot tier UI (2026-12-27): dropdown lists IronMarshal
+  Novice/Standard/Expert per bot; tier carried by the row type
+  into launch difficulty. Bot-seat multipliers already neutral
+  (player Normal row). See BENCH.md tier UI section.

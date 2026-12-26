@@ -1017,3 +1017,26 @@ fn initialized_smaller_map_resets_start_positions_past_capacity() {
         LaunchStartPosition::Position(3)
     );
 }
+
+#[test]
+fn bot_row_types_carry_ironmarshal_tiers() {
+    use crate::skirmish_launch::AiDifficulty;
+    // IronMarshal Novice/Standard/Expert map to Easy/Normal/Hard, and a
+    // stray Vera tier reads as Standard (the pre-tier default).
+    assert_eq!(
+        SkirmishAiRowType::Bot(0, AiDifficulty::Easy).difficulty(),
+        Some(AiDifficulty::Easy)
+    );
+    assert_eq!(
+        SkirmishAiRowType::Bot(0, AiDifficulty::Normal).difficulty(),
+        Some(AiDifficulty::Normal)
+    );
+    assert_eq!(
+        SkirmishAiRowType::Bot(0, AiDifficulty::Hard).difficulty(),
+        Some(AiDifficulty::Hard)
+    );
+    assert_eq!(
+        SkirmishAiRowType::Bot(0, AiDifficulty::Vera).difficulty(),
+        Some(AiDifficulty::Normal)
+    );
+}
