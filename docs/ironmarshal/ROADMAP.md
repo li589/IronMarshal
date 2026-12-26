@@ -197,3 +197,10 @@ Potomac 窄桥到达 20→**61**、死亡 6→**0**、最终卡死 74→39、换
   (hard = Marshal, plan A); parameters only, audit zero all tiers;
   normal reproduces M5f baseline item for item, easy clearly weaker,
   hard gradient modest/mixed on two seeds. See BENCH.md tiers section.
+- Playtest fixes (2026-12-26/27): spacing/exit-corridor placement,
+  power margin cap, expansion MCV, harvester strike recovery,
+  sell-blocker, blow/repair bridge mutex, ally aid/coordination,
+  own-congestion self-adjustment, navy/AA-memory/air-normalisation.
+  Mixed bench vs same-parameter old wasm (seed1/7 better, seed13
+  worse); several counters evaluated but untriggered in bench.
+  See BENCH.md playtest section.

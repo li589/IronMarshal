@@ -124,7 +124,7 @@ pub fn tier_params(difficulty: i64) -> Tier {
             harass_im_num: 1,
             harass_im_den: 1,
             advanced_money_gate: 2000,
-            surplus_money: 6000,
+            surplus_money: 4500,
             queue_cap: 5,
             air_money: 2000,
             air_army: 14,
@@ -148,10 +148,10 @@ pub fn tier_params(difficulty: i64) -> Tier {
             harass_im_num: 5,
             harass_im_den: 4,
             advanced_money_gate: 2000,
-            surplus_money: 6000,
+            surplus_money: 4500,
             queue_cap: 5,
-            air_money: 3000,
-            air_army: 18,
+            air_money: 2000,
+            air_army: 14,
             hero_money: 2500,
             hero_army: 16,
             visit_divisor: 1,
@@ -416,7 +416,7 @@ pub const HARASS_MAX_PER_MATCH: i64 = 6;
 /// Enemy intel memory validity (frames); older intel is unknown.
 pub const INTEL_VALID_FRAMES: i64 = 2700;
 /// Air strike: wing cap, cooldown, per-match cap, HP-loss abort.
-pub const AIR_MAX_UNITS: i64 = 4;
+pub const AIR_MAX_UNITS: i64 = 6;
 pub const AIR_COOLDOWN: i64 = 1800;
 pub const AIR_MAX_PER_MATCH: i64 = 8;
 pub const AIR_ABORT_HP_LOSS_PERCENT: i64 = 25;
@@ -733,4 +733,115 @@ pub fn lure_eligible(
 /// enemy entered the pocket (success handled by caller logging).
 pub fn lure_should_exit(elapsed: i64, bait_hp: i64, enemy_in_pocket: bool) -> bool {
     elapsed >= LURE_CHASE_FRAMES || bait_hp < 15 || enemy_in_pocket
+}
+
+// ------------------------------------------- Playtest fixes (2026-12-26)
+// Logan实机反馈: 建筑密度/电厂冗余/出口堵死/造兵不积极/扩展/
+// 矿车罢工/卖建筑腾空间/炸桥修桥互斥/队友协助.
+
+/// Power margin (output - drain) above which no new power plant is
+/// queued: redundancy is capped, money goes to army/economy instead.
+pub const POWER_MARGIN_CAP: i64 = 150;
+/// Placement spacing: candidate cells closer than this (squared) to a
+/// standing own building pay a superweapon-density penalty.
+pub const SPACING_DIST2: i64 = 25;
+/// Harvester stuck this many frames in one cell counts as on strike.
+pub const HARVESTER_STUCK_FRAMES: i64 = 450;
+/// Expansion MCV gates: money, refineries standing, army size.
+pub const EXPAND_MONEY: i64 = 4000;
+pub const EXPAND_REFINERIES: i64 = 2;
+pub const EXPAND_ARMY: i64 = 16;
+/// After blowing a bridge, no repair dispatch for this long (mutex).
+pub const BRIDGE_REPAIR_LOCKOUT: i64 = 4500;
+
+pub fn power_plant_wanted(low_power: bool, margin: i64, standing: i64) -> bool {
+    low_power || (margin < POWER_MARGIN_CAP && standing < 6)
+}
+
+/// Density penalty for a placement candidate: each own building
+/// within SPACING_DIST2 adds a penalty growing as it gets closer,
+/// so one superweapon cannot take out a packed block. Soft penalty
+/// only -- a cramped start can still place.
+pub fn spacing_penalty(nearest_building_dist2: i64) -> i64 {
+    if nearest_building_dist2 >= SPACING_DIST2 {
+        0
+    } else {
+        (SPACING_DIST2 - nearest_building_dist2.max(0)) * 8
+    }
+}
+
+/// Exit-corridor penalty: RA2 production/refinery exits face south
+/// (+y). A candidate in the corridor south of a standing production
+/// building (or a production candidate whose own corridor already
+/// holds a building) is heavily penalized, never hard-rejected.
+pub fn exit_corridor_penalty(dx: i64, dy: i64) -> i64 {
+    if (1..=4).contains(&dy) && dx.abs() <= 2 {
+        250
+    } else {
+        0
+    }
+}
+
+/// Sell-to-unblock utility: only when an exit is provably blocked
+/// (ready product cannot leave / harvester stuck at the refinery)
+/// and the blocker is cheap relative to the blocked production.
+pub fn sell_blocker_worth(blocked_frames: i64, blocker_cost: i64, blocked_value: i64) -> bool {
+    blocked_frames >= 600 && blocker_cost > 0 && blocker_cost * 2 < blocked_value
+}
+
+pub fn expansion_mcv_wanted(
+    money: i64,
+    refineries: i64,
+    army: i64,
+    yards: i64,
+    mcvs: i64,
+    defending: bool,
+) -> bool {
+    !defending
+        && money >= EXPAND_MONEY
+        && refineries >= EXPAND_REFINERIES
+        && army >= EXPAND_ARMY
+        && yards < 2
+        && mcvs == 0
+}
+
+/// Blow-the-bridge gate: defending, enemy on/near the deck stronger
+/// than local defense, no own units on the deck, and we do not need
+/// the bridge ourselves right now (no wave out / not attacking).
+pub fn blow_bridge_wanted(
+    defending: bool,
+    enemy_power: i64,
+    defense_power: i64,
+    own_on_deck: i64,
+    enemy_on_deck: i64,
+    wave_out: bool,
+) -> bool {
+    defending
+        && !wave_out
+        && enemy_on_deck >= 3
+        && own_on_deck == 0
+        && enemy_power > defense_power * 6 / 5
+}
+
+/// Repair gate is the exact complement window: not losing a defense,
+/// and the post-blow lockout has expired, so blow and repair never
+/// fight each other.
+pub fn repair_bridge_wanted(defending: bool, frames_since_blow: i64) -> bool {
+    !defending && frames_since_blow >= BRIDGE_REPAIR_LOCKOUT
+}
+
+/// Ally aid gate: ally under visible attack, we are not defending
+/// ourselves, and we keep the reserve home after sending aid.
+pub fn ally_aid_wanted(
+    ally_threat: i64,
+    army: i64,
+    aid: i64,
+    defending: bool,
+    reserve_percent: i64,
+) -> bool {
+    !defending
+        && ally_threat >= 4
+        && aid >= 4
+        && army - aid >= army * reserve_percent / 100
+        && army >= 20
 }
