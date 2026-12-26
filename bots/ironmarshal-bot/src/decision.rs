@@ -8,7 +8,7 @@
 //!
 //! Design: docs/ironmarshal/AI-DESIGN.md (strategic / tactical / economy
 //! layers, HFSM mode + utility scoring). M5a implements the strategic
-//! mode machine and the economy rules; tactical micro is M5c.
+//! mode machine and the economy rules; tactical micro (M5c) adds defend focus-fire utility and retreat rules; attack micro was ablated and rejected (see BENCH).
 
 // ---------------------------------------------------------------- Weights
 
@@ -237,4 +237,25 @@ pub fn surplus_build(money: i64, refineries: i64, war_factories: i64, defenses: 
     } else {
         5
     }
+}
+
+// ---------------------------------------------------------- Tactical (M5c)
+
+/// Health percent below which a combat vehicle breaks off to the rally
+/// point instead of trading to death; it rejoins once repaired/healed
+/// past `RECOVER_HP` or after the retreat timeout in the adapter.
+pub const RETREAT_HP: i64 = 25;
+pub const RECOVER_HP: i64 = 70;
+/// Focus-fire utility: value and threat first, then finishing wounded
+/// targets, then distance from the wave centroid. `kind_bonus` is the
+/// adapter's building valuation (production/power/defense above generic);
+/// `category_bonus` values combat units above buildings when both are in
+/// range, because killing shooters first cuts incoming damage.
+pub fn focus_utility(
+    category_bonus: i64,
+    kind_bonus: i64,
+    health_percent: i64,
+    dist2_to_centroid: i64,
+) -> i64 {
+    category_bonus * 10_000 + kind_bonus * 10_000 - health_percent * 40 - dist2_to_centroid
 }

@@ -1,5 +1,5 @@
-//! IronMarshal Bot (M5b): a Wasm seat bot with an economy + strategic
-//! skeleton. It deploys its MCV, follows a build order (power, barracks,
+//! IronMarshal Bot (M5c): a Wasm seat bot with economy, strategic and
+//! tactical layers. It deploys its MCV, follows a build order (power, barracks,
 //! refinery, war factory, radar/airforce, second refinery, lab, more
 //! power), maintains harvesters, refuses to hoard (combat production
 //! stops at a cap and the army is spent on attack waves), and switches
@@ -72,6 +72,12 @@ static ENEMY_AIR: AtomicI64 = AtomicI64::new(0);
 static ENEMY_INF: AtomicI64 = AtomicI64::new(0);
 static ENEMY_VEH: AtomicI64 = AtomicI64::new(0);
 static GUARD_FRAME: AtomicI64 = AtomicI64::new(-100000);
+/// M5c tactical state: current focus target, wave size at launch, and
+/// the low-health retreat list (handles + per-unit timeout frame).
+static FOCUS: AtomicI64 = AtomicI64::new(0);
+static FOCUS_FRAME: AtomicI64 = AtomicI64::new(-100000);
+static RETREATING: [AtomicI64; 24] = [const { AtomicI64::new(0) }; 24];
+static RETREAT_UNTIL: [AtomicI64; 24] = [const { AtomicI64::new(0) }; 24];
 
 fn me() -> House {
     House(ld(&ME))
@@ -719,7 +725,11 @@ fn strategy(yard_cell: Cell) {
             .log();
     }
     match next {
-        Mode::Defend => defend(yard_cell),
+        Mode::Defend => {
+            if !micro(yard_cell, frame, next) {
+                defend(yard_cell);
+            }
+        }
         Mode::Attack => {
             // No suicide wave with the starting escort: the economy
             // (refinery + war factory) must stand first.
@@ -809,15 +819,30 @@ fn collect_army(army: &mut [Techno; vera20k_sdk::ORDER_UNITS]) -> usize {
 fn defend(yard_cell: Cell) {
     let mut army = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
     let len = collect_army(&mut army);
-    if len == 0 {
+    let frame = i64::from(frame());
+    let mut keep = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let mut keep_len = 0usize;
+    for &unit in &army[..len] {
+        if !is_retreating(unit, frame) {
+            keep[keep_len] = unit;
+            keep_len += 1;
+        }
+    }
+    if keep_len == 0 {
         return;
     }
+    let (army, len) = (keep, keep_len);
     // Fight at home: attack-move onto the yard area; visible enemies
     // there are engaged on the way.
     let _ = me().order(&Order::attack_move(&army[..len], yard_cell));
 }
 
 fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
+    // M5c lesson (ablated on amazon): splitting the wave into formation
+    // groups with offset destinations feeds units in piecemeal and loses
+    // the deathball trade M5b won with. The wave stays one attack-move
+    // blob; tactical value comes from micro (focus/retreat) between
+    // waves, not from splitting the order.
     let mut army = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
     let len = collect_army(&mut army);
     if (len as i64) < threshold {
@@ -825,13 +850,13 @@ fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
     }
     let reserve = decision::reserve_count(Mode::Attack, len as i64) as usize;
     let send = len - reserve.min(len);
-    let target = match visible_enemy_building(yard_cell) {
-        Some(cell) => {
+    let (focus_building, target) = match visible_enemy_building(yard_cell) {
+        Some((building, cell)) => {
             st(&SCOUT_TARGET, 0);
-            cell
+            (Some(building), cell)
         }
         None => match scout_target(&army[..send], yard_cell, frame) {
-            Some(cell) => cell,
+            Some(cell) => (None, cell),
             None => return,
         },
     };
@@ -841,6 +866,10 @@ fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
     {
         st(&WAVE_FRAME, frame);
         st(&WAVES, ld(&WAVES) + 1);
+        if let Some(building) = focus_building {
+            st(&FOCUS, building.0);
+            st(&FOCUS_FRAME, frame);
+        }
         Line::new()
             .text("ironmarshal: wave ")
             .num(ld(&WAVES))
@@ -860,7 +889,7 @@ fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
 
 /// Best visible enemy building by utility (nearer/weaker first).
 /// Fair play: `Visible` for the bot's own viewpoint only.
-fn visible_enemy_building(from: Cell) -> Option<Cell> {
+fn visible_enemy_building(from: Cell) -> Option<(Techno, Cell)> {
     let mut find = Find::objects()
         .seen_by(me())
         .where_prop(Prop::Visible, Op::Eq, 1)
@@ -868,7 +897,7 @@ fn visible_enemy_building(from: Cell) -> Option<Cell> {
         .where_prop(Prop::Category, Op::Eq, Category::Building as i64);
     let mut page = [NO_HANDLE; 32];
     let mut after = 0;
-    let mut best: Option<Cell> = None;
+    let mut best: Option<(Techno, Cell)> = None;
     let mut best_utility = i64::MIN;
     for _ in 0..4 {
         let Ok((count, next)) = find.page(&mut page, after) else {
@@ -883,7 +912,7 @@ fn visible_enemy_building(from: Cell) -> Option<Cell> {
             let utility = decision::target_utility(distance2(cell, from), health, 0);
             if utility > best_utility {
                 best_utility = utility;
-                best = Some(cell);
+                best = Some((building, cell));
             }
         }
         if next == 0 {
@@ -892,6 +921,204 @@ fn visible_enemy_building(from: Cell) -> Option<Cell> {
         after = next;
     }
     best
+}
+
+// ------------------------------------------------------- Tactical (M5c)
+
+/// Building valuation for focus fire: production, power and defense
+/// first, then economy, then everything else. Type comparison against
+/// all three sides' known types; only called on visible buildings.
+fn building_kind_bonus(building: Techno) -> i64 {
+    let Ok(ty) = get(building, Prop::Type) else {
+        return 0;
+    };
+    for side in 0..SIDES.len() {
+        for (slot, bonus) in [
+            (WAR_FACTORY, 6),
+            (BARRACKS, 5),
+            (POWER, 5),
+            (DEFENSE, 4),
+            (REFINERY, 3),
+            (LAB, 3),
+            (RADAR, 2),
+            (YARD, 2),
+        ] {
+            if ld(&TYPES[side][slot]) == ty {
+                return bonus;
+            }
+        }
+    }
+    0
+}
+
+fn is_retreating(unit: Techno, frame: i64) -> bool {
+    RETREATING
+        .iter()
+        .zip(RETREAT_UNTIL.iter())
+        .any(|(handle, until)| ld(handle) == unit.0 && frame < ld(until))
+}
+
+fn mark_retreating(unit: Techno, frame: i64) {
+    for (handle, until) in RETREATING.iter().zip(RETREAT_UNTIL.iter()) {
+        if ld(handle) == unit.0 || ld(handle) == 0 || frame >= ld(until) {
+            st(handle, unit.0);
+            st(until, frame + 1800);
+            return;
+        }
+    }
+}
+
+fn clear_retreating(unit: Techno) {
+    for handle in RETREATING.iter() {
+        if ld(handle) == unit.0 {
+            st(handle, 0);
+        }
+    }
+}
+
+/// Defend-only tactical micro, evaluated every strategy visit
+/// (30 frames): low-health vehicles break off to the yard, and the
+/// healthy army focus-fires wounded visible attackers. Attack waves
+/// are deliberately NOT microed: amazon ablations (formation split,
+/// focus chasing, low-health/wave retreat, kiting, AA following) all
+/// broke the M5b deathball trade and lost a won game, while defend
+/// micro won earlier with a better exchange. Returns true when an
+/// order was issued (defend fallback skipped). Fair play: `Visible`.
+fn micro(yard_cell: Cell, frame: i64, _current: Mode) -> bool {
+    let mut army = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let len = collect_army(&mut army);
+    if len == 0 {
+        return false;
+    }
+    // 1. Low-health break-off (vehicles; infantry trades cheaply).
+    let mut healthy = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let mut healthy_len = 0usize;
+    let mut broke_off = false;
+    for &unit in &army[..len] {
+        let hp = get(unit, Prop::HealthPercent).unwrap_or(100);
+        if hp >= decision::RECOVER_HP {
+            clear_retreating(unit);
+        }
+        let category = get(unit, Prop::Category).unwrap_or(-1);
+        let far = get(unit, Prop::Cell)
+            .map(Cell)
+            .is_ok_and(|cell| distance2(cell, yard_cell) > 64);
+        if category == Category::Vehicle as i64
+            && hp < decision::RETREAT_HP
+            && far
+            && get(unit, Prop::NearbyEnemyCount).unwrap_or(0) > 0
+            && !is_retreating(unit, frame)
+        {
+            mark_retreating(unit, frame);
+            let _ = me().order(&Order::move_to(&[unit], yard_cell));
+            broke_off = true;
+            continue;
+        }
+        if !is_retreating(unit, frame) {
+            healthy[healthy_len] = unit;
+            healthy_len += 1;
+        }
+    }
+    if healthy_len == 0 {
+        return broke_off;
+    }
+    // Army centroid of healthy units away from home (the wave), else all.
+    let (mut cx, mut cy, mut far_count) = (0i64, 0i64, 0i64);
+    for &unit in &healthy[..healthy_len] {
+        if let Ok(cell) = get(unit, Prop::Cell).map(Cell) {
+            if distance2(cell, yard_cell) > 625 {
+                cx += i64::from(cell.x());
+                cy += i64::from(cell.y());
+                far_count += 1;
+            }
+        }
+    }
+    let centroid = if far_count > 0 {
+        Cell::at((cx / far_count) as u16, (cy / far_count) as u16)
+    } else {
+        yard_cell
+    };
+    // Scan visible enemies near the centroid: focus candidate + count.
+    let mut find = Find::objects()
+        .seen_by(me())
+        .where_prop(Prop::Visible, Op::Eq, 1)
+        .where_prop(Prop::Relation, Op::Eq, Relation::Enemy as i64);
+    let mut page = [NO_HANDLE; 32];
+    let mut after = 0;
+    let mut focus: Option<(Techno, Cell)> = None;
+    let mut focus_is_building = false;
+    let mut focus_hp = 100i64;
+    let mut focus_utility = i64::MIN;
+    for _ in 0..6 {
+        let Ok((count, next)) = find.page(&mut page, after) else {
+            break;
+        };
+        for &raw in &page[..count] {
+            let enemy = Techno(raw);
+            let category = get(enemy, Prop::Category).unwrap_or(-1);
+            let Ok(cell) = get(enemy, Prop::Cell).map(Cell) else {
+                continue;
+            };
+            let dist2 = distance2(cell, centroid);
+            if dist2 > 20 * 20 {
+                continue;
+            }
+            let (category_bonus, kind_bonus) = match category {
+                c if c == Category::Vehicle as i64 => (2, 0),
+                c if c == Category::Infantry as i64 => (1, 0),
+                c if c == Category::Aircraft as i64 => (4, 0),
+                c if c == Category::Building as i64 => (0, building_kind_bonus(enemy)),
+                _ => continue,
+            };
+            let hp = get(enemy, Prop::HealthPercent).unwrap_or(100);
+            let utility = decision::focus_utility(category_bonus, kind_bonus, hp, dist2);
+            if utility > focus_utility {
+                focus_utility = utility;
+                focus = Some((enemy, cell));
+                focus_is_building = category == Category::Building as i64;
+                focus_hp = hp;
+            }
+        }
+        if next == 0 {
+            break;
+        }
+        after = next;
+    }
+    // Focus fire: reissue only on target change or slow refresh, so
+    // units are not re-pathed every visit.
+    let mut acted = broke_off;
+    // Focus only pays when it finishes a wounded shooter or burns a
+    // building no defender is covering; otherwise attack-move's own
+    // target acquisition trades better than chasing.
+    let focus_worth = !focus_is_building && focus_hp < 60;
+    if let Some((target, target_cell)) = focus.filter(|_| focus_worth) {
+        if target.0 != ld(&FOCUS) || frame - ld(&FOCUS_FRAME) >= 450 {
+            let mut shooters = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+            let mut shooters_len = 0usize;
+            for &unit in &healthy[..healthy_len] {
+                let near = get(unit, Prop::Cell)
+                    .map(Cell)
+                    .is_ok_and(|cell| distance2(cell, target_cell) <= 18 * 18);
+                if near {
+                    shooters[shooters_len] = unit;
+                    shooters_len += 1;
+                }
+            }
+            if shooters_len >= 3 {
+                if me()
+                    .order(&Order::attack(&shooters[..shooters_len], target))
+                    .is_ok()
+                {
+                    st(&FOCUS, target.0);
+                    st(&FOCUS_FRAME, frame);
+                    acted = true;
+                }
+            }
+        } else {
+            acted = true;
+        }
+    }
+    acted
 }
 
 fn scout_target(army: &[Techno], own: Cell, frame: i64) -> Option<Cell> {
