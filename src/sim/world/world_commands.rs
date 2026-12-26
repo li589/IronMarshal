@@ -522,20 +522,23 @@ impl Simulation {
                 return Err(CommandRefusal::Other);
             };
             if planned {
-                if has_grants {
+                let actor = u64::try_from(typed.source_id).map_err(|_| CommandRefusal::Other)?;
+                // A jet can be recalled between publication and execution. Its
+                // detached route must not override the new airfield destination.
+                let flight =
+                    !self.ext_modules.is_empty() && self.flight_panel(actor, rules).is_some();
+                if has_grants || flight {
                     // The generated record retires its own in-flight latch
                     // even when its source exited before this execution.
                     // The live-source gate below still refuses its effects.
                     let issuing_house =
                         command_sender_owner(&self.session, &self.houses, record.house_id());
                     if issuing_house != self.interner.key_id(command_owner)
-                        || !u64::try_from(typed.source_id).is_ok_and(|actor| {
-                            planning_acknowledge_generated(&mut self.planning, actor, record)
-                        })
+                        || !planning_acknowledge_generated(&mut self.planning, actor, record)
                     {
                         return Err(CommandRefusal::Other);
                     }
-                } else if let Ok(actor) = u64::try_from(typed.source_id) {
+                } else {
                     planning_acknowledge(&mut self.planning, actor);
                 }
             }
@@ -1001,6 +1004,7 @@ impl Simulation {
                 {
                     return Ok(());
                 }
+                self.fuel_player_order(*entity_id, super::fuel::DispatchOrder::Hold, rules);
                 // Event6 IDLE4C74CB..4C76BB retains the committed/queued
                 // mission and its dispatch timer. Only the ore-miner exception
                 // below writes Guard. Ordinary Move/Attack handlers see the
@@ -1012,7 +1016,7 @@ impl Simulation {
                 // `+0x528`, `+0x686`) reset the legacy waypoint path, whose
                 // index YR never sets (`aircraft::move_mission`); VERA keeps no
                 // state for it.
-                if let Some(entity) = self.substrate.entities.get_mut(*entity_id)
+                if let Some(entity) = self.substrate.entities.get_mut_if_object_alive(*entity_id)
                     && entity.category() != crate::map::entities::EntityCategory::Structure
                 {
                     entity.navigation.clear_nav_list();
@@ -1331,7 +1335,7 @@ impl Simulation {
                 ) {
                     return Err(CommandRefusal::Other);
                 }
-                let Some(actor) = self.substrate.entities.get(*entity_id) else {
+                let Some(actor) = self.substrate.entities.get_if_object_alive(*entity_id) else {
                     return Err(CommandRefusal::Other);
                 };
                 if actor.category() != EntityCategory::Infantry
@@ -1904,6 +1908,32 @@ impl Simulation {
                 };
                 self.receive_ext_module_message(owner, *source, data)
             }
+            // The picks of a player still choosing in the loadout phase: the
+            // draft so far (0x39), and the ones they continue with (0x38).
+            Command::DropshipLoadout { picks, base } | Command::DropshipDraft { picks, base } => {
+                let Some(owner) = self.interner.key_id(command_owner) else {
+                    return Err(CommandRefusal::Other);
+                };
+                if !self.dropship_phase_active()
+                    || !self.dropship_players().contains(&owner)
+                    || self.session.dropship_loadouts().has_committed(owner)
+                    || picks.len().max(base.len()) > 15
+                {
+                    return Err(CommandRefusal::Other);
+                }
+                let continues = matches!(cmd, Command::DropshipLoadout { .. });
+                self.change_dropship_slots(owner, base, picks, rules);
+                if let Some(sender) = executing_sender(&self.session, &self.houses, sender, owner) {
+                    self.session
+                        .dropship_loadouts_mut()
+                        .hear(sender, continues);
+                }
+                if continues {
+                    let slots = self.dropship_picks(owner).slot_picks();
+                    self.commit_dropship_slots(owner, &slots, rules);
+                }
+                Ok(())
+            }
             Command::Destruct => {
                 let Some(owner) = self.interner.key_id(command_owner) else {
                     return Err(CommandRefusal::Other);
@@ -2161,12 +2191,16 @@ impl Simulation {
                 ) {
                     return Err(CommandRefusal::Other);
                 }
-                let has_passengers = self.substrate.entities.get(*transport_id).is_some_and(|t| {
-                    !t.passenger_role().occupants().is_empty()
-                        || t.passenger_role()
-                            .cargo()
-                            .is_some_and(|cargo| !cargo.is_empty())
-                });
+                let has_passengers = self
+                    .substrate
+                    .entities
+                    .get_if_object_alive(*transport_id)
+                    .is_some_and(|t| {
+                        !t.passenger_role().occupants().is_empty()
+                            || t.passenger_role()
+                                .cargo()
+                                .is_some_and(|cargo| !cargo.is_empty())
+                    });
                 // A gap generator's self click sends the same Unload
                 // (`0x004434FF..0x00443514`) with no cargo; its mission
                 // toggles the super-charge.
@@ -2306,7 +2340,7 @@ impl Simulation {
                     return Err(CommandRefusal::Other);
                 }
                 // Validate attacker has C4=yes or rank-granted C4 ability.
-                let c4_ok = self.substrate.entities.get(*attacker_id).and_then(|e| {
+                let c4_ok = self.substrate.entities.get_if_object_alive(*attacker_id).and_then(|e| {
                     let obj = self.object_type(e.type_ref(), rules)?;
                     crate::sim::combat::veterancy::holds_c4(e.veterancy.rank_kind(), obj)
                         .then_some(())
@@ -2516,7 +2550,7 @@ impl Simulation {
                             ..
                         }
                 )
-                && let Some(unit) = self.substrate.entities.get(actor)
+                && let Some(unit) = self.substrate.entities.get_if_object_alive(actor)
             {
                 batch.prepare_move(
                     &self.substrate.entities,
@@ -2689,8 +2723,9 @@ fn prepare_detonate_event(
     planning: &mut PlanningState,
     carrier: u64,
 ) -> bool {
-    // Every entity in the store is a Techno.
-    if entities.get(carrier).is_none() {
+    // Every entity in the store is a Techno; a half-dead pending-delete
+    // carrier already lost its native pointer at UnInit.
+    if !entities.is_object_alive(carrier) {
         return false;
     }
     let armed = bombs.has_bomb(carrier);
@@ -2957,14 +2992,18 @@ impl Simulation {
         let Some(player) = session.current_house() else {
             return;
         };
-        if substrate.entities.get(actor_id).is_some_and(|actor| {
-            combat::combat_weapon::is_ally_by_object(
-                Some(house_alliances),
-                interner,
-                player,
-                actor.owner(),
-            )
-        }) {
+        if substrate
+            .entities
+            .get_if_object_alive(actor_id)
+            .is_some_and(|actor| {
+                combat::combat_weapon::is_ally_by_object(
+                    Some(house_alliances),
+                    interner,
+                    player,
+                    actor.owner(),
+                )
+            })
+        {
             Self::flash_object(
                 interner,
                 session,
@@ -3085,6 +3124,18 @@ impl Simulation {
         {
             return MegaMissionExecution::TokenRefused;
         }
+        // A tanker guarding without a fixed post resumes automatic dispatch.
+        // The normal Guard mission releases its previous destination.
+        let mission = if mission == MissionType::AreaGuard
+            && target.is_none()
+            && destination.is_none()
+            && self.fuel_player_order(entity_id, super::fuel::DispatchOrder::Auto, rules)
+        {
+            MissionType::Guard
+        } else {
+            self.fuel_player_order(entity_id, super::fuel::DispatchOrder::Manual, rules);
+            mission
+        };
         // Assign_Target_Command reads the event tokens only for mission 29.
         // The destination/radio owners handle any existing dock contact.
         queue_megamission(
@@ -3159,7 +3210,7 @@ impl Simulation {
             // The order's actor was admitted above; the setters do not remove
             // it from the store, but a peer's record must not stop the game
             // if one ever did.
-            if let Some(actor) = self.substrate.entities.get_mut(entity_id) {
+            if let Some(actor) = self.substrate.entities.get_mut_if_object_alive(entity_id) {
                 actor.set_archive_target(archive);
             }
             return MegaMissionExecution::Executed;
@@ -3201,12 +3252,12 @@ impl Simulation {
             ) {
                 log::warn!("KeepTargetOnMove destination {entity_id}: {cause}");
             }
-            if let Some(actor) = self.substrate.entities.get_mut(entity_id) {
+            if let Some(actor) = self.substrate.entities.get_mut_if_object_alive(entity_id) {
                 actor.keep_target_on_move = true;
             }
             return MegaMissionExecution::Executed;
         }
-        if unit && let Some(actor) = self.substrate.entities.get_mut(entity_id) {
+        if unit && let Some(actor) = self.substrate.entities.get_mut_if_object_alive(entity_id) {
             actor.keep_target_on_move = false;
         }
         // `0x004C745B`, then the target setter.
@@ -3272,7 +3323,7 @@ impl Simulation {
                 self.map.resolved_terrain.as_ref(),
                 auxiliary,
             );
-            if let Some(actor) = self.substrate.entities.get_mut(entity_id) {
+            if let Some(actor) = self.substrate.entities.get_mut_if_object_alive(entity_id) {
                 actor.navigation.set_nav_com_aux(auxiliary.map(Into::into));
             }
         }
