@@ -1366,14 +1366,15 @@ impl IronMarshalConfig {
     }
 
     /// Canonical serialization: fixed field order, integer values,
-    /// `ironmarshal-sim-v1` version prefix. A semantics change to any
+    /// `ironmarshal-sim-v2` version prefix (v2: convoy owner-order
+    /// cancellation, 2026-12-26). A semantics change to any
     /// mechanism bumps the version, never reuses it.
     pub fn canonical(&self) -> String {
         fn opt<T: std::fmt::Display>(value: Option<T>) -> String {
             value.map_or_else(|| "-".to_owned(), |value| value.to_string())
         }
         format!(
-            "ironmarshal-sim-v1;alpha={};yield={};clear_beta={};period={};gate={};lane={};budget={};hold={};hold_trip={};hold_move_only={};hold_density={};offset={};pricing_faction={};pricing_adaptive={};t_max={};hold_fire={};setback={};clear={};meter={};disperse={};bridge_faction={};convoy={};priority={};bridge_adaptive={}",
+            "ironmarshal-sim-v2;alpha={};yield={};clear_beta={};period={};gate={};lane={};budget={};hold={};hold_trip={};hold_move_only={};hold_density={};offset={};pricing_faction={};pricing_adaptive={};t_max={};hold_fire={};setback={};clear={};meter={};disperse={};bridge_faction={};convoy={};priority={};bridge_adaptive={}",
             self.congestion_alpha_quarters,
             opt(self.yield_beta_quarters),
             opt(self.clear_beta_quarters),
@@ -1897,6 +1898,27 @@ impl BridgeLockState {
         setback
     }
 
+    /// Owner-order cancellation (2026-12-26 semantics
+    /// decision): a new order for a yielded unit, arriving
+    /// through the command receiver
+    /// (`apply_command_with_overlays` -- player, house
+    /// commander and Wasm module orders; mechanism orders
+    /// bypass it via `set_unit_destination`), cancels the
+    /// yield and exits the convoy commitment. The unit keeps
+    /// the owner's new order; the ratchet and the flip
+    /// restore no longer touch it. No epoch state is needed:
+    /// cancellation is synchronous in the same call that
+    /// applies the owner order, so there is no window where
+    /// a stale yield can override it, and no new serialized
+    /// field (the yielded list already saves and hashes).
+    /// Returns whether a yield was cancelled.
+    pub fn cancel_yield_for_owner_order(&mut self, stable_id: u64) -> bool {
+        let before = self.yielded.len();
+        self.yielded
+            .retain(|yielded| yielded.stable_id != stable_id);
+        self.yielded.len() != before
+    }
+
     /// M4f convoy yielding, planning half: given every live
     /// mobile ground unit (cell, destination, stable id, house,
     /// priority), return destination overrides `(stable_id,
@@ -1930,12 +1952,14 @@ impl BridgeLockState {
             // reports its original destination, and a mismatch
             // test drops every yield before it can restore
             // (measured: yielded count 0, both columns stranded
-            // beside an empty bridge). The yield is held until
-            // the flip/idle/contested restore below; an owner
-            // order issued meanwhile is overridden by that
-            // restore, which is the opt-in mode's stated
-            // semantics -- the convoy commitment owns the unit
-            // until its batch crosses.
+            // beside an empty bridge). Owner re-orders are
+            // handled at the command receiver instead
+            // (`cancel_yield_for_owner_order`, called from
+            // `apply_command_with_overlays`): mechanism orders
+            // bypass that receiver, so a command arriving
+            // through it is owner intent and cancels the yield
+            // synchronously, before the next convoy pass can
+            // ratchet or restore over it.
             let _ = dest;
             let segment = self
                 .segments

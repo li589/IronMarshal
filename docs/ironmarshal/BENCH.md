@@ -909,3 +909,45 @@ main 上因 layout 未登记已失败，本轮修复其余三项，遗留待查�
 `cargo check -p vera20k-sim-pathfinding -p vera20k-core
 --all-targets` 与 `-p vera20k --all-targets` 通过（doctest
 WinError 448 未跑，同前）。
+
+## 语义三决策 + 车队所有权改造（2026-12-26，feature/convoy-ownership）
+
+Logan 批准决策包推荐：(1) 停火接受 M4e 版（只压被动索敌，
+显式攻击命令永不覆盖）；(2) 车队所有权改成玩家新命令取消
+yield 并退出车队；(3) 定价默认开启候选带 `--faction` 只数
+友军（保进攻意图，代价矩阵已量化：crossing 到达 -3.7%，
+标红清零）。
+
+命令系统摸底：玩家/house 指挥官/Wasm module 命令统一经
+`apply_command_with_overlays` 接收器（`CommandSender::Player/
+HouseOrder/ModuleOrder`，`Command::ordered_object()` 给出被
+命令单位）；机制命令（convoy 横移/恢复、disperse）直调
+`set_unit_destination` 旁路接收器。无现成命令序号/来源字段，
+但也不需要 epoch 状态：接收器就是 owner 意图的单点入口，
+在命令成功应用后同步调用
+`BridgeLockState::cancel_yield_for_owner_order(stable_id)`
+删除该单位 yielded 记录，下一 tick 的棘轮/恢复不再触碰它；
+被拒命令不取消；Select/编组等无 ordered_object 的命令不
+取消。无新序列化字段（yielded 列表本就进存档/哈希），无
+snapshot migration。原版 AI 队伍脚本不经接收器下令，不触发
+取消（其重下令仍可能被恢复覆盖，属脚本层语义，未改）。
+
+兼容指纹：convoy 语义变化，按规范串注释 bump
+`ironmarshal-sim-v1` -> `ironmarshal-sim-v2`（canonical 前缀
++ world_hash 折叠标签）；全关指纹仍 0=上游身份，默认存档/
+回放不受影响；旧 opt-in 存档指纹不匹配将被拒绝而非静默
+换语义。opt-in 配置 final_hash 因此再变一次（到达数字不变）。
+
+验证：单测 `owner_order_cancels_convoy_yield`（yielded 单位
+owner 命令取消、未 yield 单位 no-op、取消后 convoy_moves 不发
+恢复、另一 yielded 单位正常恢复）；pathfinding 测试 137
+passed/2 ignored；`cargo check -p vera20k-sim-pathfinding
+-p vera20k-core --all-targets` 与 `-p vera20k --all-targets`
+通过（doctest WinError 448 未跑，同前）。默认关四组 hash
+逐字一致（flat120 `cd280674714a981d`、Potomac
+`3f9a6226fb213b17`、BayOPigs `e9dac7df8fbd5f9f`、Death
+`2f0564cb3d487924`，请求 388074/延后 280617）。可信格：
+Potomac 友军 convoy 74/0/26 flips 2 请求 1650；amazon 友军
+adaptive（82,70↔103,70）93/0/7 flips 20；Hills 友军
+adaptive 63/0/37 flips 10 请求 15381；flat120 adaptive
+135/11/54。

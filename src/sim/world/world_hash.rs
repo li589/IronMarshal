@@ -462,7 +462,7 @@ impl Simulation {
                     // (all off) folds nothing: upstream hash.
                     let ironmarshal = self.ironmarshal_fingerprint();
                     if ironmarshal != 0 {
-                        b"ironmarshal-sim-v1".hash(h);
+                        b"ironmarshal-sim-v2".hash(h);
                         ironmarshal.hash(h);
                     }
                 }),
