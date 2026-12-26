@@ -828,6 +828,7 @@ impl Host<'_, '_> {
             rules: self.rules,
             overlay_registry: self.overlay_registry,
             gate: None,
+            bridge_lock: self.sim.bridge_lock_state(),
         }
     }
 }
@@ -882,6 +883,8 @@ pub struct Reader<'a> {
     /// With one, `find` lists only the candidates the gate admits and reads
     /// every clause through it.
     pub(crate) gate: Option<&'a dyn ReadGate>,
+    /// IronMarshal bridge-lock state for the read-only bottleneck props.
+    pub(crate) bridge_lock: Option<&'a crate::sim::pathfinding::BridgeLockState>,
 }
 
 /// What a client may see of a `find` (RFC 10, "Client reads"; appendix 8.2
@@ -1597,6 +1600,8 @@ const READABLE: &[&str] = &[
     "Name",
     "GameMode",
     // Houses.
+    "IronMarshalContested",
+    "IronMarshalBottleneckWait",
     "TechLevel",
     "Country",
     "ControlDomains",
@@ -1918,6 +1923,12 @@ impl Reader<'_> {
         let power = self.power_states.get(&id);
         let (output, drain) = power.map_or((0, 0), |p| p.effective_totals());
         let value = match name {
+            "IronMarshalContested" => self
+                .bridge_lock
+                .map_or(0, |lock| lock.bottleneck_summary().0),
+            "IronMarshalBottleneckWait" => self
+                .bridge_lock
+                .map_or(0, |lock| lock.bottleneck_summary().1),
             "Index" => index as i64,
             "Money" => i64::from(house.economy().available_money()),
             "PowerOutput" => i64::from(output),

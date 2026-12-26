@@ -572,6 +572,13 @@ impl Simulation {
     }
 
     /// Bridge-lock direction flips so far, when the mode is on.
+    /// IronMarshal read-only bridge-lock state for seat-bot props.
+    pub fn bridge_lock_state(
+        &self,
+    ) -> Option<&crate::sim::pathfinding::BridgeLockState> {
+        self.bridge_lock.as_ref()
+    }
+
     pub fn bridge_lock_flips(&self) -> Option<u64> {
         self.bridge_lock.as_ref().map(|lock| lock.flips())
     }

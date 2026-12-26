@@ -297,6 +297,9 @@ pub const PROPERTIES: &[&str] = &[
     // Client node input and image sizing.
     "Draggable",
     "ArtFit",
+    // IronMarshal: read-only bottleneck state for seat bots (house).
+    "IronMarshalContested",
+    "IronMarshalBottleneckWait",
 ];
 
 /// `Domain` (appendix 8.3, enum 25): the bits of a house's `ControlDomains`.

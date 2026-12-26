@@ -1105,3 +1105,31 @@ ops_max ≤110548；盟军 1v1 bot 19273 帧败与双关逐项相同
 （既有盟军经济弱，未触发空军）。Dustbowl13 双关/全开均
 20533 帧败（既有弱格）。默认关抽查见下。遗留 M5d 危机/
 ETA+影响力地图、M5e-2 防守伏击/双路/围魏救赵。
+
+## M5d 危机/ETA + 影响力地图（2026-12-26）
+
+影响力地图（决策核心整数）：单位战力=造价×HP%×克制%，敌情
+影响力 2700 帧线性衰减，战区数效用（小图/小军 1 区，大图
+大军至多 4 区，兵力不足合并）；骚扰选点加 IM 门（squad 战力
+须 > 目标点衰减敌影响力 1.25 倍）。危机预警：可见敌战力
+（基地 30 格内）> 本地防御 1.5 倍、敌 ETA < 预备队 ETA、预计
+损失 > 转移成本 1.5 倍且有安全矿区目的地时，卖基地打包 MCV
+提前转移（不等残血）、全军护卫、到达展开，单局至多 2 次；
+判定每 3000 帧日志。ETA：距离/速度估算 + 引擎只读瓶颈接口
+`IronMarshalContested`/`IronMarshalBottleneckWait`（house 命名
+属性，append-only ABI 名单，只读不改模拟，兼容指纹不 bump；
+桥锁关时读 0，bot 日志实证 contested=0 wait=0）。
+
+验收（sim-bench --bot）：amazon seed1 normal 28681 帧胜、
+spent 57219 vs 48690、损失 50/54，与 M5c/M5e-1 基线逐项
+相同；Dustbowl seed7 easy spent 71542 vs 35441、AI 建筑
+损失 6，逐项相同；amazon seed7 存活 spent 78024、seed13
+存活 spent 81016、Dustbowl13 20533 帧败（既有弱格），均不
+劣于基线；4 bot 座位 20000 全 stopped=no、audit 全零、
+ops_max ≤166785。危机判定日志运行（enemy_power/contested/
+wait/relocations），本批对局无误触发转移（relocations=0，
+敌军未形成压倒性近基地集结）；转移路径靠代码审查+判定
+日志，未有实局触发证明，如实记。骚扰 IM 门下仍基本不触发
+（紧门槛保留，消融与基线逐项相同）。默认关抽查 flat120
+84/4/112 hash cd280674714a981d、ironmarshal_sim=0 不变。
+遗留 M5e-2 防守伏击/双路/围魏救赵、危机转移实局触发验证。

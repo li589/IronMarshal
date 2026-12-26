@@ -440,6 +440,7 @@ impl ClientView<'_> {
             rules,
             overlay_registry: Some(rules.overlay_registry()),
             gate: None,
+            bridge_lock: self.runtime.simulation.bridge_lock_state(),
         }
     }
 
