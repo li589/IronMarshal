@@ -682,3 +682,76 @@ Potomac 20/6/74 `3f9a6226fb213b17`、BayOPigs 95/3/2
 --all-targets` 通过，pathfinding 测试 133 passed /
 2 ignored（doctest 因 SSH rustdoc 软链 WinError 448
 未跑，同前）。
+
+## M4h amazon drain + Hills flips（2026-12-26，feature/m4h-drain）
+
+矩阵标红/弱格治理。全部 opt-in 跟随 `--adaptive`/`--convoy`，
+默认关零影响（四组 hash 逐字一致，见下）。
+
+根源复核（隔离实验，3600 tick 种子 0x5EED0001）：
+- amazon 友军 drain 冻结：M4.2 排水超时 200 tick 后 abort
+  并重置 `drain_since`、保留老化下 tick 重触发，累计排水
+  年龄从不记录；到达列停东出口走廊、尾部 4 辆卡桥东段，
+  drain 永不完成、方向永不翻转、yielded 54 永不恢复。
+  convoy 单开即复现（36/0/64），与 adaptive 无关。
+- Hills 敌军请求 3088→8714（flips 68）：yield 单开请求
+  2996、桥锁+faction 单开 =关 3088 但 flips 75（contested
+  时门控暂停、refresh 仍仲裁翻转）；桥组合 5309，单件
+  convoy+priority 6331（让行不查敌友，非 contested 窗口
+  把敌军等待者横移再恢复）、disperse 3681（无等待者也
+  疏散）、setback 3459。目的地落在桥段 span 内的单位被
+  `travel_sign` 拒绝计数，桥面读空、反复重仲裁。
+- Hills 友军 flips 402：空段 direction 重置 0、每 platoon
+  间隙重新仲裁 claim，每次清场都计一次 flip。
+
+修复（`core.rs`/`actor_pass.rs`，状态进存档/哈希仿 M4，
+诊断计数 seg_flips/contested_ticks 只进 summary）：
+1. drain 累计年龄 `drain_age_since`（跨 abort/re-fire
+   保留），convoy 下累计超 250+桥长×25 tick 且对方有
+   等待者则强制翻转、恢复 yielded 列（尾部已在桥面不
+   受门控）。
+2. contested 且 adaptive 时冻结仲裁（direction=0、
+   draining 清），不再在悬置背后翻转。
+3. convoy 让行友军限定：候选须与所有桥上/同向行进单位
+   双向结盟才横移。
+4. disperse 等待者门控：adaptive 时对方 waiters=0 不疏散。
+5. 桥面 dest-in-span 单位按实际行进方向计 holders
+   （toward_sign 兜底，仅桥面计数，不计 waiters/不门控）。
+6. adaptive 方向保持：双向在桥/空段闲置不重置 direction；
+   长桥（长≥14）空段迟滞，距同侧 last_presence <
+   clamp(长×12,180,360) 不交方向。
+
+复测（3600 tick，种子 0x5EED0001，`--adaptive`）：
+| 场景 | 前 | 后 |
+|---|---|---|
+| amazon 友军 | 39/0/61（house1 0/50） | 50/0/50（house1 11/50，flips 8） |
+| Hills 敌军请求 | 8714（+182% 标红） | 3637（+18%，到达 77/8/15，flips 12） |
+| Hills 敌军 +faction 请求 | 5084（+65% 标红） | 3637（+18%） |
+| Hills 友军 | 63/0/31 flips 402 请求 18442 | 61/0/33 flips 313 请求 14211 |
+| Carville 友军 | 45 | 43/0/47 flips 7 |
+| Potomac 友军 | 74/0/26 | 74/0/26 flips 2 |
+| Deadman 友/敌 | 66/68 | 66/0/34、68/2/30 flips 0 |
+| BayOPigs 友军 | 99 | 99/0/1 |
+| flat120 敌军 | 135 | 135/11/54 |
+
+标红：adaptive 1 格（Hills 敌军）与 faction 的 Hills 格
+消除；Death march400 `--adaptive --faction` 请求 14938
+不变（+89% 标红仍在，本轮未治，faction 定价路径）。
+未达目标：amazon 50<60（批次仍被出口走廊到达列截断，
+house1 仅 11 过）；Hills 友军 flips 313 远非个位数
+（方向保持+迟滞只降 402→313，到达 63→61）；Carville
+友军 43<45。
+
+已否（实测回退）：dest-in-span 全计数+门控（Hills 友军
+flips 1077、到达 52）；全段迟滞（flips 74 但到达 51）；
+到达单位强制疏散出出口走廊（amazon 50→39、Hills 友军
+61→40、Carville 43→17，M4.3 疏散扰动教训重演）；
+drain 限 450+长×25 与 250+长×25 到达同为 50。
+
+默认关四组 hash 逐字一致（flat120 `cd280674714a981d`、
+Potomac `3f9a6226fb213b17`、BayOPigs `e9dac7df8fbd5f9f`、
+Death `2f0564cb3d487924`）。`cargo check -p
+vera20k-sim-pathfinding -p vera20k-core --all-targets` 通过；
+pathfinding 测试 133 passed / 2 ignored（doctest 因 SSH
+会话 rustdoc 软链 WinError 448 未跑，同前）；rustfmt 只跑
+改动两文件，格式化后抽查 hash 不变。
