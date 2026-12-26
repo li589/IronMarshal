@@ -20,10 +20,15 @@ pub const ATTACK_THRESHOLD: i64 = 18;
 /// more combat units and must spend the army on an attack instead.
 pub const HOARD_CAP: i64 = 40;
 /// Minimum frames between attack waves (15 frames = 1 game second).
-pub const WAVE_COOLDOWN: i64 = 1200;
+/// Bot-hardening: 1200 let a second wave commit the reserve before the
+/// first wave's outcome was known (amazon seed7: waves at 8955/10155,
+/// home empty for the counterattack); 2100 forces a rebuild interval.
+pub const WAVE_COOLDOWN: i64 = 2100;
 /// Share of the army kept home as reserve during an attack wave, in
-/// percent. The reserve is released when defending.
-pub const RESERVE_PERCENT: i64 = 25;
+/// percent. The reserve is released when defending. Bot-hardening
+/// 25 -> 35: a 5-unit reserve could not hold the counterattack that
+/// follows a lost wave.
+pub const RESERVE_PERCENT: i64 = 35;
 /// Visible enemy combat units near the base that force Defend mode.
 pub const THREAT_UNITS: i64 = 4;
 /// Harvesters wanted per refinery, and the absolute cap.
@@ -114,8 +119,8 @@ pub fn tier_params(difficulty: i64) -> Tier {
             code: 2,
             attack_base: 18,
             hoard_cap: 36,
-            wave_cooldown: 1200,
-            reserve_percent: 25,
+            wave_cooldown: 1500,
+            reserve_percent: 30,
             harvesters_per_refinery: 3,
             harvester_cap: 14,
             infantry_cap: 10,
@@ -194,6 +199,15 @@ impl Tier {
 
     pub fn harvester_target(self, refineries: i64) -> i64 {
         (refineries * self.harvesters_per_refinery).min(self.harvester_cap)
+    }
+
+    /// Side-aware harvester target. Ablated bot-hardening: Allied
+    /// 2 chrono miners/refinery starved income (harvesters 3 for 2
+    /// refineries, money 0, waves unreplaceable) -- teleport saves
+    /// the return trip, not mining time. All sides keep 3/refinery;
+    /// the Allied fix that mattered was the AMRADR radar type.
+    pub fn harvester_target_side(self, _side: i64, refineries: i64) -> i64 {
+        self.harvester_target(refineries)
     }
 
     pub fn may_train_combat(self, army: i64) -> bool {
@@ -348,6 +362,7 @@ pub enum VehiclePick {
 /// (minimum two once any aircraft is seen), advanced near half of main.
 pub fn pick_vehicle(
     tier: Tier,
+    side: i64,
     enemy_air: i64,
     enemy_vehicles: i64,
     own_anti_air: i64,
@@ -357,18 +372,20 @@ pub fn pick_vehicle(
     lab: bool,
     money: i64,
 ) -> VehiclePick {
-    // Combined-arms (playtest 2026-12-27): AA was far too thin -- a
-    // Kirov group walked over ~3 AA vehicles. Keep roughly two AA
-    // per three remembered aircraft plus a standing floor, capped
-    // so AA never crowds out the main battle line.
+    // Bot-hardening AA discipline: the combined-arms ratio fielded
+    // AA as 13-27 of 32-60 queued vehicles across amazon seeds --
+    // AA died in waves and its replacement priority starved main
+    // armor (veh 0-6 standing, infantry-heavy waves). Standing
+    // floor is now 2 (adapter passes eff_air >= 1 after radar);
+    // remembered air scales AA at 1 per 4 aircraft, cap 6, and
+    // the main core (12) is rebuilt before AA beyond the floor
+    // unless a real air group (>= 6) is remembered.
     let want_aa = if enemy_air > 0 {
-        (enemy_air / 3 + 2).min(8)
+        (enemy_air / 4 + 2).min(6)
     } else {
         0
     };
-    // Tank core first: AA escort never starves the main battle line
-    // (first combined-arms bench fielded 13 AA and ~0 main tanks).
-    if own_main < 6 && own_anti_air >= 2 {
+    if own_main < 12 && own_anti_air >= 2 && enemy_air < 6 {
         return VehiclePick::Main;
     }
     if own_anti_air < want_aa {
@@ -380,7 +397,10 @@ pub fn pick_vehicle(
     if money >= 1200 && own_main >= 8 && own_support * 6 < own_main {
         return VehiclePick::Support;
     }
-    if lab && money >= tier.advanced_money_gate && own_advanced * 2 < own_main.max(4) {
+    // Allied advanced (Prism) is fragile and dear: 1 per 3 main
+    // instead of 1 per 2, money stays in Grizzly mass.
+    let adv_div = if side == 1 { 3 } else { 2 };
+    if lab && money >= tier.advanced_money_gate && own_advanced * adv_div < own_main.max(4) {
         return VehiclePick::Advanced;
     }
     if enemy_vehicles >= 8 && lab && money >= tier.advanced_money_gate && own_advanced < own_main {
@@ -558,10 +578,39 @@ pub fn crisis_relocate(
     frame > 4500
         && already_relocated < 2
         && safe_destination
-        && enemy_power_near >= 40
+        && enemy_power_near >= 32
         && enemy_power_near * 5 > own_defense_power * 6
-        && enemy_eta < reserve_eta
+        // No reserve en route (reserve_eta == 0, whole army home but
+        // overwhelmed) must not veto relocation; a 2x overmatch
+        // relocates regardless of ETA arithmetic.
+        && (enemy_eta < reserve_eta || enemy_power_near > own_defense_power * 2)
         && expected_loss > relocate_cost
+}
+
+/// Air-group crisis (Kirov rush): tanks cannot answer aircraft, so
+/// the comparison is air power vs the AA arm only. Extracted as a
+/// pure gate so the trigger is unit-testable without a live air
+/// group; the adapter logs eval/trigger counters around it.
+pub fn air_crisis_relocate(
+    air_near: i64,
+    air_power: i64,
+    aa_defense: i64,
+    frame: i64,
+    already_relocated: i64,
+) -> bool {
+    frame > 3000
+        && already_relocated < 2
+        && air_near >= 2
+        && air_power >= 32
+        && air_power * 5 > aa_defense * 6
+}
+
+/// Wave composition gate: a wave whose striking arm is mostly
+/// infantry/AA dies to armor and leaves nothing home (amazon seed7
+/// wave 1: veh 7 / aa 1 / inf 12). Require a real tank core before
+/// the army count alone may launch a wave.
+pub fn wave_composition_ready(main_vehicles: i64, army: i64) -> bool {
+    main_vehicles >= 10 && main_vehicles * 3 >= army
 }
 
 // ---------------------------------------------------- Playbook (M5e-2)
@@ -765,7 +814,7 @@ pub const SPACING_DIST2: i64 = 25;
 /// Harvester stuck this many frames in one cell counts as on strike.
 pub const HARVESTER_STUCK_FRAMES: i64 = 450;
 /// Expansion MCV gates: money, refineries standing, army size.
-pub const EXPAND_MONEY: i64 = 3000;
+pub const EXPAND_MONEY: i64 = 2000;
 pub const EXPAND_REFINERIES: i64 = 2;
 pub const EXPAND_ARMY: i64 = 14;
 /// After blowing a bridge, no repair dispatch for this long (mutex).
@@ -814,14 +863,55 @@ pub fn expansion_mcv_wanted(
     yards: i64,
     mcvs: i64,
     defending: bool,
+    depot: bool,
 ) -> bool {
-    !defending
-        && frame > 12000
+    // MCV production requires the service depot (Yuri: lab);
+    // without it the queue
+    // order is refused asynchronously and re-queued every cooldown
+    // (Allied seat baseline: MCV queued 3x, yards stayed 1).
+    depot
+        && !defending
+        && frame > 10500
         && money >= EXPAND_MONEY
         && refineries >= EXPAND_REFINERIES
         && army >= EXPAND_ARMY
         && yards < 3
         && mcvs == 0
+}
+
+/// Expansion saving mode: expansion is due but the MCV is not yet
+/// affordable because combat queues drain every credit the moment
+/// it arrives (amazon seed1: MCV only queued at tick 39391). While
+/// saving, the adapter caps combat queue depth so money can pile
+/// to EXPAND_MONEY; a small army (< EXPAND_ARMY) never saves, so
+/// rebuild after a lost wave always outranks expansion.
+pub fn expansion_saving(
+    frame: i64,
+    money: i64,
+    refineries: i64,
+    army: i64,
+    yards: i64,
+    mcvs: i64,
+    defending: bool,
+    depot: bool,
+) -> bool {
+    depot
+        && !defending
+        && frame > 9000
+        && money < EXPAND_MONEY
+        && refineries >= EXPAND_REFINERIES
+        && army >= EXPAND_ARMY
+        && yards < 3
+        && mcvs == 0
+}
+
+/// Building-queue guard: while the army is below fighting strength,
+/// expensive non-essential buildings (lab / radar / third-plus
+/// production) must not drain the rebuild fund (amazon seed7:
+/// money 3 with army 8 after the wave died). Power, first
+/// refinery/war factory/barracks and defenses always pass.
+pub fn building_queue_allowed(slot_is_essential: bool, army: i64, money: i64, frame: i64) -> bool {
+    slot_is_essential || frame <= 6000 || army >= 12 || money >= 3500
 }
 
 /// Blow-the-bridge gate: defending, enemy on/near the deck stronger

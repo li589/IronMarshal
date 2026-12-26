@@ -49,8 +49,6 @@ const ON_REFUSED: i32 = 1;
 /// A scouted start counts as reached within this many cells.
 const ARRIVED: i64 = 6;
 const SCOUT_TIMEOUT: i64 = 3000;
-/// Visible enemy combat units within this radius of the yard are a threat.
-const THREAT_RADIUS: i64 = 20;
 
 // --------------------------------------------------------------- Memory
 // Module memory is saved with the match and hashed, so plain statics are
@@ -127,6 +125,10 @@ static CRISIS_EVALS: AtomicI64 = AtomicI64::new(0);
 static RELOCATIONS: AtomicI64 = AtomicI64::new(0);
 static RELOCATE_CELL: AtomicI64 = AtomicI64::new(0);
 static RELOCATE_SINCE: AtomicI64 = AtomicI64::new(0);
+static RELOCATE_ESCORT_FRAME: AtomicI64 = AtomicI64::new(0);
+static EXPAND_TRIES: AtomicI64 = AtomicI64::new(0);
+static EXPAND_DEPLOY_TRIES: AtomicI64 = AtomicI64::new(0);
+static EXPAND_DEPLOY_FRAME: AtomicI64 = AtomicI64::new(0);
 static BOTTLENECK_CONTESTED: AtomicI64 = AtomicI64::new(-1);
 static BOTTLENECK_WAIT: AtomicI64 = AtomicI64::new(0);
 /// M5e-2 playbook state: ambush / dual-route flank / besiege-to-rescue.
@@ -220,6 +222,18 @@ static ENEMY_AIR_POWER_NEAR: AtomicI64 = AtomicI64::new(0);
 static ENEMY_AIR_NEAR: AtomicI64 = AtomicI64::new(0);
 static QUEUED_VEHICLES: AtomicI64 = AtomicI64::new(0);
 static QUEUED_AA: AtomicI64 = AtomicI64::new(0);
+/// Bot-hardening state: threat merged into the composition scan
+/// (one enemy scan per strategy visit, not two), crisis trigger
+/// accounting, per-frame standing-count cache (ops throttle), and
+/// the expansion MCV escort frame.
+static THREAT_NEAR: AtomicI64 = AtomicI64::new(0);
+static CRISIS_AIR_EVALS: AtomicI64 = AtomicI64::new(0);
+static CRISIS_GROUND_EVALS: AtomicI64 = AtomicI64::new(0);
+static CRISIS_DEST_NONE: AtomicI64 = AtomicI64::new(0);
+static COUNT_CACHE: [AtomicI64; SLOTS] = [const { AtomicI64::new(-1) }; SLOTS];
+static COUNT_FRAME: AtomicI64 = AtomicI64::new(-1);
+static EXPAND_ESCORT_FRAME: AtomicI64 = AtomicI64::new(-100000);
+static DEPLOY_TRIES: AtomicI64 = AtomicI64::new(0);
 
 fn me() -> House {
     House(ld(&ME))
@@ -263,6 +277,7 @@ struct Side {
     infantry2: &'static str,
     naval2: &'static str,
     aa_defense: &'static str,
+    depot: &'static str,
     fast_air: bool,
 }
 
@@ -291,6 +306,7 @@ const SIDES: [Side; 3] = [
         infantry2: "FLAKT",
         naval2: "DRED",
         aa_defense: "NAFLAK",
+        depot: "NADEPT",
         fast_air: false,
     },
     Side {
@@ -317,10 +333,11 @@ const SIDES: [Side; 3] = [
         infantry2: "GGI",
         naval2: "CARRIER",
         aa_defense: "GAPILL",
+        depot: "GADEPT",
         fast_air: true,
     },
     Side {
-        mcv: "YAMCV",
+        mcv: "PCV",
         yard: "YACNST",
         power: "YAPOWR",
         barracks: "YABRCK",
@@ -343,6 +360,7 @@ const SIDES: [Side; 3] = [
         infantry2: "BRUTE",
         naval2: "BOOMER",
         aa_defense: "YAGGUN",
+        depot: "YADEPT",
         fast_air: true,
     },
 ];
@@ -370,11 +388,12 @@ const SUPPORT: usize = 19;
 const INFANTRY2: usize = 20;
 const NAVAL2: usize = 21;
 const AA_DEFENSE: usize = 22;
-const SLOTS: usize = 23;
+const DEPOT: usize = 23;
+const SLOTS: usize = 24;
 
 /// Build order: (slot, standing target). The second refinery is the
 /// M5a expansion step; deeper expansion is M5b.
-const BUILD_ORDER: [(usize, i64); 18] = [
+const BUILD_ORDER: [(usize, i64); 19] = [
     (POWER, 1),
     (BARRACKS, 1),
     (REFINERY, 1),
@@ -383,6 +402,10 @@ const BUILD_ORDER: [(usize, i64); 18] = [
     (REFINERY, 2),
     (WAR_FACTORY, 2),
     (LAB, 1),
+    // Service depot unlocks MCV production (MCV prerequisite is
+    // war factory + depot, not the lab): without it expansion
+    // MCV queue orders are refused forever.
+    (DEPOT, 1),
     (DEFENSE, 2),
     (REFINERY, 3),
     (WAR_FACTORY, 3),
@@ -394,6 +417,46 @@ const BUILD_ORDER: [(usize, i64); 18] = [
     (POWER, 5),
     (DEFENSE, 6),
 ];
+
+/// Allied build order (bot-hardening): second refinery before
+/// radar/airforce, and explicit power steps before radar/lab.
+/// Baseline Allied seat (amazon seed7) never built radar/lab/
+/// defense at all -- buildings stuck at 7, entry 4 (radar) refused
+/// for the whole match on one GAPOWR (200 output vs refinery x2 +
+/// war factory x2 + barracks drain, radar would push it negative).
+/// Soviet/Yuri keep BUILD_ORDER.
+const BUILD_ORDER_ALLIED: [(usize, i64); 19] = [
+    (POWER, 1),
+    (BARRACKS, 1),
+    (REFINERY, 1),
+    (WAR_FACTORY, 1),
+    (REFINERY, 2),
+    (POWER, 2),
+    (RADAR, 1),
+    // Prism towers right after radar: Grizzly cannot trade with
+    // Rhino in the open, so the Allied base needs static defense
+    // before the second war factory / lab spend.
+    (DEFENSE, 2),
+    (WAR_FACTORY, 2),
+    (POWER, 3),
+    (LAB, 1),
+    (DEPOT, 1),
+    (REFINERY, 3),
+    (WAR_FACTORY, 3),
+    (BARRACKS, 2),
+    (DEFENSE, 4),
+    (REFINERY, 4),
+    (WAR_FACTORY, 4),
+    (DEFENSE, 6),
+];
+
+fn build_order() -> &'static [(usize, i64); 19] {
+    if ld(&SIDE) == 1 {
+        &BUILD_ORDER_ALLIED
+    } else {
+        &BUILD_ORDER
+    }
+}
 
 static TYPES: [[AtomicI64; SLOTS]; 3] = [const { [const { AtomicI64::new(0) }; SLOTS] }; 3];
 
@@ -422,8 +485,22 @@ fn side_of(house: House) -> Option<usize> {
 /// Standing (on-map) count of one of the bot's types. The factory-held
 /// off-map building is excluded by the OnMap filter.
 fn count_standing(slot: usize) -> i64 {
+    // Ops throttle: train + build/strategy run in the same visit
+    // and each recounts every slot; cache standing counts per
+    // frame. Standing counts change at most a unit exit per
+    // frame, so a same-frame cache is exact enough for queueing.
+    let now = i64::from(frame());
+    if ld(&COUNT_FRAME) != now {
+        st(&COUNT_FRAME, now);
+        for cached in COUNT_CACHE.iter() {
+            st(cached, -1);
+        }
+    } else if ld(&COUNT_CACHE[slot]) >= 0 {
+        return ld(&COUNT_CACHE[slot]);
+    }
     let t = ty(slot);
     if t.is_none() {
+        st(&COUNT_CACHE[slot], 0);
         return 0;
     }
     let mut find = Find::objects()
@@ -443,6 +520,7 @@ fn count_standing(slot: usize) -> i64 {
         }
         after = next;
     }
+    st(&COUNT_CACHE[slot], total);
     total
 }
 
@@ -518,6 +596,7 @@ fn start() {
             names.infantry2,
             names.naval2,
             names.aa_defense,
+            names.depot,
         ];
         for (slot, name) in all.iter().enumerate() {
             if let Ok(found) = TypeRef::techno_type(name) {
@@ -546,6 +625,29 @@ fn start() {
         .and_then(|prop| get(house, prop))
         .unwrap_or(1);
     st(&TIER, difficulty);
+    // Country-specific radar/airforce types: Americans cannot build
+    // GAAIRC (ForbiddenHouses) -- their airforce HQ is AMRADR, and
+    // without it radar/lab/defense never unlock (Allied-seat
+    // baseline buildings stuck at 7). Koreans keep GAAIRC (bench
+    // verified radar builds); other Allied countries use GAAIRC.
+    if let Ok(country_ref) = get(house, Prop::Country) {
+        let mut buf = [0u8; 32];
+        if let Ok(country) = vera20k_sdk::name_of(
+            vera20k_sdk::NameKind::Country,
+            TypeRef(country_ref).id(),
+            &mut buf,
+        ) {
+            Line::new()
+                .text("ironmarshal: country ")
+                .text(country)
+                .log();
+            if country == "Americans" {
+                if let Ok(found) = TypeRef::techno_type("AMRADR") {
+                    st(&TYPES[1][RADAR], found.0);
+                }
+            }
+        }
+    }
     Line::new()
         .text("ironmarshal: seated on house ")
         .num(get(house, Prop::Index).unwrap_or(-1))
@@ -643,6 +745,30 @@ fn deploy() {
     st(&DEPLOY_FRAME, frame);
     let mcv = owned(me(), ty(MCV));
     if !mcv.is_none() {
+        // Deploy can refuse in place (packed yard cell after a
+        // crisis sell, ore cell blocked): alternate deploy with a
+        // short move to a ring offset so the MCV finds open ground
+        // instead of refusing forever (bench: cmd 6 refused every
+        // 900 frames, money piling with no yard).
+        let tries = ld(&DEPLOY_TRIES) + 1;
+        st(&DEPLOY_TRIES, tries);
+        if tries % 3 == 0 {
+            if let Ok(cell) = get(mcv, Prop::Cell).map(Cell) {
+                let offsets = [(6i64, 0i64), (-6, 0), (0, 6), (0, -6), (8, 8), (-8, -8)];
+                let (dx, dy) = offsets[(tries / 3 % 6) as usize];
+                let dest = Cell::at(
+                    (i64::from(cell.x()) + dx).clamp(2, 249) as u16,
+                    (i64::from(cell.y()) + dy).clamp(2, 249) as u16,
+                );
+                let _ = me().order(&Order::move_to(&[mcv], dest));
+                st(&DEPLOY_FRAME, frame + 240);
+                Line::new()
+                    .text("ironmarshal: deploy retry move tries ")
+                    .num(tries)
+                    .log();
+                return;
+            }
+        }
         let _ = me().order(&Order::deploy_mcv(&[mcv]));
         return;
     }
@@ -729,9 +855,10 @@ fn build(yard_cell: Cell) {
         let _ = house.order(&Order::queue_production(ty(AA_DEFENSE)));
         return;
     }
-    let mut counts = [0i64; BUILD_ORDER.len()];
-    let mut targets = [0i64; BUILD_ORDER.len()];
-    for (i, &(slot, target)) in BUILD_ORDER.iter().enumerate() {
+    let order = build_order();
+    let mut counts = [0i64; 19];
+    let mut targets = [0i64; 19];
+    for (i, &(slot, target)) in order.iter().enumerate() {
         counts[i] = count_standing(slot);
         targets[i] = target;
     }
@@ -740,8 +867,7 @@ fn build(yard_cell: Cell) {
     // Skip an entry whose prerequisites are not met yet (queue keeps
     // being refused): try the next unsatisfied entry for a while.
     if entry == Some(ld(&SKIP_ENTRY) as usize) && frame < ld(&SKIP_UNTIL) {
-        entry =
-            (0..BUILD_ORDER.len()).find(|&i| i as i64 != ld(&SKIP_ENTRY) && counts[i] < targets[i]);
+        entry = (0..order.len()).find(|&i| i as i64 != ld(&SKIP_ENTRY) && counts[i] < targets[i]);
     }
     let Some(entry) = entry else {
         // Build order exhausted: convert surplus money into more
@@ -777,7 +903,7 @@ fn build(yard_cell: Cell) {
         }
         return;
     };
-    let (slot, _) = BUILD_ORDER[entry];
+    let (slot, slot_target) = order[entry];
     // Playtest: power plants were overbuilt. Above the margin cap the
     // POWER entry is skipped (low power still jumps the order above).
     if slot == POWER {
@@ -788,10 +914,10 @@ fn build(yard_cell: Cell) {
             margin,
             counts[entry],
         ) {
-            if let Some(next) = (entry + 1..BUILD_ORDER.len())
-                .find(|&i| counts[i] < targets[i] && BUILD_ORDER[i].0 != POWER)
+            if let Some(next) =
+                (entry + 1..order.len()).find(|&i| counts[i] < targets[i] && order[i].0 != POWER)
             {
-                let (nslot, _) = BUILD_ORDER[next];
+                let (nslot, _) = order[next];
                 let nbusy = if nslot == DEFENSE || nslot == AA_DEFENSE {
                     get(house, Prop::Factory_Defense_Queued).unwrap_or(0)
                 } else {
@@ -803,6 +929,37 @@ fn build(yard_cell: Cell) {
             }
             return;
         }
+    }
+    // Bot-hardening rebuild guard: lab/radar/third-plus production
+    // waits while the army is below fighting strength and money is
+    // tight, so a lost wave can be rebuilt instead of watching a
+    // lab finish over an empty base.
+    let essential = matches!(slot, POWER | DEFENSE | AA_DEFENSE)
+        || (matches!(slot, BARRACKS | REFINERY | WAR_FACTORY) && slot_target <= 2);
+    // While saving for the expansion MCV, non-essential buildings
+    // also wait -- otherwise the build queue drains the fund the
+    // combat-queue cap is trying to pile up.
+    if !essential
+        && decision::expansion_saving(
+            frame,
+            get(house, Prop::Money).unwrap_or(0),
+            count_standing(REFINERY),
+            army_size(),
+            count_standing(YARD),
+            count_standing(MCV),
+            mode() == Mode::Defend,
+            count_standing(DEPOT) > 0 || (ld(&SIDE) == 2 && count_standing(LAB) > 0),
+        )
+    {
+        return;
+    }
+    if !decision::building_queue_allowed(
+        essential,
+        army_size(),
+        get(house, Prop::Money).unwrap_or(0),
+        frame,
+    ) {
+        return;
     }
     let busy = if slot == DEFENSE || slot == AA_DEFENSE {
         get(house, Prop::Factory_Defense_Queued).unwrap_or(0)
@@ -869,8 +1026,28 @@ fn build(yard_cell: Cell) {
 fn place(building: TypeRef, yard_cell: Cell) {
     // Refineries anchor to the nearest seen ore patch (expansion
     // utility: ore first, then distance); everything else rings the yard.
+    // With an expansion yard standing, new refineries anchor to
+    // the expansion field (farthest yard from home), not home ore.
+    let refinery_anchor_yard = if building.0 == ty(REFINERY).0 && count_standing(YARD) >= 2 {
+        let mut yards = [Techno(NO_HANDLE); 4];
+        let ylen = collect(YARD, &mut yards, 0);
+        let mut best_yard = yard_cell;
+        let mut best_d2 = 0i64;
+        for &yard in &yards[..ylen] {
+            if let Ok(cell) = get(yard, Prop::Cell).map(Cell) {
+                let d2 = distance2(cell, yard_cell);
+                if d2 > best_d2 {
+                    best_d2 = d2;
+                    best_yard = cell;
+                }
+            }
+        }
+        best_yard
+    } else {
+        yard_cell
+    };
     let anchor = if building.0 == ty(REFINERY).0 {
-        nearest_ore(yard_cell).unwrap_or(yard_cell)
+        nearest_ore(refinery_anchor_yard).unwrap_or(refinery_anchor_yard)
     } else {
         yard_cell
     };
@@ -923,7 +1100,8 @@ fn place(building: TypeRef, yard_cell: Cell) {
     let mut best = NO_HANDLE;
     let mut best_score = i64::MAX;
     let mut after = 0;
-    for _ in 0..4 {
+    // Ops throttle: 2 pages (128 candidates) score as well as 4.
+    for _ in 0..2 {
         let Ok((count, next)) = find.page(&mut cells, after) else {
             break;
         };
@@ -990,16 +1168,19 @@ fn place(building: TypeRef, yard_cell: Cell) {
 
 /// Nearest ore cell the bot has seen (fair play: `seen_by`).
 fn nearest_ore(from: Cell) -> Option<Cell> {
-    let mut find =
-        Find::cells()
-            .near(from, 32 * 256)
-            .seen_by(me())
-            .where_prop(Prop::Ore, Op::Gt, 0);
+    nearest_ore_radius(from, 32)
+}
+
+fn nearest_ore_radius(from: Cell, radius: i32) -> Option<Cell> {
+    let mut find = Find::cells()
+        .near(from, radius * 256)
+        .seen_by(me())
+        .where_prop(Prop::Ore, Op::Gt, 0);
     let mut page = [NO_HANDLE; 32];
     let mut after = 0;
     let mut best: Option<Cell> = None;
     let mut best_utility = i64::MIN;
-    for _ in 0..6 {
+    for _ in 0..3 {
         let Ok((count, next)) = find.page(&mut page, after) else {
             break;
         };
@@ -1137,26 +1318,32 @@ fn expansion_move(yard_cell: Cell, frame: i64) {
         return;
     }
     if ld(&EXPAND_CELL) == 0 {
-        // Remote ore: seen, at least 30 cells from the home yard.
+        // Remote ore: seen, 24-50 cells from the home yard, prefer
+        // ~34 cells (a real second base, not a yard annex, and not
+        // so far the MCV dies en route). Bot-hardening: the old
+        // >=30-cell nearest-ore pick plus a 39391-tick queue meant
+        // yards stayed 1 in every bench cell.
         let mut find = Find::cells()
-            .near(yard_cell, 64 * 256)
+            .near(yard_cell, 56 * 256)
             .seen_by(me())
             .where_prop(Prop::Ore, Op::Gt, 0);
         let mut page = [NO_HANDLE; 32];
         let mut after = 0;
         let mut best: Option<Cell> = None;
         let mut best_utility = i64::MIN;
-        for _ in 0..8 {
+        for _ in 0..4 {
             let Ok((count, next)) = find.page(&mut page, after) else {
                 break;
             };
             for &raw in &page[..count] {
                 let cell = Cell(raw);
                 let d2 = distance2(cell, yard_cell);
-                if d2 < 900 {
+                if !(576..=2500).contains(&d2) {
                     continue;
                 }
-                let utility = decision::expansion_utility(1, d2, 0);
+                // Ore density is not readable per cell here; band
+                // distance to ~34 cells is the utility.
+                let utility = decision::expansion_utility(1, (d2 - 1156).abs(), 0);
                 if utility > best_utility {
                     best_utility = utility;
                     best = Some(cell);
@@ -1167,9 +1354,37 @@ fn expansion_move(yard_cell: Cell, frame: i64) {
             }
             after = next;
         }
+        if best.is_none() {
+            // No seen remote ore: fall back to a start-position
+            // band cell (public map knowledge; ore fields sit by
+            // starts), away from the remembered enemy intel cell.
+            for n in 0..8u32 {
+                if let Ok(cell) = get(Waypoint::number(n), Prop::Cell).map(Cell) {
+                    let d2 = distance2(cell, yard_cell);
+                    if (900..=3600).contains(&d2)
+                        && (ld(&INTEL_CELL) == 0 || distance2(cell, Cell(ld(&INTEL_CELL))) >= 900)
+                    {
+                        best = Some(cell);
+                        break;
+                    }
+                }
+            }
+        }
         match best {
             Some(cell) => {
+                // Deploy beside the ore, not on it: ore cells refuse
+                // MCV deployment (seed1 MCV sat on 30,92 retrying).
+                // Rotate the offset quadrant on each retry.
+                let tries = ld(&EXPAND_TRIES);
+                st(&EXPAND_TRIES, tries + 1);
+                let offsets = [(5i64, 5i64), (-5, 5), (5, -5), (-5, -5), (7, 0), (0, 7)];
+                let (dx, dy) = offsets[(tries % 6) as usize];
+                let cell = Cell::at(
+                    (i64::from(cell.x()) + dx).clamp(2, 249) as u16,
+                    (i64::from(cell.y()) + dy).clamp(2, 249) as u16,
+                );
                 st(&EXPAND_CELL, cell.0);
+                st(&EXPAND_DEPLOY_TRIES, 0);
                 st(&EXPAND_SINCE, frame);
                 st(&EXPAND_YARDS_BEFORE, count_standing(YARD));
                 Line::new()
@@ -1182,14 +1397,87 @@ fn expansion_move(yard_cell: Cell, frame: i64) {
             None => return,
         }
     }
+    if get(mcv, Prop::Cell)
+        .map(Cell)
+        .is_ok_and(|c| c.x() == 0 && c.y() == 0)
+    {
+        return; // still in the war factory
+    }
     let dest = Cell(ld(&EXPAND_CELL));
+    // Escort: 4 reserve vehicles guard the MCV on the road (the
+    // reserve is exactly what a wave leaves home; an unescorted
+    // MCV is a free kill for a roaming squad).
+    if frame - ld(&EXPAND_ESCORT_FRAME) >= 1800 {
+        st(&EXPAND_ESCORT_FRAME, frame);
+        let mut army = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+        let len = collect_army(&mut army);
+        let mut guards = [Techno(NO_HANDLE); 4];
+        let mut glen = 0usize;
+        for &unit in army[..len].iter().rev() {
+            if glen < guards.len()
+                && get(unit, Prop::Cell)
+                    .map(Cell)
+                    .is_ok_and(|c| distance2(c, yard_cell) <= 625)
+            {
+                guards[glen] = unit;
+                glen += 1;
+            }
+        }
+        if glen > 0 {
+            let _ = me().order(&Order::guard(&guards[..glen], mcv));
+        }
+    }
+    if frame % 3000 < 45 {
+        if let Ok(cell) = get(mcv, Prop::Cell).map(Cell) {
+            Line::new()
+                .text("ironmarshal: expansion mcv at ")
+                .num(i64::from(cell.x()))
+                .text(",")
+                .num(i64::from(cell.y()))
+                .text(" dest ")
+                .num(i64::from(dest.x()))
+                .text(",")
+                .num(i64::from(dest.y()))
+                .text(" d2 ")
+                .num(distance2(cell, dest))
+                .log();
+        }
+    }
     let arrived = get(mcv, Prop::Cell)
         .map(Cell)
         .is_ok_and(|cell| distance2(cell, dest) <= 64);
     if arrived || frame - ld(&EXPAND_SINCE) > 6000 {
-        let _ = me().order(&Order::deploy_mcv(&[mcv]));
+        // Deploy can refuse at the destination (escort/ore/trees in
+        // the footprint): alternate deploy with a ring-offset move
+        // around the destination, with time to actually move.
+        if frame - ld(&EXPAND_DEPLOY_FRAME) < 300 {
+            return;
+        }
+        st(&EXPAND_DEPLOY_FRAME, frame);
+        let tries = ld(&EXPAND_DEPLOY_TRIES) + 1;
+        st(&EXPAND_DEPLOY_TRIES, tries);
+        if tries % 3 == 0 {
+            let offsets = [(6i64, 0i64), (0, 6), (-6, 0), (0, -6), (8, 8), (-8, -8)];
+            let (dx, dy) = offsets[(tries / 3 % 6) as usize];
+            let cell = Cell::at(
+                (i64::from(dest.x()) + dx).clamp(2, 249) as u16,
+                (i64::from(dest.y()) + dy).clamp(2, 249) as u16,
+            );
+            let _ = me().order(&Order::move_to(&[mcv], cell));
+            Line::new()
+                .text("ironmarshal: expansion deploy retry move tries ")
+                .num(tries)
+                .log();
+        } else {
+            let _ = me().order(&Order::deploy_mcv(&[mcv]));
+        }
         if frame - ld(&EXPAND_SINCE) > 9000 {
+            // Deploy kept failing (blocked cell): pick a new field
+            // next time instead of retrying the same cell forever.
             st(&EXPAND_CELL, 0);
+            Line::new()
+                .text("ironmarshal: expansion deploy retry new field")
+                .log();
         }
     } else {
         let _ = me().order(&Order::move_to(&[mcv], dest));
@@ -1629,27 +1917,51 @@ fn train() {
     let house = me();
     let army = army_size();
     let money = get(house, Prop::Money).unwrap_or(0);
+    // Expansion saving (bot-hardening): while an expansion MCV is
+    // due but unaffordable, combat queues stay shallow so money
+    // can pile instead of being drained the tick it arrives.
+    let saving = tier().playbook
+        && i64::from(frame()) - ld(&EXPAND_QUEUED_FRAME) >= 2700
+        && decision::expansion_saving(
+            i64::from(frame()),
+            money,
+            count_standing(REFINERY),
+            army,
+            count_standing(YARD),
+            count_standing(MCV),
+            mode() == Mode::Defend,
+            count_standing(DEPOT) > 0 || (ld(&SIDE) == 2 && count_standing(LAB) > 0),
+        );
+    let queue_cap = if saving { 2 } else { tier().queue_cap };
     // Barracks: infantry to the composition cap, queue kept deep so the
     // barracks never idles while money lasts.
     if count_standing(BARRACKS) > 0 {
         if get(house, Prop::Factory_Infantry_Ready).unwrap_or(0) != 0 {
             let _ = house.order(&Order::take_product(KIND_INFANTRY));
         }
-        let cap = tier().infantry_cap(ld(&ENEMY_INF), ld(&ENEMY_VEH));
+        // Bot-hardening infantry discipline: basic + AA/AT share
+        // one cap (cap + 2). The old split let inf 11-14 + inf2
+        // 5-9 inflate the army count, launch infantry waves and
+        // drain tank money; AA/AT infantry target is 4.
+        let cap = tier().infantry_cap(ld(&ENEMY_INF), ld(&ENEMY_VEH)) + 2;
         let mut infantry = count_standing(INFANTRY);
         let mut infantry2 = count_standing(INFANTRY2);
         let mut queued = get(house, Prop::Factory_Infantry_Queued).unwrap_or(0);
         for _ in 0..8 {
-            if queued >= tier().queue_cap
+            if queued >= queue_cap
                 || infantry + infantry2 + queued >= cap
                 || !tier().may_train_combat(army)
+                || (saving && infantry + infantry2 >= 6)
             {
                 break;
             }
-            // Combined arms: AA/AT infantry (Flak Trooper / Guardian
-            // GI / Brute) at roughly 1 per 2 basic infantry, so the
-            // infantry arm also answers aircraft and armor.
-            let slot = if !ty(INFANTRY2).is_none() && infantry2 * 2 < infantry.max(2) {
+            // GGI deployed is the Allied anti-Rhino answer: target 6
+            // instead of the generic AA/AT infantry 4.
+            let inf2_target = if ld(&SIDE) == 1 { 6 } else { 4 };
+            let slot = if !ty(INFANTRY2).is_none()
+                && infantry2 < inf2_target
+                && (ld(&SIDE) == 1 || infantry2 * 2 < infantry.max(4))
+            {
                 INFANTRY2
             } else {
                 INFANTRY
@@ -1708,9 +2020,9 @@ fn train() {
         } else {
             st(&VEH_READY_SINCE, -1);
         }
-        let harvesters = count_standing(HARVESTER);
+        let mut harvesters = count_standing(HARVESTER);
         let refineries = count_standing(REFINERY);
-        let want = tier().harvester_target(refineries);
+        let want = tier().harvester_target_side(ld(&SIDE), refineries);
         let (mut aa, mut veh, mut veh2, lab, radar) = (
             count_standing(ANTI_AIR),
             count_standing(VEHICLE),
@@ -1721,7 +2033,7 @@ fn train() {
         let mut support = count_standing(SUPPORT);
         let mut vqueued = get(house, Prop::Factory_Vehicle_Queued).unwrap_or(0);
         for _ in 0..8 {
-            if vqueued >= tier().queue_cap {
+            if vqueued >= queue_cap && !(harvesters < want && vqueued < tier().queue_cap) {
                 break;
             }
             // Playtest: expand like VERA AI -- a second MCV takes a
@@ -1736,12 +2048,16 @@ fn train() {
                     count_standing(YARD),
                     count_standing(MCV),
                     mode() == Mode::Defend,
+                    count_standing(DEPOT) > 0 || (ld(&SIDE) == 2 && count_standing(LAB) > 0),
                 );
             let slot = if expand {
                 st(&EXPAND_QUEUED_FRAME, i64::from(frame()));
                 Line::new().text("ironmarshal: expansion mcv queued").log();
                 MCV
-            } else if harvesters + vqueued < want {
+            } else if harvesters < want && vqueued < 3 {
+                // Harvester first when the queue is shallow; the old
+                // harvesters+vqueued<want test starved harvesters
+                // whenever combat filled the queue.
                 HARVESTER
             } else if tier().may_train_combat(army + vqueued) {
                 // Playtest: AA was barely built. Remember enemy air
@@ -1750,12 +2066,13 @@ fn train() {
                 let eff_air = if i64::from(frame()) - ld(&AIR_INTEL_FRAME) < 9000 {
                     ld(&ENEMY_AIR).max(ld(&AIR_INTEL_COUNT))
                 } else if radar {
-                    3
+                    1
                 } else {
                     ld(&ENEMY_AIR)
                 };
                 match decision::pick_vehicle(
                     tier(),
+                    ld(&SIDE),
                     eff_air,
                     ld(&ENEMY_VEH),
                     aa,
@@ -1784,6 +2101,9 @@ fn train() {
                 break;
             }
             vqueued += 1;
+            if slot == HARVESTER {
+                harvesters += 1;
+            }
             match slot {
                 ANTI_AIR => {
                     aa += 1;
@@ -1856,12 +2176,16 @@ fn train() {
 fn strategy(yard_cell: Cell) {
     let frame = i64::from(frame());
     let army = army_size();
-    let threat = visible_threat(yard_cell);
+    // One enemy scan per visit: threat is merged into the
+    // composition scan (ops throttle; the old visible_threat scan
+    // duplicated 4 pages of the same query every visit).
+    scan_enemy_composition(yard_cell);
+    let threat = ld(&THREAT_NEAR);
     let since_wave = frame - ld(&WAVE_FRAME);
     let threshold = tier().attack_threshold(
         get(me(), Prop::Money).unwrap_or(0),
         count_standing(REFINERY),
-    );
+    ) + if ld(&SIDE) == 1 { 4 } else { 0 };
     let next = decision::next_mode(
         mode(),
         army,
@@ -1869,11 +2193,14 @@ fn strategy(yard_cell: Cell) {
         since_wave >= tier().wave_cooldown,
         threshold,
     );
-    scan_enemy_composition(yard_cell);
     if CRISIS_ON && crisis(yard_cell, frame, army) {
         return;
     }
-    harvester_care(yard_cell, frame);
+    // Harvester care at 150-frame cadence is plenty for idle/stuck
+    // recovery and saves a collect + per-unit reads every visit.
+    if frame % 150 < 45 {
+        harvester_care(yard_cell, frame);
+    }
     if budget_left() > 250_000 {
         expansion_move(yard_cell, frame);
     }
@@ -2008,18 +2335,37 @@ fn strategy(yard_cell: Cell) {
             .num(count_standing(AA_DEFENSE))
             .text(" yards ")
             .num(count_standing(YARD))
+            .text(" mcvs ")
+            .num(count_standing(MCV))
+            .text(" crisis_air/ground/destnone/reloc ")
+            .num(ld(&CRISIS_AIR_EVALS))
+            .text("/")
+            .num(ld(&CRISIS_GROUND_EVALS))
+            .text("/")
+            .num(ld(&CRISIS_DEST_NONE))
+            .text("/")
+            .num(ld(&RELOCATIONS))
             .log();
     }
     match next {
         Mode::Defend => {
-            if !micro(yard_cell, frame, next) {
+            // Heavy threat: recall everything home first (defend
+            // orders the whole army to the yard); micro focus-fire
+            // must not veto the recall while a wave is out.
+            if threat >= 8 || ld(&ENEMY_POWER_NEAR) >= 64 {
+                defend(yard_cell);
+            } else if !micro(yard_cell, frame, next) {
                 defend(yard_cell);
             }
         }
         Mode::Attack => {
             // No suicide wave with the starting escort: the economy
-            // (refinery + war factory) must stand first.
+            // (refinery + war factory) must stand first, and the
+            // wave needs a tank core, not an infantry headcount.
+            let main_vehicles =
+                count_standing(VEHICLE) + count_standing(VEHICLE2) + count_standing(SUPPORT);
             if tier().should_attack(next, army, since_wave, threshold)
+                && decision::wave_composition_ready(main_vehicles, army)
                 && count_standing(REFINERY) > 0
                 && count_standing(WAR_FACTORY) > 0
             {
@@ -2045,8 +2391,9 @@ fn scan_enemy_composition(yard_cell: Cell) {
     let (mut power_near, mut power_intel, mut peak_cell, mut peak_power) = (0i64, 0i64, 0i64, 0i64);
     let mut power_total = 0i64;
     let (mut air_power_near, mut air_near) = (0i64, 0i64);
+    let mut threat = 0i64;
     let intel = Cell(ld(&INTEL_CELL));
-    for _ in 0..6 {
+    for _ in 0..4 {
         let Ok((count, next)) = find.page(&mut page, after) else {
             break;
         };
@@ -2094,6 +2441,15 @@ fn scan_enemy_composition(yard_cell: Cell) {
                             peak_cell = cell.0;
                         }
                     }
+                    // Threat for Defend mode: ground combat units
+                    // within 28 cells (early recall; the old 20-cell
+                    // radius noticed the counterattack too late).
+                    if (category == Category::Infantry as i64
+                        || category == Category::Vehicle as i64)
+                        && distance2(cell, yard_cell) <= 784
+                    {
+                        threat += 1;
+                    }
                     if ld(&INTEL_CELL) != 0 && distance2(cell, intel) <= 225 {
                         power_intel += power;
                     }
@@ -2105,6 +2461,7 @@ fn scan_enemy_composition(yard_cell: Cell) {
         }
         after = next;
     }
+    st(&THREAT_NEAR, threat);
     st(&ENEMY_POWER_NEAR, power_near);
     st(&ENEMY_AIR_POWER_NEAR, air_power_near);
     st(&ENEMY_AIR_NEAR, air_near);
@@ -2126,39 +2483,6 @@ fn scan_enemy_composition(yard_cell: Cell) {
         st(&INTEL_HARVESTERS, harv);
         st(&INTEL_REFINERY, 1);
     }
-}
-
-/// Visible enemy combat units near the yard (fair play: `Visible` only).
-fn visible_threat(yard_cell: Cell) -> i64 {
-    let mut find = Find::objects()
-        .seen_by(me())
-        .where_prop(Prop::Visible, Op::Eq, 1)
-        .where_prop(Prop::Relation, Op::Eq, Relation::Enemy as i64);
-    let mut page = [NO_HANDLE; 32];
-    let mut after = 0;
-    let mut threat = 0i64;
-    for _ in 0..4 {
-        let Ok((count, next)) = find.page(&mut page, after) else {
-            break;
-        };
-        for &raw in &page[..count] {
-            let unit = Techno(raw);
-            let category = get(unit, Prop::Category).unwrap_or(-1);
-            if category != Category::Infantry as i64 && category != Category::Vehicle as i64 {
-                continue;
-            }
-            if let Ok(cell) = get(unit, Prop::Cell).map(Cell) {
-                if distance2(cell, yard_cell) <= THREAT_RADIUS * THREAT_RADIUS {
-                    threat += 1;
-                }
-            }
-        }
-        if next == 0 {
-            break;
-        }
-        after = next;
-    }
-    threat
 }
 
 fn collect_army(army: &mut [Techno; vera20k_sdk::ORDER_UNITS]) -> usize {
@@ -2597,29 +2921,41 @@ fn playbook(yard_cell: Cell, frame: i64, current: Mode) {
     if !tier().playbook {
         return;
     }
-    if HARASS_ON {
-        harass(yard_cell, frame, current);
-    }
-    if AIR_ON {
-        air_strike(yard_cell, frame, current);
-    }
-    if AMBUSH_ON {
-        ambush(yard_cell, frame, current);
-    }
-    if DUAL_ON {
-        dual_exit_check(yard_cell, frame);
-    }
-    if WEIJIU_ON {
-        weijiu(yard_cell, frame, current);
-    }
-    if HERO_ON {
-        hero(yard_cell, frame, current);
-    }
-    if KITE_ON {
-        kite(yard_cell, frame, current);
-    }
-    if LURE_ON {
-        lure(yard_cell, frame, current);
+    // Ops throttle: playbook groups rotate over three strategy
+    // visits (90 frames); every squad exit/trigger check still
+    // runs at least that often, and no visit pays for all eight
+    // playbook scans at once.
+    match (frame / 30) % 3 {
+        0 => {
+            if HARASS_ON {
+                harass(yard_cell, frame, current);
+            }
+            if AIR_ON {
+                air_strike(yard_cell, frame, current);
+            }
+        }
+        1 => {
+            if AMBUSH_ON {
+                ambush(yard_cell, frame, current);
+            }
+            if DUAL_ON {
+                dual_exit_check(yard_cell, frame);
+            }
+            if WEIJIU_ON {
+                weijiu(yard_cell, frame, current);
+            }
+        }
+        _ => {
+            if HERO_ON {
+                hero(yard_cell, frame, current);
+            }
+            if KITE_ON {
+                kite(yard_cell, frame, current);
+            }
+            if LURE_ON {
+                lure(yard_cell, frame, current);
+            }
+        }
     }
 }
 
@@ -3148,8 +3484,14 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
             .num(ld(&RELOCATIONS))
             .log();
     }
-    if enemy_power < 40 && air_power < 40 {
+    if enemy_power < 32 && air_power < 32 {
         return false;
+    }
+    if air_power >= 32 {
+        st(&CRISIS_AIR_EVALS, ld(&CRISIS_AIR_EVALS) + 1);
+    }
+    if enemy_power >= 32 {
+        st(&CRISIS_GROUND_EVALS, ld(&CRISIS_GROUND_EVALS) + 1);
     }
     // Own defense: army power near yard + standing defenses.
     let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
@@ -3174,11 +3516,39 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
     };
     let enemy_eta = decision::eta_frames(enemy_dist, 100);
     let reserve_eta = decision::eta_frames(reserve_dist, 100) + ld(&BOTTLENECK_WAIT).max(0) * 15;
-    // Safe destination: seen ore far from the enemy peak.
-    let dest = nearest_ore(yard_cell).filter(|cell| {
-        distance2(*cell, yard_cell) >= 1600
-            && (ld(&ENEMY_PEAK_CELL) == 0 || distance2(*cell, peak) >= 1600)
-    });
+    // Safe destination: seen ore away from the enemy peak.
+    // Bot-hardening root-cause fix: nearest_ore searches within 32
+    // cells of the yard, but the old filter demanded >= 40 cells
+    // from the yard -- dest was always None and relocation could
+    // never trigger. Search 56 cells, accept 20+ from the yard
+    // and 30+ from the peak; fall back to a cell opposite the
+    // peak so an air crisis still packs up.
+    let dest = nearest_ore_radius(yard_cell, 56)
+        .map(|cell| {
+            Cell::at(
+                (i64::from(cell.x()) + 5).clamp(2, 249) as u16,
+                (i64::from(cell.y()) + 5).clamp(2, 249) as u16,
+            )
+        })
+        .filter(|cell| {
+            distance2(*cell, yard_cell) >= 400
+                && (ld(&ENEMY_PEAK_CELL) == 0 || distance2(*cell, peak) >= 900)
+        })
+        .or_else(|| {
+            if ld(&ENEMY_PEAK_CELL) == 0 {
+                return None;
+            }
+            let dx = i64::from(yard_cell.x()) - i64::from(peak.x());
+            let dy = i64::from(yard_cell.y()) - i64::from(peak.y());
+            let len = isqrt(dx * dx + dy * dy).max(1);
+            Some(Cell::at(
+                (i64::from(yard_cell.x()) + dx * 24 / len).clamp(2, 249) as u16,
+                (i64::from(yard_cell.y()) + dy * 24 / len).clamp(2, 249) as u16,
+            ))
+        });
+    if dest.is_none() {
+        st(&CRISIS_DEST_NONE, ld(&CRISIS_DEST_NONE) + 1);
+    }
     let yard_hp = {
         let yard = owned(me(), ty(YARD));
         get(yard, Prop::HealthPercent).unwrap_or(100)
@@ -3188,11 +3558,22 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
     // air group the relevant defense is AA vehicles + defense
     // structures only; if that cannot hold, relocate early with the
     // AA arm as escort instead of watching the yard burn.
-    let aa_defense = count_standing(ANTI_AIR) * 6
-        + count_standing(AA_DEFENSE) * 10
-        + count_standing(DEFENSE) * 4
-        + count_standing(INFANTRY2) * 2;
-    let air_crisis = air_near >= 2 && air_power >= 40 && air_power * 5 > aa_defense * 6;
+    // AA arm near the yard only: AA riding with a distant wave
+    // does not defend the yard against Kirovs.
+    let mut aa_near = 0i64;
+    for &unit in &units[..len] {
+        let unit_type = get(unit, Prop::Type).unwrap_or(0);
+        if (unit_type == ty(ANTI_AIR).0 || unit_type == ty(INFANTRY2).0)
+            && get(unit, Prop::Cell)
+                .map(Cell)
+                .is_ok_and(|c| distance2(c, yard_cell) <= 900)
+        {
+            aa_near += if unit_type == ty(ANTI_AIR).0 { 6 } else { 2 };
+        }
+    }
+    let aa_defense = aa_near + count_standing(AA_DEFENSE) * 10 + count_standing(DEFENSE) * 4;
+    let air_crisis =
+        decision::air_crisis_relocate(air_near, air_power, aa_defense, frame, ld(&RELOCATIONS));
     let relocate = air_crisis
         || decision::crisis_relocate(
             enemy_power,
@@ -3221,7 +3602,23 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
             .num(decision::sector_count(120, army, count_standing(REFINERY)))
             .log();
     }
-    if !relocate || dest.is_none() || frame <= 4500 || ld(&RELOCATIONS) >= 2 {
+    if frame % 3000 < 45 {
+        Line::new()
+            .text("ironmarshal: crisis verdict relocate ")
+            .num(i64::from(relocate))
+            .text(" air_crisis ")
+            .num(i64::from(air_crisis))
+            .text(" aa_defense ")
+            .num(aa_defense)
+            .text(" dest ")
+            .num(i64::from(dest.is_some()))
+            .text(" air_evals ")
+            .num(ld(&CRISIS_AIR_EVALS))
+            .text(" ground_evals ")
+            .num(ld(&CRISIS_GROUND_EVALS))
+            .log();
+    }
+    if !relocate || dest.is_none() || ld(&RELOCATIONS) >= 2 {
         return false;
     }
     let dest = dest.unwrap();
@@ -3240,8 +3637,16 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
         .num(ld(&RELOCATIONS))
         .text(" enemy_power ")
         .num(enemy_power)
+        .text(" air_power ")
+        .num(air_power)
         .text(" defense ")
         .num(defense_power)
+        .text(" aa_defense ")
+        .num(aa_defense)
+        .text(" dest ")
+        .num(i64::from(dest.x()))
+        .text(",")
+        .num(i64::from(dest.y()))
         .log();
     true
 }
@@ -3255,15 +3660,33 @@ fn relocate_move() -> bool {
         // MCV not out yet (sell in progress) or lost: wait, then deploy.
         if frame - ld(&RELOCATE_SINCE) > 900 {
             st(&RELOCATE_CELL, 0);
+            Line::new()
+                .text("ironmarshal: crisis mcv missing, relocation aborted")
+                .log();
             return false;
         }
         return true;
+    }
+    // Escort stays with the MCV (guard), reissued periodically; the
+    // old whole-army attack-move to the destination left the MCV
+    // alone on the road.
+    if frame - ld(&RELOCATE_ESCORT_FRAME) >= 900 {
+        st(&RELOCATE_ESCORT_FRAME, frame);
+        let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+        let len = collect_army(&mut units);
+        if len > 0 {
+            let _ = me().order(&Order::guard(&units[..len], mcv));
+        }
     }
     let arrived = get(mcv, Prop::Cell)
         .map(Cell)
         .is_ok_and(|cell| distance2(cell, dest) <= 36);
     if arrived || frame - ld(&RELOCATE_SINCE) > 4500 {
         st(&RELOCATE_CELL, 0);
+        st(&DEPLOY_TRIES, 0);
+        Line::new()
+            .text("ironmarshal: crisis mcv arrived, deploying")
+            .log();
         return false;
     }
     let _ = me().order(&Order::move_to(&[mcv], dest));
