@@ -60,8 +60,11 @@ IronMarshal 是 [VERA20K](https://github.com/YuriPlanet/vera20k) 的一个开源
 - [x] **M4c/M4d 接口批次保持**（2026-12-25 完成）：周期批次保持
   （让行方向整列等待、优先方向穿行）+ 作用域限定（长途行程 + 密度豁免），
   平地对穿 84→133 且其它场景不劣化（定版组合见下）。
-- [ ] **M5 ai-bot 最小闭环**：未做。Wasm bot（游戏内座位）vs ra-arena
-  C++ bot（外部竞技）路线待 Logan 拍板；Muse 推荐 Wasm-first。
+- [x] **M5a ai-bot 骨架**（2026-12-26 完成）：Logan 拍板 Wasm+Rust。
+  `bots/ironmarshal-bot/` 座位 bot，经济+战略骨架（建造序/采矿/
+  不屯兵/达标进攻/HFSM），sim-bench --bot 验收存活、预算与
+  audit 全零（数字见 BENCH.md）。M5b 经济深化、M5c 战术微操、
+  M5d 危机/ETA 待做。
 - [ ] **M6 评估预约表/流场**：待定。用现有数据看，定价+方向承诺+批次
   保持已覆盖主要场景，启动 spike 前先做多地图验证与默认开启前置条件。
 

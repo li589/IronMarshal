@@ -15,6 +15,9 @@ config.toml.launcher-bak
 /Maps/
 /Mods/
 /Bots/
+!/bots/
+/bots/*
+!/bots/ironmarshal-bot/
 /Copilots/
 /MapPreviews/
 /wasm-storage/
