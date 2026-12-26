@@ -70,6 +70,9 @@ static ON_MAP: AtomicI64 = AtomicI64::new(-1);
 static VISITS: AtomicI64 = AtomicI64::new(0);
 static DEPLOY_FRAME: AtomicI64 = AtomicI64::new(0);
 static PLACE_FAILS: AtomicI64 = AtomicI64::new(0);
+static PLACE_NOCAND: AtomicI64 = AtomicI64::new(0);
+static PLACE_OK: AtomicI64 = AtomicI64::new(0);
+static PLACE_LOG_FRAME: AtomicI64 = AtomicI64::new(-100000);
 static MODE: AtomicI64 = AtomicI64::new(0);
 static WAVE_FRAME: AtomicI64 = AtomicI64::new(-100000);
 static WAVES: AtomicI64 = AtomicI64::new(0);
@@ -82,6 +85,8 @@ static SKIP_ENTRY: AtomicI64 = AtomicI64::new(-1);
 static SKIP_UNTIL: AtomicI64 = AtomicI64::new(0);
 static QUEUE_TRIES: AtomicI64 = AtomicI64::new(0);
 static QUEUE_ENTRY: AtomicI64 = AtomicI64::new(-1);
+static QUEUE_FRAME: AtomicI64 = AtomicI64::new(-100000);
+static QUEUE_REFUSED: AtomicI64 = AtomicI64::new(0);
 /// Visible enemy composition (updated in strategy, read in train).
 static ENEMY_AIR: AtomicI64 = AtomicI64::new(0);
 static ENEMY_INF: AtomicI64 = AtomicI64::new(0);
@@ -286,8 +291,8 @@ const BUILD_ORDER: [(usize, i64); 18] = [
     (RADAR, 1),
     (REFINERY, 2),
     (WAR_FACTORY, 2),
-    (DEFENSE, 2),
     (LAB, 1),
+    (DEFENSE, 2),
     (REFINERY, 3),
     (WAR_FACTORY, 3),
     (BARRACKS, 2),
@@ -445,6 +450,21 @@ fn start() {
 }
 
 fn on_refused(r: &EventRecord) {
+    if r.house == ld(&ME) {
+        let frame = i64::from(frame());
+        if frame - ld(&PLACE_LOG_FRAME) >= 900 {
+            st(&PLACE_LOG_FRAME, frame);
+            Line::new()
+                .text("ironmarshal: refused cmd ")
+                .num(r.value)
+                .text(" reason ")
+                .num(r.value2)
+                .log();
+        }
+    }
+    if r.house == ld(&ME) && r.value == 9 {
+        st(&QUEUE_REFUSED, ld(&QUEUE_REFUSED) + 1);
+    }
     if r.house == ld(&ME)
         && r.value == Command::PlaceReadyBuilding as i64
         && r.value2 == REASON_CANNOT_PLACE
@@ -526,16 +546,24 @@ fn deploy() {
 
 fn build(yard_cell: Cell) {
     let house = me();
+    // Defense structures have their own factory queue (M5f root cause:
+    // a ready defense was never placed, its queue stayed full, and
+    // every later defense queue attempt was refused asynchronously).
+    if get(house, Prop::Factory_Defense_Ready).unwrap_or(0) != 0 {
+        let product = TypeRef(get(house, Prop::Factory_Defense_Type).unwrap_or(0));
+        place(product, yard_cell);
+        return;
+    }
     if get(house, Prop::Factory_Building_Ready).unwrap_or(0) != 0 {
         let product = TypeRef(get(house, Prop::Factory_Building_Type).unwrap_or(0));
         place(product, yard_cell);
         return;
     }
-    if get(house, Prop::Factory_Building_Queued).unwrap_or(0) != 0 {
-        return;
-    }
     // Low power jumps the build order.
-    if get(house, Prop::LowPower).unwrap_or(0) != 0 && count_standing(POWER) < 6 {
+    if get(house, Prop::LowPower).unwrap_or(0) != 0
+        && count_standing(POWER) < 6
+        && get(house, Prop::Factory_Building_Queued).unwrap_or(0) == 0
+    {
         let _ = house.order(&Order::queue_production(ty(POWER)));
         return;
     }
@@ -570,13 +598,58 @@ fn build(yard_cell: Cell) {
             5 => POWER,
             _ => return,
         };
-        let _ = house.order(&Order::queue_production(ty(slot)));
+        let busy = if slot == DEFENSE {
+            get(house, Prop::Factory_Defense_Queued).unwrap_or(0)
+        } else {
+            get(house, Prop::Factory_Building_Queued).unwrap_or(0)
+        };
+        if busy == 0 {
+            let _ = house.order(&Order::queue_production(ty(slot)));
+        }
         return;
     };
     let (slot, _) = BUILD_ORDER[entry];
+    let busy = if slot == DEFENSE {
+        get(house, Prop::Factory_Defense_Queued).unwrap_or(0)
+    } else {
+        get(house, Prop::Factory_Building_Queued).unwrap_or(0)
+    };
+    if busy != 0 {
+        return;
+    }
+    // Watchdog: queue_production is accepted synchronously but refused
+    // asynchronously (prerequisite), so the refusal streak below never
+    // fires and one entry can stall the whole build order (M5f root
+    // cause: defense before lab, buildings stuck at 9). If the same
+    // entry was queued a while ago and nothing is queued/ready, count
+    // a failed attempt; after a few, skip the entry and move on.
+    if ld(&QUEUE_ENTRY) == entry as i64
+        && frame - ld(&QUEUE_FRAME) >= 90
+        && get(house, Prop::Money).unwrap_or(0) >= 2000
+    {
+        let tries = ld(&QUEUE_TRIES) + 1;
+        st(&QUEUE_TRIES, tries);
+        st(&QUEUE_FRAME, frame);
+        if tries >= 3 {
+            st(&SKIP_ENTRY, entry as i64);
+            st(&SKIP_UNTIL, frame + 1800);
+            st(&QUEUE_TRIES, 0);
+            st(&QUEUE_ENTRY, -1);
+            Line::new()
+                .text("ironmarshal: build watchdog skipping entry ")
+                .num(entry as i64)
+                .text(" refused ")
+                .num(ld(&QUEUE_REFUSED))
+                .log();
+            return;
+        }
+    }
     if house.order(&Order::queue_production(ty(slot))).is_ok() {
-        st(&QUEUE_TRIES, 0);
-        st(&QUEUE_ENTRY, -1);
+        if ld(&QUEUE_ENTRY) != entry as i64 {
+            st(&QUEUE_ENTRY, entry as i64);
+            st(&QUEUE_TRIES, 0);
+            st(&QUEUE_FRAME, frame);
+        }
         return;
     }
     // Refused (money or prerequisite). Money resolves itself; a long
@@ -608,7 +681,10 @@ fn place(building: TypeRef, yard_cell: Cell) {
     };
     let target = 20 + 12 * ld(&PLACE_FAILS).min(8);
     let mut find = Find::cells()
-        .near(yard_cell, 20 * 256)
+        .near(
+            yard_cell,
+            ((20 + ld(&PLACE_NOCAND).min(16) + ld(&PLACE_FAILS).min(8)) * 256) as i32,
+        )
         .of_type(building)
         .seen_by(me())
         .where_prop(Prop::Placeable, Op::Eq, 1);
@@ -637,7 +713,26 @@ fn place(building: TypeRef, yard_cell: Cell) {
         after = next;
     }
     if best != NO_HANDLE {
-        let _ = me().order(&Order::place_ready_building(building, Cell(best)));
+        if me()
+            .order(&Order::place_ready_building(building, Cell(best)))
+            .is_ok()
+        {
+            st(&PLACE_OK, ld(&PLACE_OK) + 1);
+        }
+    } else {
+        st(&PLACE_NOCAND, ld(&PLACE_NOCAND) + 1);
+        let frame = i64::from(frame());
+        if frame - ld(&PLACE_LOG_FRAME) >= 900 {
+            st(&PLACE_LOG_FRAME, frame);
+            Line::new()
+                .text("ironmarshal: place no candidate type ")
+                .num(building.0)
+                .text(" fails ")
+                .num(ld(&PLACE_FAILS))
+                .text(" nocand ")
+                .num(ld(&PLACE_NOCAND))
+                .log();
+        }
     }
 }
 
@@ -872,6 +967,34 @@ fn strategy(yard_cell: Cell) {
             .num(count_standing(REFINERY))
             .text(" money ")
             .num(get(me(), Prop::Money).unwrap_or(0))
+            .text(" buildings pow/bar/ref/war/rad/def/lab ")
+            .num(count_standing(POWER))
+            .text("/")
+            .num(count_standing(BARRACKS))
+            .text("/")
+            .num(count_standing(REFINERY))
+            .text("/")
+            .num(count_standing(WAR_FACTORY))
+            .text("/")
+            .num(count_standing(RADAR))
+            .text("/")
+            .num(count_standing(DEFENSE))
+            .text("/")
+            .num(count_standing(LAB))
+            .log();
+        Line::new()
+            .text("ironmarshal: place ok ")
+            .num(ld(&PLACE_OK))
+            .text(" fail ")
+            .num(ld(&PLACE_FAILS))
+            .text(" nocand ")
+            .num(ld(&PLACE_NOCAND))
+            .text(" ready ")
+            .num(get(me(), Prop::Factory_Building_Ready).unwrap_or(-9))
+            .text(" queued ")
+            .num(get(me(), Prop::Factory_Building_Queued).unwrap_or(-9))
+            .text(" type ")
+            .num(get(me(), Prop::Factory_Building_Type).unwrap_or(-9))
             .log();
     }
     match next {
