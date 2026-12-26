@@ -1396,3 +1396,77 @@ Bench (sim-bench --bot, amazon, computers=2, normal,normal, 40000):
 - ops_max <=400579/500000, bot_audit all zero, stopped=no.
 - Default-off flat120 crossing 84/4/112 final_hash
   cd280674714a981d, ironmarshal_sim=0 unchanged.
+
+## Bot hardening (2026-12-27, feature/bot-hardening)
+
+Five fixes on top of combined-arms (main e7af5595d0):
+
+1. seed7 wave discipline: wave cooldown 1200->2100 (hard 1500),
+   reserve 25%->35% (hard 30%), waves require >=10 main vehicles
+   and main*3>=army, AA replacement capped (want (air/4+2).min(6),
+   main core 12 rebuilt before AA beyond floor 2), infantry basic+
+   AA/AT share one cap, heavy threat (>=8 near / power>=64) recalls
+   whole army, non-essential buildings pause while army<12 and
+   money<3500. Root cause: infantry-inflated army launched
+   infantry waves, second wave committed reserve 1200 frames later,
+   AA queue starved armor (queued AA/vehicles up to 27/60).
+2. Expansion really deploys: MCV prerequisite is war factory +
+   service depot (NADEPT/GADEPT), not the battle lab -- the bot
+   never built a depot, so every expansion MCV queue was refused
+   (cmd 9 reason 4) and yards stayed 1. Depot added to both build
+   orders, expansion saving (money>=2000, frame>10500, army>=14,
+   refineries>=2) pauses non-essential buildings/combat queue,
+   destination ore band 24-50 cells offset beside the ore, 4-unit
+   guard escort, deploy alternating with ring-offset moves (with
+   time to move). Yuri MCV type fixed YAMCV->PCV. seed1: expansion
+   yard deployed tick 32536, yards=2 at 39016.
+3. Crisis relocation really triggers: destination search radius
+   was 32 cells but the filter demanded >=40 cells from the yard,
+   so dest was always None. Now search 56, accept >=20 from yard
+   and >=30 from peak, opposite-peak fallback; air gate pure
+   (air_near>=2, air_power>=32, >1.2x AA defense near yard),
+   ground gate enemy>=32 and (ETA or >2x defense); eval/dest-none/
+   relocation counters in status, verdict log every 3000 frames,
+   escort guards the MCV. Triggers: seed13 air crisis tick 27196
+   (air_power 48, aa_defense 14, dest 23,69, MCV arrived 31711 but
+   base still lost, buildings 0 at end); 1v3 hard ground crisis
+   tick 10606 (enemy_power 58, defense 27, dest 22,120, MCV lost,
+   defeated 11797). Trigger proven, survival not yet.
+4. Allied seat: Americans cannot build GAAIRC -- their radar is
+   AMRADR; without it radar/lab/defense never built (buildings
+   stuck 7). Country detected at start, Americans use AMRADR.
+   Allied build order (refinery2/power before radar, prism defense
+   2 right after radar, depot), GGI target 6, wave threshold +4,
+   Prism ratio 1:3. Ablated: 2 chrono miners/refinery starved
+   income, reverted to 3/refinery all sides.
+5. Ops throttle: threat merged into composition scan (deleted
+   duplicate visible_threat scan), per-frame standing-count cache,
+   playbook rotated over 3 visits, harvester care 150-frame
+   cadence, placement/ore/composition pages cut. ops_max from
+   312k-411k baseline to 175k-350k (seed5 349761 worst), all
+   clearly below 400k/500k.
+
+Acceptance (amazon, computers=2, normal,normal, 40000 ticks,
+wasm sha256 8f21eb4a...; baseline = combined-arms):
+
+| cell | result | buildings | spent | units lost | bldg lost | AI bldg lost | yards | ops_max |
+|---|---|---|---|---|---|---|---|---|
+| seed1 | alive | 21 | 57064 | 30 | 0 | 2 | 2 | 274386 |
+| seed7 | alive (was defeated 16038) | 21 | 75583 | 56 | 0 | 10 | 1 | 178357 |
+| seed13 | alive, buildings 0 (crisis) | 0 | 53370 | 56 | 17 | 0 | 1 | 178772 |
+| seed2 | alive | 12 | 58845 | 52 | 10 | 4 | 1 | 229634 |
+| seed3 | alive | 16 | 65800 | 47 | 3 | 8 | 1 | 175140 |
+| seed5 | alive | 16 | 61950 | 22 | 5 | 0 | 1 | 349761 |
+| seed11 | alive | 21 | 66674 | 38 | 1 | 4 | 1 | 178146 |
+| Allied seed1 | alive, buildings 2 | 2 | 68412 | 69 | 23 | 0 | 1 | 264619 |
+| Allied seed7 | alive | 21 | 85695 | 50 | 7 | 5 | 1 | 201372 |
+| Allied seed13 | defeated 34918 | 0 | 52628 | 68 | 17 | 0 | 1 | 233233 |
+| 4-bot seed1 20000 | all alive | 11/14/10/13 | 34075/38089/37424/33350 | 12/15/19/30 | 4/0/0/2 | - | - | 260138/178213/188498/151399 |
+
+All bot_audit lines zero, all seats stopped=no. Honest leftovers:
+seed13 crisis relocation triggers and MCV arrives but the base
+still dies to the Kirov group; Allied seed13 still loses and
+Allied seed1 ends with 2 buildings; expansion yards>=2 proven on
+seed1 only in this set (MCVs en route in seed3/5/11/ally7).
+Default-off flat120 crossing: arrived/dead/stuck 84/4/112,
+final_hash cd280674714a981d, ironmarshal_sim=0.

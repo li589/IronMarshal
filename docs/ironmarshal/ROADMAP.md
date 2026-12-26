@@ -215,3 +215,10 @@ Potomac 窄桥到达 20→**61**、死亡 6→**0**、最终卡死 74→39、换
   (seed1 economy up, seed7 worse, seed13 better); several
   over-aggressive variants ablated and reverted. See BENCH.md
   combined-arms section and COMBINED-ARMS.md.
+- Bot hardening (2026-12-27): wave discipline/reserve (seed7
+  defeat -> alive), service depot unlocks expansion MCV
+  (seed1 yards=2), crisis destination radius bug fixed
+  (air+ground relocations trigger; survival still open),
+  Americans AMRADR radar + Allied order/GGI/threshold,
+  ops_max 312k-411k -> 175k-350k. See BENCH.md bot-hardening
+  section.
