@@ -495,6 +495,28 @@ impl Simulation {
         }
     }
 
+    /// IronMarshal M4g adaptive grading (opt-in sub-switch,
+    /// sim-bench `--adaptive`): bridge parameters graded by
+    /// deck geometry/bypass/exit space, the density hold
+    /// gate smoothed, and batch-held units suppress re-path
+    /// escalation. Call after the mechanism setters.
+    pub fn set_adaptive(&mut self, adaptive: bool) {
+        if let Some(lock) = &mut self.bridge_lock {
+            lock.set_adaptive(adaptive);
+            // Convoy yielding is faction-gated; adaptive
+            // implies it for the lock. Pricing-field faction
+            // stays explicit (`--faction`): allied-only flow
+            // pricing measured worse on flat enemy crossing
+            // (133 -> 122) and is a semantics choice.
+            if adaptive {
+                lock.set_faction(true);
+            }
+        }
+        if let Some(state) = &mut self.congestion {
+            state.set_adaptive(adaptive);
+        }
+    }
+
     /// Ally two houses both ways (sim-bench allied crossing).
     pub fn ironmarshal_make_allied(
         &mut self,
@@ -551,7 +573,7 @@ impl Simulation {
             return;
         };
         let tick = self.session.tick();
-        let units: Vec<((u16, u16), Option<(u16, u16)>, u64, u32, u8)> = self
+        let units: Vec<((u16, u16), Option<(u16, u16)>, u64, u32, u8, bool)> = self
             .substrate
             .entities
             .iter_with_hot()
@@ -572,6 +594,7 @@ impl Simulation {
                     actor.stable_id(),
                     actor.owner().index(),
                     self.traffic_priority(id, actor, hot),
+                    actor.category() == crate::map::entities::EntityCategory::Unit,
                 )
             })
             .collect();
@@ -788,7 +811,7 @@ impl Simulation {
         if !lock.convoy_on() {
             return;
         }
-        let units: Vec<((u16, u16), Option<(u16, u16)>, u64, u32, u8)> = self
+        let units: Vec<((u16, u16), Option<(u16, u16)>, u64, u32, u8, bool)> = self
             .substrate
             .entities
             .iter_with_hot()
@@ -809,6 +832,7 @@ impl Simulation {
                     actor.stable_id(),
                     actor.owner().index(),
                     self.traffic_priority(id, actor, hot),
+                    actor.category() == crate::map::entities::EntityCategory::Unit,
                 )
             })
             .collect();

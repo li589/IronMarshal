@@ -549,8 +549,29 @@ impl Simulation {
         else {
             return Ok(());
         };
+        // IronMarshal M4g/M4: infantry waiting on the batch
+        // hold or at a locked bridge entrance wait instead of
+        // escalating re-paths (the walk ladder had no cap;
+        // vehicles cap in track_fresh). Explicit destinations
+        // only; no destination, no wait.
         let destination = super::path_batch::code2_ladder_destination(actor)
             .unwrap_or(DriveCoord { x: 0, y: 0, z: 0 });
+        let dest = match actor.navigation.nav_com() {
+            Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) => Some((rx, ry)),
+            _ => None,
+        };
+        let cell = (actor.position.rx(), actor.position.ry());
+        let owner = actor.owner().index();
+        let held = dest.is_some_and(|dest| {
+            self.congestion_state().is_some_and(|state| {
+                state
+                    .field_for(owner)
+                    .is_some_and(|field| field.interface_hold_waiting(cell, dest))
+            })
+        });
+        if held {
+            return Ok(());
+        }
         // A batched re-path waits for the next frame's batch as if the +640
         // timer still ran (`path_batch`, a sim-scale deviation), unless it
         // heads for the Foot's own cell.
@@ -1034,14 +1055,8 @@ mod tests {
 
         assert!(retry.is_none());
         let (walker, hot) = sim.substrate.entities.get_with_hot(id).unwrap();
-        assert_eq!(
-            hot.mission().effective().known(),
-            Some(MissionType::Attack)
-        );
-        assert_eq!(
-            hot.attack_target().target(),
-            Some(TargetKind::Entity(900))
-        );
+        assert_eq!(hot.mission().effective().known(), Some(MissionType::Attack));
+        assert_eq!(hot.attack_target().target(), Some(TargetKind::Entity(900)));
         assert_eq!(
             walker.foot_speed.applied_fraction(),
             crate::util::fixed_math::SIM_ZERO

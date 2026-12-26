@@ -154,3 +154,18 @@ clear 6 是 Potomac 单点调参，过拟合确认；且窄桥定版整体
 (c) convoy 出口面参数按桥长/宽自适应，Hills/amazon 复测；
 (d) 兼容身份（联机同步）、停火与车队所有权语义 Logan 确认
 （同 ROADMAP 清单）。opt-in 实验开关保留现状。
+
+## M4g 复测注记（2026-12-26 夜间，`feature/m4g-adaptive`）
+
+前置 (a)(b)(c) 已按分级设计实现为 opt-in `--adaptive`
+（公式与全表见 BENCH.md M4g 节），关键格复测：Deadman
+友军/敌军 66/68（=关，短桥多绕行整段停用）；400 march
+Death 请求 45,380→10,302（关 7,896，+30%）、Bermuda
+7,776→3,262（关 3,035，+7.5%），2000 Death 请求
+308,171（低于关 388,074）；Hills 友军 convoy 17→59，
+amazon 36→39、Carville 45、Potomac 74、BayOPigs 99；
+flat80/120/160 敌军 131/135/142；density 25/26/27
+曲线 116/135/130（原 106/133/116），clear 5/6/7
+Potomac 友军 74/74/74。默认关四组 hash 逐字一致。
+前置 (d)（兼容身份、停火/车队所有权语义）未变，
+默认开启仍需 Logan 拍板并再跑完整 96 格矩阵。

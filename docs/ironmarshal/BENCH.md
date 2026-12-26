@@ -588,3 +588,72 @@ yielded 状态进存档/哈希。敌我争桥的强过/改道/分兵是战术
 本轮未做战术决策。
 
 多地图验证（2026-12-26，96 格）：见 [VALIDATION-2026-12-26.md](VALIDATION-2026-12-26.md)。
+
+## M4g 规模门控+参数自适应（2026-12-26，`--adaptive`）
+
+`--adaptive` 蕴含全定版组合（yield 0.5、interface period 900
++hold+trip 48+density 26、bridge-lock+holdfire+setback 4
++clear 6+disperse+convoy+priority；锁的 faction 由 adaptive
+打开，定价场 faction 仍需显式 `--faction`——友军限定定价
+flat 敌军 133→122，是语义选择不默认），再按模拟状态分级。
+分级判定只用地图几何+单位计数，确定性全序不变。
+
+分级变量与公式：
+
+| 变量 | 来源 | 分级 |
+|---|---|---|
+| 桥段长/宽 | 段 bounds（轴向/横向） | clear：长≥20 全深、长≥7 半深、否则全深；setback：长≥14 或长≥7 压到 2；convoy 出口面深 clamp(长+6,18,30)、半宽 clamp(宽+4,8,12)、停车横移 clamp(宽+7,11,15)；接近区 clamp(长,10,18)、横向 clamp(宽+4,6,12) |
+| 平行绕行桥 | 中心 Chebyshev ≤64 内其他段数 bypass | 短桥（长≤5）+bypass≥3 整段停用（Deadman 型，锁/setback/clear/停火/疏散/convoy 全停，如 contested）；bypass≥5 clear=0（Carville 型，clear 任何深度灾难） |
+| 出口空间 | 两端出口矩形（深 18、横向 span±8）内可站立格最小值 | <120 时 clear 半深、setback≤2（六图实测 173–299，未触发，公式保留） |
+| 军队规模 | 每 tick 存活机动单位数 | hold 份额：≤240 全开、240–320 线性降到 0、320–900 休眠、900–1400 线性恢复、≥1400 全开（400 march 爆炸、200 crossing 与 2000 march 健康的非单调分级） |
+| 邻域密度 | 5×5 核密度 vs cap | cap 以下 4 点内 hold 份额线性收缩（(cap+1−密度)/5），cap 以上豁免不变（保密度核心释放） |
+| 行程长度 | 搜索 start→goal Manhattan | ≤48 格的短程不做平地 yield 定价（桥面行程归桥锁；全开时 Deadman 友军 66→13），clear 走廊定价仍适用 |
+| 单位类型 | 载具/步兵 | convoy 横移只对载具；段上只有步兵流量时整段停用（步兵共享子格、自行 shuffle；Potomac 友军 E1 锁开 14→停用后 21=关）；步兵等待压制与载具同走 hold 压制（walk ladder 原无 cap） |
+| 保持期重寻路 | hold 等待判定 | 规模 >240 时保持等待者不注册 re-path（车辆/步兵/并行 pass 三处）；小纵队保留 shuffle（flat 敌军压制后变差） |
+
+复测（3600 tick，种子 0x5EED0001，到达/死亡/最终卡死）：
+
+| 场景 | 关 | 验证定版 | `--adaptive` |
+|---|---|---|---|
+| Deadman 友军 | 66/0/34 | convoy 49/0/47 | **66/0/34**（=关） |
+| Deadman 敌军 | 68/2/30 | 窄桥 27/0/67 | **68/2/30**（=关） |
+| Hills 友军 | 4/0/96 | convoy 17/0/69 | **59/0/36** |
+| Hills 敌军 | 80/8/12 | 窄桥 71/0/29 | 75/7/18 |
+| amazon 友军 | 1/0/64 | convoy 36/0/64 | 39/0/61 |
+| amazon 敌军 | 93/3/4 | 窄桥 93/0/7 | 90/5/5 |
+| Carville 友军 | 25/0/65 | convoy 45/0/44 | 45/0/44 |
+| Carville 敌军 | 37/23/40 | 窄桥 30/0/67 | 37/23/40（=关） |
+| BayOPigs 友军 | 3/0/75 | convoy 99/0/1 | 99/0/1 |
+| BayOPigs 敌军 | 95/3/2 | 窄桥 96/0/4 | 92/7/1 |
+| Potomac 友军 | 0/0/79 | convoy 74/0/26 | 74/0/26 |
+| Potomac 敌军 | 20/6/74 | contested 20 | 18/8/68 |
+| Potomac 友军 E1 | 21/0/79 | — | 21/0/79（=关） |
+| Potomac 友军 HARV | — | convoy 90/0/10 | 90/0/10 |
+| flat80/120/160 敌军 | 86/84/79 | 定版 127/133/129 | **131/135/142** |
+| flat80/120/160 友军 | 111/108/111 | 定版 120 | 121/121/121 |
+
+march 请求/展开（关→验证定版→adaptive）：Death 400
+7,896/0.56M → 45,380/4.03M → **10,302/1.10M**（+30%）；
+Bermuda 400 3,035/5.98M → 7,776/24.3M → **3,262/7.33M**
+（+7.5%）；Death 2000 388,074/165M → 449,192/56M →
+**308,171/51.6M**（请求低于关）。
+
+悬崖曲线：density 25/26/27 flat120 adaptive
+116/135/130（验证硬帽 106/133/116）；clear 5/6/7
+Potomac 友军 adaptive 74/74/74（验证敌军窄桥
+37/61/33；adaptive 敌军 contested 停用 clear，
+三档逐项相同 18/8/68）。
+
+默认关四组 hash 逐字一致（flat120 `cd280674714a981d`、
+Potomac `3f9a6226fb213b17`、BayOPigs `e9dac7df8fbd5f9f`、
+Death `2f0564cb3d487924`）。`cargo check -p
+vera20k-sim-pathfinding -p vera20k-core --all-targets` 通过；
+pathfinding 测试 133 passed / 2 ignored（doctest 因 SSH
+会话 rustdoc 软链 WinError 448 未跑，同前）。
+
+遗留：amazon 友军 39 仍低（出口面分级未治，整列卡在
+出口侧）；敌军桥 adaptive≈关是 contested 语义（停火换
+到达的取舍归 Logan）；兼容身份、停火/车队所有权语义
+仍未做，默认开启前置 (d) 不变。分级阈值（240/320/900/
+1400、bypass 3/5、行程 48）由六图+三 flat+march 三档
+标定，换图仍可能漂移，默认开启前需再跑完整矩阵。

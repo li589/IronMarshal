@@ -511,10 +511,7 @@ impl Simulation {
         //4B3376..4B3391: the candidate Cell's bridge bit against OnBridge.
         let bridge_mismatch = (cells.flags(cells.lookup(cell)) & 0x100 != 0) != status.on_bridge();
         let door_closed = actor.door_phase() == crate::sim::door::DoorPhase::ClosedStable;
-        let body_facing_current = self
-            .substrate
-            .entities
-            .body_facing_current_at(slot, frame);
+        let body_facing_current = self.substrate.entities.body_facing_current_at(slot, frame);
         let loc_cell = coord_cell(location);
         let skip_query_mark = loc_cell != cell
             && !rules.ares_form()
@@ -950,12 +947,29 @@ impl Simulation {
         // IronMarshal M4: a unit waiting at a locked bridge entrance
         // must not escalate to an urgency-2 re-path; that pricing
         // routes it around a distant bridge instead of queueing.
+        // IronMarshal M4g: a batch-held unit waits out the
+        // phase instead of re-pathing against the hold; that
+        // re-path flood is what made the 400-unit march
+        // explode (7,896 -> 45,380 requests) while the
+        // crossing the hold exists for stayed healthy.
+        if self.congestion_state().is_some_and(|state| {
+            let dest = match actor.navigation.nav_com() {
+                Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) => Some((rx, ry)),
+                _ => None,
+            };
+            dest.is_some_and(|dest| {
+                state.field_for(actor.owner().index()).is_some_and(|field| {
+                    field.interface_hold_waiting((actor.position.rx(), actor.position.ry()), dest)
+                })
+            })
+        }) {
+            self.substrate.track_first_rejected_tail(id);
+            return Ok(false);
+        }
         let urgency = if urgency > 1
             && self.bridge_lock.as_ref().is_some_and(|lock| {
                 let dest = match actor.navigation.nav_com() {
-                    Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) => {
-                        Some((rx, ry))
-                    }
+                    Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) => Some((rx, ry)),
                     _ => None,
                 };
                 lock.is_waiting((actor.position.rx(), actor.position.ry()), dest)
@@ -1590,9 +1604,7 @@ fn track_fresh_finalize(
         return Ok(false);
     }
     //4B4716..4B473C: a limbo owner: a live owner drops the head again.
-    if alive
-        && let Some(actor) = substrate.entities.get_mut(id)
-    {
+    if alive && let Some(actor) = substrate.entities.get_mut(id) {
         clear_track_head(actor);
     }
     substrate.track_finalize_stop(id)
