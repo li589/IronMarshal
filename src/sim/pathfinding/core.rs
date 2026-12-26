@@ -574,10 +574,24 @@ impl CongestionField {
     /// change moves only a slice of the phase instead of
     /// flipping whole columns.
     fn density_exempts(&self, density: u8) -> bool {
-        let cap = i32::from(self.interface_hold_density);
+        let mut cap = i32::from(self.interface_hold_density);
         let density = i32::from(density);
         if !self.adaptive {
             return density > cap;
+        }
+        // M4j faction density grade: a per-house field stamps
+        // allied density only, roughly half the global packing
+        // the cap was calibrated on, so in a medium army the
+        // exemption almost never fires and the held column
+        // re-paths against the hold (Death march400
+        // adaptive+faction requests 14,938 vs adaptive
+        // 10,302, off 7,896; cap 13 by hand measured 10,987).
+        // Halving the cap in the medium band restores the
+        // exemption share; small crossings (<=240, flat120
+        // faction arrivals 106 measured worse at cap 13) and
+        // mass armies (>900) keep the calibrated cap.
+        if self.faction && (241..=900).contains(&self.unit_count) {
+            cap /= 2;
         }
         if density <= cap - 4 {
             return false;
