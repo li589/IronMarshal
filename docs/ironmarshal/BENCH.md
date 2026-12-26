@@ -1200,3 +1200,50 @@ seed13 存活 spent 80740；Dustbowl13 34303 帧胜损失 49/48；
 （上限 500000）。默认关抽查 flat120 crossing 84/4/112、
 final_hash cd280674714a981d、ironmarshal_sim=0 不变。遗留：
 建筑放置停滞（建筑数 9）、危机转移实局触发验证、盟军经济弱。
+
+## M5f building placement stall fix (2026-12-26)
+
+Root cause (probe logs, amazon seed1): buildings stuck at 9
+(pow/bar/ref/war/rad/def/lab 2/1/2/2/1/0/0), money piling to 12551.
+Placement itself never failed (place ok 8, fail 0, no-candidate 0).
+Defense structures have their own factory queue
+(`Factory_Defense_Ready/Queued/Type`); the bot only polled the
+building queue, so the first ready defense was never placed, its
+queue stayed full, and every later defense queue attempt was refused
+asynchronously (`OrderRefused` cmd 9, reason 6 = QUEUE_FULL) while
+`order()` returned Ok synchronously -- the refusal-streak skip never
+fired and the build order stalled at the defense entry forever.
+
+Fix: poll and place the defense queue; per-entry busy check against
+its own factory queue (defense vs building, incl. low-power and
+surplus paths); lab moved before defense in the build order; queue
+watchdog (same entry queued >=90 frames ago, nothing queued/ready,
+money >=2000: failed attempt, skip entry 1800 frames after 3);
+placement search radius expands with failures; status log now shows
+building breakdown and place ok/fail/no-candidate counters.
+
+Acceptance (sim-bench --bot, 40000 ticks unless noted):
+- amazon seed1 normal: win tick 35441 (baseline 27357), buildings 30
+  (def 8, lab 1), spent 114631 vs 45409, losses 37/51 (baseline
+  44/47), hero sorties triggered. Later win, better exchange.
+- Dustbowl seed7 easy: buildings 25 (def 6, lab 1), spent 78824 vs
+  35946, losses 45/17, AI buildings lost 1 (baseline spent 70710,
+  losses 94/30, AI buildings lost 5) -- exchange much better, fewer
+  AI buildings killed.
+- amazon seed7: alive, buildings 25, spent 111943, losses 62/48,
+  AI buildings lost 9 (baseline spent 74953, losses 85/51, AI bld 13).
+- amazon seed13: alive, buildings 25, spent 111875, losses 72/25,
+  AI buildings lost 3 (baseline spent 80740).
+- Dustbowl seed13 easy: alive (baseline win 34303), buildings 25,
+  spent 71354, losses 33/34, AI buildings lost 12.
+- amazon 4 bot seats 20000: all stopped=no, audit all zero,
+  ops_max <=219742, buildings 18/17/10/14, hero and lure triggered.
+- Default-off flat120 crossing 84/4/112,
+  final_hash cd280674714a981d, ironmarshal_sim=0 unchanged.
+- bot_audit all zero everywhere; ops_max <=219742 of 500000.
+
+Trade-off recorded: unblocking the build order spends far more on
+economy/defense and wins later on amazon seed1 / not at all on
+Dustbowl13 within 40000, with consistently better unit exchange.
+Hero/lure now trigger; kite still gated by unavailable SDK range
+readings.

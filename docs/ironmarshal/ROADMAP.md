@@ -189,3 +189,7 @@ Potomac 窄桥到达 20→**61**、死亡 6→**0**、最终卡死 74→39、换
   （该脚本只接受 build/test/check/clippy/rustc；运行直接执行
   `target/fast/vera20k.exe` 或用普通 `cargo run`）。
 - 同步上游：`git fetch upstream` 后 merge/rebase；上游活跃，动手前先复核切入点。
+
+- M5f (2026-12-26): building placement stall fixed -- defense factory
+  queue polled/placed, lab before defense, queue watchdog. Buildings
+  9 -> 25-30, hero/lure trigger. See BENCH.md M5f section.
