@@ -1319,7 +1319,7 @@ fn vera_room_view() -> SetupView {
         combos: Vec::new(),
         trackbars: Vec::new(),
         checks: [false; 5],
-        session_checks: [false; 5],
+        session_checks: [false; 6],
         room_checks: [false; 10],
         vera_pathfinding: true,
         row_icons: std::array::from_fn(|_| None),

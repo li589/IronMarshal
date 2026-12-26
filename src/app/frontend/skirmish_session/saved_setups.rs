@@ -241,6 +241,10 @@ fn setup_values(setup: &SkirmishSavedSetup) -> Vec<(String, String)> {
             "ExtraUpgradeCrates",
             yes_no(setup.session.extra_upgrade_crates).to_owned(),
         ),
+        (
+            "IronMarshalPathfinding",
+            yes_no(setup.session.ironmarshal_pathfinding).to_owned(),
+        ),
     ] {
         values.push((key.to_owned(), value));
     }
@@ -294,6 +298,8 @@ fn read_setup(section: &IniSection) -> Option<SkirmishSavedSetup> {
             ),
             extra_upgrade_crates: section
                 .read_bool("ExtraUpgradeCrates", session.extra_upgrade_crates),
+            ironmarshal_pathfinding: section
+                .read_bool("IronMarshalPathfinding", session.ironmarshal_pathfinding),
         },
     })
 }
@@ -451,6 +457,7 @@ mod tests {
                     no_harvester_auto_attack: true,
                     upgrade_crate_limit: 8,
                     extra_upgrade_crates: true,
+                    ironmarshal_pathfinding: true,
                 },
             },
         };

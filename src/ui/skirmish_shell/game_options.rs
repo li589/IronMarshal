@@ -68,6 +68,9 @@ pub const UPGRADE_CRATE_LIMIT_OFF: &str = "VERA:UpgradeCrateLimitOff";
 /// VERA's Extra Upgrade Crates (`GameOptions::extra_upgrade_crates`).
 pub const EXTRA_UPGRADE_CRATES_LABEL: &str = "VERA:ExtraUpgradeCrates";
 pub const EXTRA_UPGRADE_CRATES_HELP: &str = "VERA:ExtraUpgradeCratesHelp";
+/// IronMarshal Pathfinding (`GameOptions::ironmarshal_pathfinding`).
+pub const IRONMARSHAL_PATHFINDING_LABEL: &str = "VERA:IronMarshalPathfinding";
+pub const IRONMARSHAL_PATHFINDING_HELP: &str = "VERA:IronMarshalPathfindingHelp";
 /// Extra pinnable gameplay switches from the Play Profile catalog.
 pub const BUILDING_PRODUCTION_QUEUE_LABEL: &str = "VERA:BuildingProductionQueue";
 pub const BUILDING_PRODUCTION_QUEUE_HELP: &str = "VERA:BuildingProductionQueueHelp";
@@ -210,6 +213,9 @@ impl MatchRules {
                 Some(&mut self.session.no_harvester_auto_attack)
             }
             GameOptionsControl::ExtraUpgradeCrates => Some(&mut self.session.extra_upgrade_crates),
+            GameOptionsControl::IronMarshalPathfinding => {
+                Some(&mut self.session.ironmarshal_pathfinding)
+            }
             GameOptionsControl::TerrainDeformation => Some(&mut self.terrain_deformation),
             GameOptionsControl::FixOriginalBugs => Some(&mut self.fix_original_bugs),
             GameOptionsControl::UnitRebalance => Some(&mut self.unit_rebalance),
@@ -277,6 +283,7 @@ pub enum GameOptionsControl {
     TerrainDeformation,
     SkirmishCheats,
     ExtraUpgradeCrates,
+    IronMarshalPathfinding,
     /// Button on the dedicated Superweapons page that resets per-weapon overrides.
     SuperweaponsReset,
     FixOriginalBugs,
@@ -292,7 +299,7 @@ pub enum GameOptionsControl {
 }
 
 /// Every control in paint order.
-const CONTROLS: [GameOptionsControl; 21] = [
+const CONTROLS: [GameOptionsControl; 22] = [
     GameOptionsControl::Slider(GameOptionsSlider::SuperweaponLimit),
     GameOptionsControl::Slider(GameOptionsSlider::TechLevel),
     GameOptionsControl::Slider(GameOptionsSlider::UpgradeCrateLimit),
@@ -305,6 +312,7 @@ const CONTROLS: [GameOptionsControl; 21] = [
     GameOptionsControl::TerrainDeformation,
     GameOptionsControl::SkirmishCheats,
     GameOptionsControl::ExtraUpgradeCrates,
+    GameOptionsControl::IronMarshalPathfinding,
     GameOptionsControl::FixOriginalBugs,
     GameOptionsControl::Pathfinding,
     GameOptionsControl::UnitRebalance,
@@ -348,6 +356,7 @@ impl GameOptionsControl {
             SkirmishControlKey::TerrainDeformation => Self::TerrainDeformation,
             SkirmishControlKey::SkirmishCheats => Self::SkirmishCheats,
             SkirmishControlKey::ExtraUpgradeCrates => Self::ExtraUpgradeCrates,
+            SkirmishControlKey::IronMarshalPathfinding => Self::IronMarshalPathfinding,
             SkirmishControlKey::FixOriginalBugs => Self::FixOriginalBugs,
             SkirmishControlKey::UnitRebalance => Self::UnitRebalance,
             SkirmishControlKey::Pathfinding => Self::Pathfinding,
@@ -372,6 +381,7 @@ impl GameOptionsControl {
             Self::Slider(GameOptionsSlider::UpgradeCrateLimit) => 14,
             Self::Slider(GameOptionsSlider::ProductionQueueLimit) => 28,
             Self::ExtraUpgradeCrates => 15,
+            Self::IronMarshalPathfinding => 17,
             Self::FixOriginalBugs => 16,
             Self::Pathfinding => 18,
             Self::BuildingProductionQueue => 20,
@@ -413,7 +423,7 @@ impl GameOptionsControl {
     ];
 
     /// Every checkbox control Skirmish Game Options can display across pages.
-    pub const ALL_CHECKBOXES: [Self; 13] = [
+    pub const ALL_CHECKBOXES: [Self; 14] = [
         Self::Bases,
         Self::FogOfWar,
         Self::MultiEngineer,
@@ -427,6 +437,7 @@ impl GameOptionsControl {
         Self::UnitRebalance,
         Self::BuildingProductionQueue,
         Self::AutoRepair,
+        Self::IronMarshalPathfinding,
     ];
 
     /// The control's caption.
@@ -446,6 +457,7 @@ impl GameOptionsControl {
             Self::TerrainDeformation => TERRAIN_DEFORMATION_LABEL,
             Self::SkirmishCheats => SKIRMISH_CHEATS_LABEL,
             Self::ExtraUpgradeCrates => EXTRA_UPGRADE_CRATES_LABEL,
+            Self::IronMarshalPathfinding => IRONMARSHAL_PATHFINDING_LABEL,
             Self::SuperweaponsReset => superweapons::RESET_LABEL,
             Self::FixOriginalBugs => FIX_ORIGINAL_BUGS_LABEL,
             Self::UnitRebalance => UNIT_REBALANCE_LABEL,
@@ -475,6 +487,7 @@ impl GameOptionsControl {
             Self::TerrainDeformation => TERRAIN_DEFORMATION_HELP,
             Self::SkirmishCheats => SKIRMISH_CHEATS_HELP,
             Self::ExtraUpgradeCrates => EXTRA_UPGRADE_CRATES_HELP,
+            Self::IronMarshalPathfinding => IRONMARSHAL_PATHFINDING_HELP,
             Self::SuperweaponsReset => superweapons::HELP,
             Self::FixOriginalBugs => FIX_ORIGINAL_BUGS_HELP,
             Self::UnitRebalance => UNIT_REBALANCE_HELP,

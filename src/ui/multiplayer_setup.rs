@@ -641,15 +641,18 @@ pub const FOG_OF_WAR: u16 = 0x599;
 pub const MULTI_ENGINEER: u16 = 0x551;
 pub const HARVESTER_TRUCE: u16 = 0x596;
 pub const NO_HARVESTER_AUTO_ATTACK: u16 = 0x7F11;
-pub const SESSION_CHECKBOXES: [u16; 5] = [
+/// IronMarshal Pathfinding, under No Harvester Auto-Attack.
+pub const IRONMARSHAL_PATHFINDING: u16 = 0x7F21;
+pub const SESSION_CHECKBOXES: [u16; 6] = [
     BASES,
     FOG_OF_WAR,
     MULTI_ENGINEER,
     HARVESTER_TRUCE,
     NO_HARVESTER_AUTO_ATTACK,
+    IRONMARSHAL_PATHFINDING,
 ];
 /// Their labels in VERA's language files, as Skirmish's Game Options has them.
-pub const SESSION_CHECKBOX_LABELS: [&str; 5] = {
+pub const SESSION_CHECKBOX_LABELS: [&str; 6] = {
     use crate::ui::skirmish_shell::game_options as labels;
     [
         labels::BASES_LABEL,
@@ -657,6 +660,7 @@ pub const SESSION_CHECKBOX_LABELS: [&str; 5] = {
         labels::MULTI_ENGINEER_LABEL,
         labels::HARVESTER_TRUCE_LABEL,
         labels::NO_HARVESTER_AUTO_ATTACK_LABEL,
+        labels::IRONMARSHAL_PATHFINDING_LABEL,
     ]
 };
 pub const ROOM_CHECKBOXES: [u16; 10] = [
@@ -1256,7 +1260,7 @@ pub struct SetupView {
     pub trackbars: Vec<SetupTrackbar>,
     pub checks: [bool; 5],
     /// [`SESSION_CHECKBOXES`]' states.
-    pub session_checks: [bool; 5],
+    pub session_checks: [bool; 6],
     /// [`ROOM_CHECKBOXES`]' states.
     pub room_checks: [bool; 10],
     pub vera_pathfinding: bool,
@@ -1780,7 +1784,7 @@ pub struct MultiplayerSetupLayout {
     /// the trackbars of [`OPTION_TRACKBARS`] and [`Self::option_labels`].
     pub checkboxes: [RectPx; 5],
     /// [`SESSION_CHECKBOXES`], on Game Options' first page.
-    pub session_checkboxes: [RectPx; 5],
+    pub session_checkboxes: [RectPx; 6],
     /// [`ROOM_CHECKBOXES`], on Game Options' second page.
     pub room_checkboxes: [RectPx; 10],
     /// [`TECH_LEVEL`]'s label, on Game Options' first page.
@@ -1902,7 +1906,7 @@ impl MultiplayerSetupLayout {
             chat: at(CHAT),
             chat_log: at(CHAT_LOG),
             checkboxes: CHECKBOXES.map(at),
-            session_checkboxes: [RectPx::new(0, 0, 0, 0); 5],
+            session_checkboxes: [RectPx::new(0, 0, 0, 0); 6],
             room_checkboxes: [RectPx::new(0, 0, 0, 0); 10],
             tech_level_label: RectPx::new(0, 0, 0, 0),
             superweapon_limit_label: RectPx::new(0, 0, 0, 0),
@@ -2106,8 +2110,9 @@ impl MultiplayerSetupLayout {
         self.superweapon_limit_label = scale.scale_rect(form_row(0).0);
         // Two columns of checkboxes on each page, the left one over the art.
         // The first page has the native five, then beside them the four
-        // C2 keeps hidden, Bases next to Short Game, which it ties to it, and
-        // VERA's No Harvester Auto-Attack under Harvester Truce.
+        // C2 keeps hidden, Bases next to Short Game, which it ties to it,
+        // VERA's No Harvester Auto-Attack under Harvester Truce, and
+        // IronMarshal Pathfinding under that, beside VERA Pathfinding.
         let column = |left: bool, top: i32, index: i32| {
             let y = top + 22 * index;
             if left {

@@ -486,6 +486,8 @@ fn read_session_options_from_section(
     );
     session.extra_upgrade_crates =
         section.read_bool("ExtraUpgradeCrates", session.extra_upgrade_crates);
+    session.ironmarshal_pathfinding =
+        section.read_bool("IronMarshalPathfinding", session.ironmarshal_pathfinding);
 }
 
 /// Read the player's currently persisted Skirmish Game Options (`[Last Setup]`
@@ -590,6 +592,7 @@ pub struct ReconciledSkirmishPatch {
     pub no_harvester_auto_attack: Option<bool>,
     pub upgrade_crate_limit: Option<u16>,
     pub extra_upgrade_crates: Option<bool>,
+    pub ironmarshal_pathfinding: Option<bool>,
 }
 
 impl ReconciledSkirmishPatch {
@@ -616,6 +619,9 @@ impl ReconciledSkirmishPatch {
             extra_upgrade_crates: keys
                 .contains("ExtraUpgradeCrates")
                 .then_some(session.extra_upgrade_crates),
+            ironmarshal_pathfinding: keys
+                .contains("IronMarshalPathfinding")
+                .then_some(session.ironmarshal_pathfinding),
         }
     }
 
@@ -629,6 +635,7 @@ impl ReconciledSkirmishPatch {
             && self.no_harvester_auto_attack.is_none()
             && self.upgrade_crate_limit.is_none()
             && self.extra_upgrade_crates.is_none()
+            && self.ironmarshal_pathfinding.is_none()
     }
 
     pub fn clears_short_game(&self) -> bool {
@@ -668,6 +675,9 @@ impl ReconciledSkirmishPatch {
         if let Some(v) = self.extra_upgrade_crates {
             session.extra_upgrade_crates = v;
         }
+        if let Some(v) = self.ironmarshal_pathfinding {
+            session.ironmarshal_pathfinding = v;
+        }
     }
 
     /// Update only the touched `[Skirmish]` keys in `VERA.INI` bytes, leaving
@@ -706,6 +716,9 @@ impl ReconciledSkirmishPatch {
         }
         if let Some(v) = self.extra_upgrade_crates {
             pairs.push(("ExtraUpgradeCrates", yes_no(v)));
+        }
+        if let Some(v) = self.ironmarshal_pathfinding {
+            pairs.push(("IronMarshalPathfinding", yes_no(v)));
         }
         set_ini_values(content, SKIRMISH_SECTION, &pairs)
     }
@@ -1959,6 +1972,7 @@ fn is_skirmish_session_key(key: &str) -> bool {
         "TechLevel"
             | "UpgradeCrateLimit"
             | "ExtraUpgradeCrates"
+            | "IronMarshalPathfinding"
             | "Bases"
             | "FogOfWar"
             | "MultiEngineer"
@@ -1994,6 +2008,10 @@ fn apply_skirmish_session_to_ini_with_short_game(
         ),
         ("UpgradeCrateLimit", crate_limit.as_str()),
         ("ExtraUpgradeCrates", yes_no(skirmish.extra_upgrade_crates)),
+        (
+            "IronMarshalPathfinding",
+            yes_no(skirmish.ironmarshal_pathfinding),
+        ),
     ];
     if !skirmish.bases {
         pairs.push(("ShortGame", "no"));
@@ -2015,6 +2033,7 @@ pub fn read_live_setting(
         "TechLevel" => SettingValue::Int(skirmish.tech_level.clamp(1, 10)),
         "UpgradeCrateLimit" => SettingValue::Int(i32::from(skirmish.upgrade_crate_limit)),
         "ExtraUpgradeCrates" => SettingValue::Bool(skirmish.extra_upgrade_crates),
+        "IronMarshalPathfinding" => SettingValue::Bool(skirmish.ironmarshal_pathfinding),
         "TerrainDeformation" => SettingValue::Bool(options.terrain_deformation()),
         "FixOriginalBugs" => SettingValue::Bool(options.fix_original_bugs()),
         "UnitRebalance" => SettingValue::Bool(options.unit_rebalance()),
@@ -2109,6 +2128,11 @@ pub fn write_live_setting(
         "ExtraUpgradeCrates" => {
             if let Some(on) = value.as_bool() {
                 skirmish.extra_upgrade_crates = on;
+            }
+        }
+        "IronMarshalPathfinding" => {
+            if let Some(on) = value.as_bool() {
+                skirmish.ironmarshal_pathfinding = on;
             }
         }
         "TerrainDeformation" => {

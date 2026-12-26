@@ -585,6 +585,13 @@ pub struct SkirmishLaunchOptions {
     /// Left out while off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub extra_upgrade_crates: bool,
+    /// IronMarshal Pathfinding ([`GameOptions::ironmarshal_pathfinding`]):
+    /// the host's room switch, or the skirmish page's. Left out while
+    /// off, so a room without it sends the options it sent before the
+    /// option; a game or lobby from before it cannot read options that
+    /// carry it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ironmarshal_pathfinding: bool,
     pub ally_change_allowed: bool,
     /// VERA's room bans. Left out when empty, so a room without bans sends
     /// the same options as before them.
@@ -829,6 +836,7 @@ impl Default for SkirmishLaunchOptions {
             no_harvester_auto_attack: defaults.no_harvester_auto_attack,
             upgrade_crate_limit: defaults.upgrade_crate_limit,
             extra_upgrade_crates: defaults.extra_upgrade_crates,
+            ironmarshal_pathfinding: defaults.ironmarshal_pathfinding,
             ally_change_allowed: defaults.ally_change_allowed,
             bans: RoomBans::default(),
             teams: None,
@@ -870,6 +878,7 @@ impl SkirmishLaunchOptions {
             no_harvester_auto_attack: options.no_harvester_auto_attack,
             upgrade_crate_limit: options.upgrade_crate_limit,
             extra_upgrade_crates: options.extra_upgrade_crates,
+            ironmarshal_pathfinding: options.ironmarshal_pathfinding,
             ally_change_allowed: options.ally_change_allowed,
             bans: options.bans,
             teams: None,
@@ -920,6 +929,7 @@ impl SkirmishLaunchOptions {
             no_harvester_auto_attack: self.no_harvester_auto_attack,
             upgrade_crate_limit: self.upgrade_crate_limit,
             extra_upgrade_crates: self.extra_upgrade_crates,
+            ironmarshal_pathfinding: self.ironmarshal_pathfinding,
             ally_change_allowed: self.ally_change_allowed,
             bans: self.bans,
             starting_credits: self.starting_credits,
@@ -962,6 +972,8 @@ pub struct SessionOptions {
     pub upgrade_crate_limit: u16,
     /// VERA's Extra Upgrade Crates ([`GameOptions::extra_upgrade_crates`]).
     pub extra_upgrade_crates: bool,
+    /// IronMarshal Pathfinding ([`GameOptions::ironmarshal_pathfinding`]).
+    pub ironmarshal_pathfinding: bool,
 }
 
 /// C2's Short Game click (`Dialog0xC2__DlgProc`, `0x0078FB8D..0x0078FBB0`):
@@ -1025,6 +1037,7 @@ impl SkirmishLaunchOptions {
             no_harvester_auto_attack: self.no_harvester_auto_attack,
             upgrade_crate_limit: self.upgrade_crate_limit,
             extra_upgrade_crates: self.extra_upgrade_crates,
+            ironmarshal_pathfinding: self.ironmarshal_pathfinding,
         }
     }
 
@@ -1037,6 +1050,7 @@ impl SkirmishLaunchOptions {
         self.no_harvester_auto_attack = session.no_harvester_auto_attack;
         self.upgrade_crate_limit = session.upgrade_crate_limit;
         self.extra_upgrade_crates = session.extra_upgrade_crates;
+        self.ironmarshal_pathfinding = session.ironmarshal_pathfinding;
     }
 }
 

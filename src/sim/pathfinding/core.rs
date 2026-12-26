@@ -1359,6 +1359,45 @@ impl Default for IronMarshalConfig {
 }
 
 impl IronMarshalConfig {
+    /// The validated in-game preset: sim-bench `--adaptive --faction`
+    /// (yield 0.5, scoped interface hold, bridge lock with hold-fire,
+    /// setback, exit clear, disperse, convoy and priority, adaptive
+    /// grading, and faction-aware pricing). The in-game IronMarshal
+    /// Pathfinding switch plays exactly this; internal parameters are
+    /// not exposed to players.
+    pub fn adaptive_faction_preset() -> Self {
+        Self {
+            yield_beta_quarters: Some(2),
+            clear_beta_quarters: Some(8),
+            interface_period: Some(900),
+            interface_hold: true,
+            interface_hold_trip: 48,
+            interface_hold_density: 26,
+            pricing_faction: true,
+            pricing_adaptive: true,
+            bridge_lock_t_max: Some(1200),
+            bridge_hold_fire: true,
+            bridge_setback: 4,
+            bridge_clear: 6,
+            bridge_disperse: true,
+            bridge_faction: true,
+            bridge_convoy: true,
+            bridge_priority: true,
+            bridge_adaptive: true,
+            ..Self::default()
+        }
+    }
+
+    /// The fingerprint the in-game switch contributes: the preset's
+    /// while on, 0 (upstream identity) while off.
+    pub fn fingerprint_for_switch(on: bool) -> u64 {
+        if on {
+            Self::adaptive_faction_preset().fingerprint()
+        } else {
+            0
+        }
+    }
+
     /// Whether every mechanism is off: upstream behaviour, upstream
     /// identity.
     pub fn is_default(&self) -> bool {

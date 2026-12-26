@@ -707,6 +707,9 @@ fn toggle(
         NO_HARVESTER_AUTO_ATTACK => {
             options.no_harvester_auto_attack = !options.no_harvester_auto_attack
         }
+        crate::ui::multiplayer_setup::IRONMARSHAL_PATHFINDING => {
+            options.ironmarshal_pathfinding = !options.ironmarshal_pathfinding
+        }
         FOG_OF_WAR => options.fog_of_war = !options.fog_of_war,
         0x3E8 => options.mcv_redeploy = !options.mcv_redeploy,
         0x54D => options.crates = !options.crates,

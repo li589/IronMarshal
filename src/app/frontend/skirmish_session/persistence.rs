@@ -207,6 +207,10 @@ impl MultiplayerSetupSnapshot {
                         "ExtraUpgradeCrates",
                         yes_no(session.extra_upgrade_crates).to_string(),
                     ),
+                    (
+                        "IronMarshalPathfinding",
+                        yes_no(session.ironmarshal_pathfinding).to_string(),
+                    ),
                 ]
                 .map(|(key, value)| (key.to_string(), value)),
             );
@@ -215,7 +219,7 @@ impl MultiplayerSetupSnapshot {
     }
 
     /// Apply this snapshot to raw `VERA.INI` bytes without rewriting any
-    /// unrelated byte. All seventeen keys, and Skirmish's eight VERA keys
+    /// unrelated byte. All seventeen keys, and Skirmish's nine VERA keys
     /// after them, are composed into one output buffer.
     pub fn update_ini_bytes(&self, content: &[u8]) -> Vec<u8> {
         let updates = self.ini_updates();
@@ -275,6 +279,8 @@ pub fn read_setup_snapshot(
         );
         session.extra_upgrade_crates =
             section.read_bool("ExtraUpgradeCrates", session.extra_upgrade_crates);
+        session.ironmarshal_pathfinding =
+            section.read_bool("IronMarshalPathfinding", session.ironmarshal_pathfinding);
     }
     Ok(snapshot)
 }
@@ -484,7 +490,7 @@ BuildOffAlly=yes\r\nMCVRepacks=yes\r\nCratesAppear=yes\r\nSlot01=6,8,1\r\n\
 Slot02=1,-2,-2\r\nSlot03=1,-2,-2\r\nSlot04=1,-2,-2\r\n\
 Slot05=1,-2,-2\r\nSlot06=1,-2,-2\r\nSlot07=1,-2,-2\r\n\
 TechLevel=10\r\nBases=yes\r\nFogOfWar=no\r\nMultiEngineer=no\r\nHarvesterTruce=no\r\n\
-NoHarvesterAutoAttack=no\r\nUpgradeCrateLimit=0\r\nExtraUpgradeCrates=no\r\n";
+NoHarvesterAutoAttack=no\r\nUpgradeCrateLimit=0\r\nExtraUpgradeCrates=no\r\nIronMarshalPathfinding=no\r\n";
         assert_eq!(output, expected);
     }
 

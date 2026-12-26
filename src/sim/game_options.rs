@@ -81,6 +81,13 @@ pub struct GameOptions {
     /// [`ScenarioSession::extra_upgrade_crates`](crate::sim::scenario_session::ScenarioSession::extra_upgrade_crates).
     #[serde(default)]
     pub extra_upgrade_crates: bool,
+    /// IronMarshal Pathfinding, an option gamemd never had: the
+    /// validated congestion mechanisms (sim-bench
+    /// `--adaptive --faction`) for this match. Off is upstream
+    /// behaviour and identity; on applies
+    /// `IronMarshalConfig::adaptive_faction_preset` at launch.
+    #[serde(default)]
+    pub ironmarshal_pathfinding: bool,
     /// Alliances can be changed mid-game. Rules+0x14BB (YR addition). VERA's
     /// room sets it per match with its In-game Allying checkbox.
     pub ally_change_allowed: bool,
@@ -140,6 +147,7 @@ impl Default for GameOptions {
             no_harvester_auto_attack: false,
             upgrade_crate_limit: 0,
             extra_upgrade_crates: false,
+            ironmarshal_pathfinding: false,
             ally_change_allowed: true,
             bans: RoomBans::default(),
             starting_credits: 10000,

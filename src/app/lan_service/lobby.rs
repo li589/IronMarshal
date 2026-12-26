@@ -9,7 +9,10 @@ use crate::net::lan_messages::{
     LanAcceptance, LanJoinRequest, LanMessage, LanSessionProof, SessionScope,
 };
 
-use super::{LanService, PeerAdmission, compatibility, direct, local_name_or};
+use super::{
+    LanService, PeerAdmission, compatibility, compatibility_for_switch, direct,
+    ironmarshal_join_mismatch, local_name_or,
+};
 
 /// The chat packet `0x005DE360` sends to every other node. The lobby
 /// (`0x005DDEB9`) and both setup rooms (host `0x005DE800`, guest `0x005E1FD5`)
@@ -127,6 +130,14 @@ pub fn join_denial(
     } else if request.compatibility.field_0x4f != crate::ui::wol_lobby::EX_INFO_VERSION as u32
         || (session.campaign_room().is_some()
             && Some(request.compatibility) != compatibility(process_assets))
+        || ironmarshal_join_mismatch(
+            request.compatibility,
+            compatibility_for_switch(process_assets, false),
+            compatibility_for_switch(process_assets, true),
+            session
+                .network_setup()
+                .is_some_and(|launch| launch.options.ironmarshal_pathfinding),
+        )
     {
         Some(6)
     } else if request.version.maximum < crate::net::lan_messages::LanVersionInterval::RETAIL.minimum

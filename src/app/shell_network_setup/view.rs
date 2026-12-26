@@ -1309,6 +1309,7 @@ pub fn view(
             options.multi_engineer,
             options.harvester_truce,
             options.no_harvester_auto_attack,
+            options.ironmarshal_pathfinding,
         ],
         vera_pathfinding: !options.host_rules.retail_pathfinding,
         room_checks: [
