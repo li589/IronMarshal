@@ -17,6 +17,15 @@ use super::{BuildCategory, DOCK_CONTACT_LIMIT, FactoryType, HouseMasks, Infantry
 use super::{InfantryInfiltration, InfantryPips, ObjectCategory, ObjectType, PipScale};
 
 impl ObjectType {
+    /// A storage building has capacity but no production or field pump.
+    pub fn is_fuel_reserve(&self) -> bool {
+        self.category == ObjectCategory::Building
+            && self.fuel_cargo > 0
+            && self.fuel_production == 0
+            && self.fuel_radius == 0
+            && !self.fuel_well
+    }
+
     /// Phobos per-type targeting cadence for `kind` and the owner's side, or
     /// `None` when the type leaves the key unset and inherits `[General]`.
     #[inline]
@@ -2598,6 +2607,17 @@ impl ObjectType {
             return considered_vehicle;
         }
         self.undeploys_into.is_some() && self.foundation.dimensions() == (1, 1)
+    }
+
+    /// Mobile search arrays steer their own unarmed turret. Only vehicles
+    /// that opt into a directional sector use the separate selection group.
+    pub fn is_directional_radar(&self) -> bool {
+        self.category == ObjectCategory::Vehicle
+            && self.radar
+            && self.radar_arc < 360
+            && self.has_turret
+            && !self.turret_spins
+            && self.weapon_list.iter().all(Option::is_none)
     }
 
     /// BuildingType::ReadINI at 0x0046108A negates a negative `Power=`
