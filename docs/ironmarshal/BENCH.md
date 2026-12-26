@@ -1007,3 +1007,26 @@ snapshot history 布局测试通过；游戏本体 fast 构建
 BayOPigs `e9dac7df8fbd5f9f`、Death `2f0564cb3d487924`，
 请求 388074/延后 280617，`ironmarshal_sim=0`）。默认仍关，
 默认开启只剩 Logan 拍默认组合与范围。
+
+## M5a ai-bot 骨架（2026-12-26）
+
+`bots/ironmarshal-bot/`：Rust Wasm 座位 bot（SDK git 依赖锁定
+rev 6cba7d87，开发机新装 wasm32-unknown-unknown target）。
+`src/decision.rs` 纯决策核心（HFSM develop/attack/defend、
+不屯兵硬规则、建造序/效用评分，整数确定性）+ `src/lib.rs`
+SDK 适配层。建造序电/兵营/矿/重工/雷达/二矿/实验室/防御，
+矿车 2/矿场，进攻阈值 18、预留 25%、冷却 900 帧，战斗生产
+上限 24 停产。公平自限只读 Visible，bot_audit 全零。盟/苏/尤
+三阵营（尤里 MCV 名不符时 deploy 兜底逐载具试展开）。
+
+sim-bench --bot 验收（watchers 1，40000 tick）：amazon seed1
+normal 未分胜负存活（spent 39952，AI spent 71184，bot 建筑
+损失 2/AI 0，ops_max 21088/500000，stopped=no，audit 全零）；
+Dustbowl seed7 easy 存活（spent 32773 vs AI 37117，AI 建筑
+损失 2）；amazon 4 bot 座位 20000 tick 全 stopped=no、audit
+全零（尤里座 spent 40113 并击毁一盟军 bot）。15v15 场景
+sim-bench 地图电脑数上限（amazon 至多 4）无法复现，以 4 bot
+座位替代。强度仍弱于游戏 AI（经济节奏与波次质量），M5b
+经济深化/M5c 微操跟进。默认关抽查 flat120 84/4/112
+hash cd280674714a981d、Death 请求 388074 hash
+2f0564cb3d487924 不变；cargo check pathfinding+core 通过。

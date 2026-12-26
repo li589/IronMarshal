@@ -1,0 +1,22 @@
+[package]
+name = "ironmarshal-bot"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "IronMarshal Bot: Wasm seat bot with strategic/economy decision skeleton (M5a)"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+# Pinned SDK revision (YuriPlanet/wasm-sdk); bump deliberately on upstream sync.
+vera20k-sdk = { git = "https://github.com/YuriPlanet/wasm-sdk.git", rev = "6cba7d879a568a2c8194f9d3b35015dee6dc797a" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true
+
+[workspace]
