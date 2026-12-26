@@ -1030,3 +1030,27 @@ sim-bench 地图电脑数上限（amazon 至多 4）无法复现，以 4 bot
 经济深化/M5c 微操跟进。默认关抽查 flat120 84/4/112
 hash cd280674714a981d、Death 请求 388074 hash
 2f0564cb3d487924 不变；cargo check pathfinding+core 通过。
+
+## M5b 经济深化（2026-12-26）
+
+bot 经济/构成强化：矿车 3/矿场（上限 12）、建造序扩至
+三矿/三重工/双兵营/四矿（余钱 surplus 转建筑）、生产队列
+加深至 5 且 train 每访执行（队列不空转）、矿场贴最近已见
+矿石放置（扩张效用）、闲置矿车回矿、矿车受威胁派 4 单位
+护卫、按可见敌构成补防空（HTK/FV/YGAT）与步兵上限浮动、
+进攻阈值随钱/矿场数浮动（18 起、冷却 1200 帧）、不屯兵
+上限 36。公平自限仍只读 Visible/seen_by。
+
+验收（sim-bench --bot，同 M5a 场景）：amazon seed1 normal
+**bot 获胜**（tick 39305 AI 被击败；spent 77323 vs AI 62200，
+M5a 为 39952 vs 71184 未分胜负；单位损失 97/64、建筑损失
+1/27，ops_max 67651，audit 全零）；Dustbowl seed7 easy
+spent 71542 vs 35441（M5a 32773 vs 37117），AI 建筑损失 6
+（M5a 2），bot 建筑损失 0，ops_max 57201；amazon 4 bot 座位
+20000 tick 全 stopped=no、audit 全零、ops_max ≤70229。
+调参教训：建筑预留金（money<3500 暂停战斗生产）会饿死军队
+被 AI 推平，已回退；队列计数须区分矿车与战斗单位，否则
+矿车被战斗队列挤掉。默认关抽查 flat120 84/4/112 hash
+cd280674714a981d 不变。遗留 M5c 战术微操（编组/集火/残血
+后撤）、M5d 危机/ETA；建筑数仍停在 9（建造序后段推进慢，
+放置/前置待查）。

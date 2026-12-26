@@ -1,6 +1,6 @@
-# IronMarshal Bot (M5a)
+# IronMarshal Bot (M5b)
 
-Wasm seat bot for VERA20K: economy + strategic skeleton. Decision
+Wasm seat bot for VERA20K: economy + strategic layers (M5b economy deepening). Decision
 design: `docs/ironmarshal/AI-DESIGN.md`; route decision:
 `docs/ironmarshal/AI-BOT-ROUTE.md`.
 
@@ -10,11 +10,14 @@ design: `docs/ironmarshal/AI-DESIGN.md`; route decision:
 - `src/lib.rs` — observation/order adapter over `vera20k-sdk`
   (pinned git revision in `Cargo.toml`).
 
-Behavior (M5a): deploy MCV; build order power → barracks → refinery →
-war factory → radar/airforce → second refinery → lab → more power;
-maintain harvesters (2 per refinery); combat production stops at the
-anti-hoard cap; attack waves at the threshold with a home reserve;
-defend mode when visible enemy combat units approach the base.
+Behavior (M5b): deploy MCV; extended build order to three refineries /
+three war factories with surplus-money conversion; harvesters 3 per
+refinery, refineries placed by seen ore, idle harvesters sent back to
+ore and threatened harvesters guarded; deep production queues trained
+every visit; counter-composition from visible enemy counts (anti-air,
+infantry cap); attack threshold scales with money/refineries, combat
+production stops at the anti-hoard cap; defend mode when visible enemy
+combat units approach the base.
 Fair play: enemy information only via `Visible`; no cheat orders
 (`bot_audit` stays zero). Allied/Soviet/Yuri.
 

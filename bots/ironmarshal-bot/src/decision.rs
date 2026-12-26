@@ -12,21 +12,23 @@
 
 // ---------------------------------------------------------------- Weights
 
-/// Combat units that trigger an attack wave.
+/// Base combat units that trigger an attack wave. The effective
+/// threshold grows with the economy (see `attack_threshold`) so a rich
+/// bot sends bigger waves instead of dribbling units out.
 pub const ATTACK_THRESHOLD: i64 = 18;
 /// Hard anti-hoard cap: at this many combat units the bot stops queueing
 /// more combat units and must spend the army on an attack instead.
-pub const HOARD_CAP: i64 = 24;
+pub const HOARD_CAP: i64 = 36;
 /// Minimum frames between attack waves (15 frames = 1 game second).
-pub const WAVE_COOLDOWN: i64 = 900;
+pub const WAVE_COOLDOWN: i64 = 1200;
 /// Share of the army kept home as reserve during an attack wave, in
 /// percent. The reserve is released when defending.
 pub const RESERVE_PERCENT: i64 = 25;
 /// Visible enemy combat units near the base that force Defend mode.
 pub const THREAT_UNITS: i64 = 4;
 /// Harvesters wanted per refinery, and the absolute cap.
-pub const HARVESTERS_PER_REFINERY: i64 = 2;
-pub const HARVESTER_CAP: i64 = 6;
+pub const HARVESTERS_PER_REFINERY: i64 = 3;
+pub const HARVESTER_CAP: i64 = 12;
 /// Infantry kept in stock; beyond this the barracks idles so money goes
 /// to vehicles and buildings.
 pub const INFANTRY_CAP: i64 = 10;
@@ -71,21 +73,29 @@ impl Mode {
 
 /// One strategic evaluation. `threat` is the count of visible enemy
 /// combat units near the base; `wave_due` says the cooldown has elapsed.
-pub fn next_mode(current: Mode, army: i64, threat: i64, wave_due: bool) -> Mode {
+/// Effective attack threshold: richer economy, bigger waves, capped so
+/// the anti-hoard rule still bites.
+pub fn attack_threshold(money: i64, refineries: i64) -> i64 {
+    let rich = (money / 4000).clamp(0, 6);
+    let grown = ((refineries - 1).max(0) * 2).min(6);
+    (ATTACK_THRESHOLD + rich + grown).min(HOARD_CAP - 4)
+}
+
+pub fn next_mode(current: Mode, army: i64, threat: i64, wave_due: bool, threshold: i64) -> Mode {
     if threat >= THREAT_UNITS {
         return Mode::Defend;
     }
     match current {
         Mode::Defend => {
             // Threat cleared: fall back to whichever fits the army size.
-            if army >= ATTACK_THRESHOLD && wave_due {
+            if army >= threshold && wave_due {
                 Mode::Attack
             } else {
                 Mode::Develop
             }
         }
         Mode::Develop => {
-            if army >= ATTACK_THRESHOLD && wave_due {
+            if army >= threshold && wave_due {
                 Mode::Attack
             } else {
                 Mode::Develop
@@ -95,7 +105,7 @@ pub fn next_mode(current: Mode, army: i64, threat: i64, wave_due: bool) -> Mode 
             // Stay in Attack until the wave has actually been spent
             // (army back below the threshold); the adapter leaves Attack
             // by reporting the smaller army on the next evaluation.
-            if army >= ATTACK_THRESHOLD {
+            if army >= threshold {
                 Mode::Attack
             } else {
                 Mode::Develop
@@ -105,8 +115,8 @@ pub fn next_mode(current: Mode, army: i64, threat: i64, wave_due: bool) -> Mode 
 }
 
 /// Whether an attack wave should be ordered now.
-pub fn should_attack(mode: Mode, army: i64, frames_since_wave: i64) -> bool {
-    mode == Mode::Attack && army >= ATTACK_THRESHOLD && frames_since_wave >= WAVE_COOLDOWN
+pub fn should_attack(mode: Mode, army: i64, frames_since_wave: i64, threshold: i64) -> bool {
+    mode == Mode::Attack && army >= threshold && frames_since_wave >= WAVE_COOLDOWN
 }
 
 /// Units to keep home out of `army` in the given mode.
@@ -148,4 +158,83 @@ pub fn next_build(counts: &[i64], targets: &[i64]) -> Option<usize> {
 /// above generic buildings when it can tell them apart.
 pub fn target_utility(dist2: i64, health_percent: i64, kind_bonus: i64) -> i64 {
     kind_bonus * 10_000 - dist2 - health_percent * 10
+}
+
+// ------------------------------------------------------------- Composition
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum VehiclePick {
+    Main,
+    Advanced,
+    AntiAir,
+}
+
+/// Counter-composition from *visible* enemy counts: enemy aircraft pull
+/// anti-air vehicles into the queue, a vehicle-heavy enemy pulls
+/// advanced armor once the lab stands, otherwise main armor. Ratios are
+/// utility-style: keep anti-air near one per three visible aircraft
+/// (minimum two once any aircraft is seen), advanced near half of main.
+pub fn pick_vehicle(
+    enemy_air: i64,
+    enemy_vehicles: i64,
+    own_anti_air: i64,
+    own_main: i64,
+    own_advanced: i64,
+    lab: bool,
+    money: i64,
+) -> VehiclePick {
+    let want_aa = if enemy_air > 0 {
+        (enemy_air / 3 + 2).min(8)
+    } else {
+        0
+    };
+    if own_anti_air < want_aa {
+        return VehiclePick::AntiAir;
+    }
+    if lab && money >= 2000 && own_advanced * 2 < own_main.max(4) {
+        return VehiclePick::Advanced;
+    }
+    if enemy_vehicles >= 8 && lab && money >= 2000 && own_advanced < own_main {
+        return VehiclePick::Advanced;
+    }
+    VehiclePick::Main
+}
+
+/// Infantry cap grows when visible enemy infantry is numerous (cheap
+/// bodies to trade) and shrinks against vehicle-heavy enemies.
+pub fn infantry_cap(enemy_infantry: i64, enemy_vehicles: i64) -> i64 {
+    if enemy_infantry >= 10 {
+        INFANTRY_CAP + 8
+    } else if enemy_vehicles >= 10 {
+        INFANTRY_CAP / 2
+    } else {
+        INFANTRY_CAP
+    }
+}
+
+// --------------------------------------------------------------- Expansion
+
+/// Utility of a refinery/expansion anchor: ore density around it is
+/// worth most, distance from the yard and visible threat subtract.
+pub fn expansion_utility(ore_cells: i64, dist2_to_yard: i64, threat: i64) -> i64 {
+    ore_cells * 400 - dist2_to_yard - threat * 2000
+}
+
+/// Surplus spending: when money piles up past what unit queues can
+/// absorb, convert it into production/economy buildings. Returns a
+/// build-order slot kind code the adapter maps to a type:
+/// 0 none, 1 refinery, 2 war factory, 3 barracks, 4 defense, 5 power.
+pub fn surplus_build(money: i64, refineries: i64, war_factories: i64, defenses: i64) -> i64 {
+    if money < 6000 {
+        return 0;
+    }
+    if refineries < 4 {
+        1
+    } else if war_factories < 4 {
+        2
+    } else if defenses < 8 {
+        4
+    } else {
+        5
+    }
 }
