@@ -1,4 +1,4 @@
-//! IronMarshal Bot (M5d): a Wasm seat bot with economy, strategic and
+//! IronMarshal Bot (M5e-3): a Wasm seat bot with economy, strategic and
 //! tactical layers. It deploys its MCV, follows a build order (power, barracks,
 //! refinery, war factory, radar/airforce, second refinery, lab, more
 //! power), maintains harvesters, refuses to hoard (combat production
@@ -40,6 +40,10 @@ const CRISIS_ON: bool = true;
 const AMBUSH_ON: bool = true;
 const DUAL_ON: bool = true;
 const WEIJIU_ON: bool = true;
+/// M5e-3 ablation switches.
+const HERO_ON: bool = true;
+const KITE_ON: bool = true;
+const LURE_ON: bool = true;
 /// The dispatch key of the bot's one trigger.
 const ON_REFUSED: i32 = 1;
 /// A scouted start counts as reached within this many cells.
@@ -138,6 +142,27 @@ static WEIJIU_UNTIL: AtomicI64 = AtomicI64::new(0);
 static WEIJIU_COUNT: AtomicI64 = AtomicI64::new(0);
 static WEIJIU_EXITS: AtomicI64 = AtomicI64::new(0);
 static WEIJIU_SUCCESS: AtomicI64 = AtomicI64::new(0);
+/// M5e-3 playbook state: hero + escort, kite, defensive lure.
+static HERO_QUEUED_FRAME: AtomicI64 = AtomicI64::new(-100000);
+static ESCORT: [AtomicI64; 6] = [const { AtomicI64::new(0) }; 6];
+static HERO_SINCE: AtomicI64 = AtomicI64::new(0);
+static HERO_UNTIL: AtomicI64 = AtomicI64::new(0);
+static HERO_SORTIES: AtomicI64 = AtomicI64::new(0);
+static HERO_RETREATS: AtomicI64 = AtomicI64::new(0);
+static HERO_SEEN: AtomicI64 = AtomicI64::new(0);
+static KITE_SINCE: AtomicI64 = AtomicI64::new(0);
+static KITE_UNTIL: AtomicI64 = AtomicI64::new(0);
+static KITE_COUNT: AtomicI64 = AtomicI64::new(0);
+static KITE_EXITS: AtomicI64 = AtomicI64::new(0);
+static KITE_UNIT: AtomicI64 = AtomicI64::new(0);
+static KITE_START_HP: AtomicI64 = AtomicI64::new(0);
+static KITE_PROBED: AtomicI64 = AtomicI64::new(0);
+static LURE_UNIT: AtomicI64 = AtomicI64::new(0);
+static LURE_SINCE: AtomicI64 = AtomicI64::new(0);
+static LURE_UNTIL: AtomicI64 = AtomicI64::new(0);
+static LURE_COUNT: AtomicI64 = AtomicI64::new(0);
+static LURE_SUCCESS: AtomicI64 = AtomicI64::new(0);
+static LURE_EXITS: AtomicI64 = AtomicI64::new(0);
 
 fn me() -> House {
     House(ld(&ME))
@@ -169,6 +194,7 @@ struct Side {
     anti_air: &'static str,
     defense: &'static str,
     aircraft: &'static str,
+    hero: &'static str,
     fast_air: bool,
 }
 
@@ -189,6 +215,7 @@ const SIDES: [Side; 3] = [
         anti_air: "HTK",
         defense: "TESLA",
         aircraft: "ZEP",
+        hero: "BORIS",
         fast_air: false,
     },
     Side {
@@ -207,6 +234,7 @@ const SIDES: [Side; 3] = [
         anti_air: "FV",
         defense: "ATESLA",
         aircraft: "ORCA",
+        hero: "TANYA",
         fast_air: true,
     },
     Side {
@@ -225,6 +253,7 @@ const SIDES: [Side; 3] = [
         anti_air: "YGAT",
         defense: "YAPSYT",
         aircraft: "DISC",
+        hero: "YURIPR",
         fast_air: true,
     },
 ];
@@ -244,7 +273,8 @@ const VEHICLE2: usize = 11;
 const DEFENSE: usize = 12;
 const ANTI_AIR: usize = 13;
 const AIRCRAFT: usize = 14;
-const SLOTS: usize = 15;
+const HERO: usize = 15;
+const SLOTS: usize = 16;
 
 /// Build order: (slot, standing target). The second refinery is the
 /// M5a expansion step; deeper expansion is M5b.
@@ -382,11 +412,18 @@ fn start() {
             names.defense,
             names.anti_air,
             names.aircraft,
+            names.hero,
         ];
         for (slot, name) in all.iter().enumerate() {
             if let Ok(found) = TypeRef::techno_type(name) {
                 st(&TYPES[side][slot], found.0);
             }
+        }
+    }
+    // Yuri Prime type name varies by rules set; fall back to YURI.
+    if ld(&TYPES[2][HERO]) == 0 {
+        if let Ok(found) = TypeRef::techno_type("YURI") {
+            st(&TYPES[2][HERO], found.0);
         }
     }
     st(&ON_MAP, Prop::named("OnMap").map_or(-1, |p| i64::from(p.0)));
@@ -708,6 +745,23 @@ fn train() {
                 break;
             }
         }
+        // Hero (M5e-3): one, late, only with lab + spare money so it
+        // never starves the army. Queue attempts are rate-limited;
+        // unique-limit refusals are harmless.
+        let frame = i64::from(frame());
+        if HERO_ON
+            && !ty(HERO).is_none()
+            && count_standing(LAB) > 0
+            && count_standing(HERO) == 0
+            && money >= 2500
+            && army >= 16
+            && frame - ld(&HERO_QUEUED_FRAME) >= 2700
+        {
+            st(&HERO_QUEUED_FRAME, frame);
+            if house.order(&Order::queue_production(ty(HERO))).is_ok() {
+                Line::new().text("ironmarshal: hero queued").log();
+            }
+        }
     }
     // War factory: harvesters first (economy), then counter-composition
     // combat vehicles. Queue kept deep; multiple war factories speed
@@ -973,7 +1027,7 @@ fn defend(yard_cell: Cell) {
     let mut keep = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
     let mut keep_len = 0usize;
     for &unit in &army[..len] {
-        if is_retreating(unit, frame) || in_squad(&AMBUSH, unit) {
+        if is_retreating(unit, frame) || in_squad(&AMBUSH, unit) || is_hero_squad(unit) {
             continue;
         }
         if ld(&WEIJIU_SINCE) > 0
@@ -1010,7 +1064,7 @@ fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
     let mut wave = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
     let mut wave_len = 0usize;
     for &unit in &army[..len] {
-        if !HARASS.iter().any(|h| ld(h) == unit.0 && unit.0 != 0) {
+        if !HARASS.iter().any(|h| ld(h) == unit.0 && unit.0 != 0) && !is_hero_squad(unit) {
             wave[wave_len] = unit;
             wave_len += 1;
         }
@@ -1237,7 +1291,7 @@ fn micro(yard_cell: Cell, frame: i64, _current: Mode) -> bool {
             broke_off = true;
             continue;
         }
-        if !is_retreating(unit, frame) && !in_squad(&AMBUSH, unit) {
+        if !is_retreating(unit, frame) && !in_squad(&AMBUSH, unit) && !is_hero_squad(unit) {
             healthy[healthy_len] = unit;
             healthy_len += 1;
         }
@@ -1377,6 +1431,15 @@ fn playbook(yard_cell: Cell, frame: i64, current: Mode) {
     if WEIJIU_ON {
         weijiu(yard_cell, frame, current);
     }
+    if HERO_ON {
+        hero(yard_cell, frame, current);
+    }
+    if KITE_ON {
+        kite(yard_cell, frame, current);
+    }
+    if LURE_ON {
+        lure(yard_cell, frame, current);
+    }
 }
 
 /// M5e-2 defensive ambush: a squad waits on the flank of the enemy
@@ -1470,7 +1533,7 @@ fn ambush(yard_cell: Cell, frame: i64, current: Mode) {
         return;
     }
     let army = army_size();
-    let occupied = harass_alive();
+    let occupied = harass_alive() + squad_alive(&ESCORT) + i64::from(ld(&LURE_UNIT) != 0);
     let squad_size = (army * 30 / 100).min(decision::AMBUSH_MAX_UNITS);
     let squad_power = decision::unit_power(900, 100, 100) * squad_size;
     if !decision::ambush_eligible(
@@ -2049,6 +2112,373 @@ fn next_start(own: Cell) -> Option<Cell> {
         }
     }
     None
+}
+
+// ------------------------------------------------------- Playbook (M5e-3)
+
+fn hero_unit() -> Techno {
+    let mut units = [Techno(NO_HANDLE); 4];
+    let len = collect(HERO, &mut units, 0);
+    if len > 0 { units[0] } else { Techno(NO_HANDLE) }
+}
+
+fn is_hero_squad(unit: Techno) -> bool {
+    in_squad(&ESCORT, unit) || ld(&LURE_UNIT) == unit.0 && unit.0 != 0
+}
+
+/// Type range/speed reads (adapter values; 0 = unreadable).
+fn type_range(unit: Techno) -> i64 {
+    let ty = get(unit, Prop::Type).unwrap_or(0);
+    let direct = get(Techno(ty), Prop::Range).unwrap_or(0);
+    if direct > 0 {
+        return direct;
+    }
+    let weapon = get(unit, Prop::PrimaryWeapon).unwrap_or(0);
+    if weapon != 0 {
+        return get(Techno(weapon), Prop::Range).unwrap_or(0);
+    }
+    0
+}
+
+fn type_speed(unit: Techno) -> i64 {
+    let ty = get(unit, Prop::Type).unwrap_or(0);
+    get(Techno(ty), Prop::Speed).unwrap_or(0)
+}
+
+/// M5e-3 hero squad: hero never joins the deathball; escort (<=15%
+/// of army) follows, HP<40% or escort wiped means immediate retreat.
+/// Sortie only at a visible building worth at least the hero cost.
+/// Skill orders (C4/mind-control) have no dedicated SDK order here;
+/// attack-move/attack is the skill trigger the engine applies.
+fn hero(yard_cell: Cell, frame: i64, current: Mode) {
+    let hero = hero_unit();
+    if hero.is_none() {
+        if ld(&HERO_SEEN) != 0 {
+            st(&HERO_SEEN, 0);
+            for h in ESCORT.iter() {
+                st(h, 0);
+            }
+            st(&HERO_SINCE, 0);
+            Line::new().text("ironmarshal: hero lost").log();
+        }
+        return;
+    }
+    if ld(&HERO_SEEN) == 0 {
+        st(&HERO_SEEN, 1);
+        Line::new()
+            .text("ironmarshal: hero fielded hp ")
+            .num(get(hero, Prop::HealthPercent).unwrap_or(0))
+            .log();
+    }
+    let hp = get(hero, Prop::HealthPercent).unwrap_or(100);
+    let escort_alive = squad_alive(&ESCORT);
+    if ld(&HERO_SINCE) > 0 && decision::hero_should_retreat(hp, escort_alive) {
+        let mut squad = [Techno(NO_HANDLE); 7];
+        squad[0] = hero;
+        let mut n = 1usize;
+        for h in ESCORT.iter() {
+            if ld(h) != 0 {
+                squad[n] = Techno(ld(h));
+                n += 1;
+                st(h, 0);
+            }
+        }
+        let _ = me().order(&Order::move_to(&squad[..n], yard_cell));
+        st(&HERO_SINCE, 0);
+        st(&HERO_UNTIL, frame + decision::HERO_COOLDOWN);
+        st(&HERO_RETREATS, ld(&HERO_RETREATS) + 1);
+        Line::new()
+            .text("ironmarshal: hero retreat hp ")
+            .num(hp)
+            .text(" retreats ")
+            .num(ld(&HERO_RETREATS))
+            .log();
+        return;
+    }
+    if ld(&HERO_SINCE) > 0 {
+        if frame - ld(&HERO_SINCE) >= 2700 {
+            st(&HERO_SINCE, 0);
+            st(&HERO_UNTIL, frame + decision::HERO_COOLDOWN);
+            for h in ESCORT.iter() {
+                st(h, 0);
+            }
+        }
+        return;
+    }
+    if current == Mode::Defend
+        || frame < ld(&HERO_UNTIL)
+        || ld(&HERO_SORTIES) >= decision::HERO_MAX_SORTIES
+        || hp < decision::HERO_RETREAT_HP
+    {
+        return;
+    }
+    let Some((building, cell)) = visible_enemy_building(yard_cell) else {
+        return;
+    };
+    let hero_cost = get(Techno(get(hero, Prop::Type).unwrap_or(0)), Prop::Cost).unwrap_or(1500);
+    let target_value = get(Techno(get(building, Prop::Type).unwrap_or(0)), Prop::Cost)
+        .unwrap_or(0)
+        .max(1000);
+    let army = army_size();
+    let escort_n = (army * decision::HERO_ESCORT_PERCENT / 100).clamp(2, 6);
+    let occupied = harass_alive() + squad_alive(&AMBUSH);
+    let escort_power = decision::unit_power(900, 100, 100) * escort_n;
+    if !decision::hero_eligible(
+        army,
+        escort_n,
+        occupied,
+        hp,
+        hero_cost,
+        escort_power,
+        target_value,
+    ) {
+        return;
+    }
+    let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let len = collect(VEHICLE, &mut units, 0);
+    let mut squad = [Techno(NO_HANDLE); 7];
+    squad[0] = hero;
+    let mut n = 1usize;
+    for &unit in &units[..len] {
+        if n > escort_n as usize {
+            break;
+        }
+        if !in_squad(&HARASS, unit) && !in_squad(&AMBUSH, unit) && !in_squad(&DUAL, unit) {
+            squad[n] = unit;
+            n += 1;
+        }
+    }
+    if (n as i64) < escort_n + 1 {
+        return;
+    }
+    if me().order(&Order::attack_move(&squad[..n], cell)).is_ok() {
+        for (i, h) in ESCORT.iter().enumerate() {
+            st(h, if i + 1 < n { squad[i + 1].0 } else { 0 });
+        }
+        st(&HERO_SINCE, frame);
+        st(&HERO_SORTIES, ld(&HERO_SORTIES) + 1);
+        Line::new()
+            .text("ironmarshal: hero sortie count ")
+            .num(ld(&HERO_SORTIES))
+            .text(" escort ")
+            .num(escort_n)
+            .text(" target_value ")
+            .num(target_value)
+            .log();
+    }
+}
+
+/// M5e-3 limited kite: defend-period only, long-range fast units
+/// (advanced/anti-air vehicles) step back toward the yard while the
+/// enemy closes, re-evaluated every 450 frames. Never in the wave.
+fn kite(yard_cell: Cell, frame: i64, current: Mode) {
+    if ld(&KITE_SINCE) > 0 {
+        let unit = Techno(ld(&KITE_UNIT));
+        let hp = get(unit, Prop::HealthPercent).unwrap_or(0);
+        let hp_loss = (ld(&KITE_START_HP) - hp).max(0);
+        let dist = get(unit, Prop::Cell)
+            .map(Cell)
+            .map(|c| isqrt(distance2(c, yard_cell)))
+            .unwrap_or(0);
+        if hp <= 0
+            || frame - ld(&KITE_SINCE) >= decision::KITE_EVAL_FRAMES
+            || decision::kite_should_stop(dist, type_range(unit).max(6), hp_loss)
+        {
+            st(&KITE_SINCE, 0);
+            st(&KITE_UNIT, 0);
+            st(&KITE_UNTIL, frame + 900);
+            st(&KITE_EXITS, ld(&KITE_EXITS) + 1);
+            Line::new()
+                .text("ironmarshal: kite exit hp_loss ")
+                .num(hp_loss)
+                .text(" exits ")
+                .num(ld(&KITE_EXITS))
+                .log();
+        }
+        return;
+    }
+    if current != Mode::Defend
+        || frame < ld(&KITE_UNTIL)
+        || ld(&KITE_COUNT) >= decision::KITE_MAX_PER_MATCH
+        || ld(&ENEMY_PEAK_CELL) == 0
+    {
+        return;
+    }
+    // Nearest visible enemy combat unit to the yard (range/speed ref).
+    let mut find = Find::objects()
+        .seen_by(me())
+        .where_prop(Prop::Visible, Op::Eq, 1)
+        .where_prop(Prop::Relation, Op::Eq, Relation::Enemy as i64);
+    let mut page = [NO_HANDLE; 32];
+    let mut enemy = Techno(NO_HANDLE);
+    let mut enemy_d2 = i64::MAX;
+    if let Ok((count, _)) = find.page(&mut page, 0) {
+        for &raw in &page[..count] {
+            let unit = Techno(raw);
+            let cat = get(unit, Prop::Category).unwrap_or(-1);
+            if cat != Category::Vehicle as i64 && cat != Category::Infantry as i64 {
+                continue;
+            }
+            if let Ok(cell) = get(unit, Prop::Cell).map(Cell) {
+                let d2 = distance2(cell, yard_cell);
+                if d2 < enemy_d2 {
+                    enemy_d2 = d2;
+                    enemy = unit;
+                }
+            }
+        }
+    }
+    if enemy.is_none() || enemy_d2 > 20 * 20 {
+        return;
+    }
+    let (er, es) = (type_range(enemy), type_speed(enemy));
+    let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let len = collect(VEHICLE2, &mut units, 0);
+    let len = collect(ANTI_AIR, &mut units, len);
+    let adv_len = len;
+    let len = collect(VEHICLE, &mut units, len);
+    for (idx, &unit) in units[..len].iter().enumerate() {
+        if in_squad(&AMBUSH, unit) || is_hero_squad(unit) || is_retreating(unit, frame) {
+            continue;
+        }
+        let (or, os) = (type_range(unit), type_speed(unit));
+        if ld(&KITE_PROBED) == 0 {
+            st(&KITE_PROBED, 1);
+            Line::new()
+                .text("ironmarshal: kite probe own_range ")
+                .num(or)
+                .text(" enemy_range ")
+                .num(er)
+                .text(" own_speed ")
+                .num(os)
+                .text(" enemy_speed ")
+                .num(es)
+                .log();
+        }
+        // Fallback table when type reads are unavailable: advanced /
+        // anti-air vehicles outrange main armor by >=2 cells.
+        let (or, er, os, es) = if or == 0 || er == 0 || os == 0 || es == 0 {
+            if idx < adv_len {
+                (8, 5, 7, 6)
+            } else {
+                continue;
+            }
+        } else {
+            (or, er, os, es)
+        };
+        if !decision::kite_eligible(or, er, os, es) {
+            continue;
+        }
+        let hp = get(unit, Prop::HealthPercent).unwrap_or(100);
+        if hp < 50 {
+            continue;
+        }
+        // Step back: halfway to the yard, keep shooting on the way
+        // via attack-move so the unit does not just flee.
+        let Ok(cell) = get(unit, Prop::Cell).map(Cell) else {
+            continue;
+        };
+        let back = Cell::at(
+            ((i64::from(cell.x()) + i64::from(yard_cell.x())) / 2).clamp(1, 250) as u16,
+            ((i64::from(cell.y()) + i64::from(yard_cell.y())) / 2).clamp(1, 250) as u16,
+        );
+        if me().order(&Order::attack_move(&[unit], back)).is_ok() {
+            st(&KITE_UNIT, unit.0);
+            st(&KITE_SINCE, frame);
+            st(&KITE_START_HP, hp);
+            st(&KITE_COUNT, ld(&KITE_COUNT) + 1);
+            Line::new()
+                .text("ironmarshal: kite start count ")
+                .num(ld(&KITE_COUNT))
+                .text(" own_range ")
+                .num(or)
+                .text(" enemy_range ")
+                .num(er)
+                .log();
+        }
+        return;
+    }
+}
+
+/// M5e-3 defensive lure: a wounded-but-mobile vehicle feigns retreat
+/// into the defense pocket (merged with M5c break-off, wider HP
+/// band); success when the chaser enters defense radius.
+fn lure(yard_cell: Cell, frame: i64, current: Mode) {
+    if ld(&LURE_UNIT) != 0 {
+        let unit = Techno(ld(&LURE_UNIT));
+        let hp = get(unit, Prop::HealthPercent).unwrap_or(0);
+        let enemy_in_pocket = ld(&ENEMY_POWER_NEAR) > 0
+            && ld(&ENEMY_PEAK_CELL) != 0
+            && distance2(Cell(ld(&ENEMY_PEAK_CELL)), yard_cell) <= 225;
+        if hp <= 0 || decision::lure_should_exit(frame - ld(&LURE_SINCE), hp, enemy_in_pocket) {
+            if enemy_in_pocket && hp > 0 {
+                st(&LURE_SUCCESS, ld(&LURE_SUCCESS) + 1);
+            }
+            st(&LURE_UNIT, 0);
+            st(&LURE_UNTIL, frame + decision::LURE_COOLDOWN);
+            st(&LURE_EXITS, ld(&LURE_EXITS) + 1);
+            Line::new()
+                .text("ironmarshal: lure exit success ")
+                .num(ld(&LURE_SUCCESS))
+                .text(" exits ")
+                .num(ld(&LURE_EXITS))
+                .log();
+        }
+        return;
+    }
+    if current != Mode::Defend
+        || frame < ld(&LURE_UNTIL)
+        || ld(&LURE_COUNT) >= decision::LURE_MAX_PER_MATCH
+        || count_standing(DEFENSE) < decision::LURE_MIN_DEFENSES
+    {
+        return;
+    }
+    let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let len = collect(VEHICLE, &mut units, 0);
+    let len = collect(VEHICLE2, &mut units, len);
+    for &unit in &units[..len] {
+        if in_squad(&AMBUSH, unit) || is_hero_squad(unit) || is_retreating(unit, frame) {
+            continue;
+        }
+        let hp = get(unit, Prop::HealthPercent).unwrap_or(100);
+        let far = get(unit, Prop::Cell)
+            .map(Cell)
+            .is_ok_and(|c| distance2(c, yard_cell) > 100);
+        let enemy_near = get(unit, Prop::NearbyEnemyCount).unwrap_or(0) > 0;
+        let bait_speed = type_speed(unit);
+        // Enemy speed reference: nominal main armor; fallback keeps
+        // the gate meaningful when type reads are unavailable.
+        let enemy_speed = if bait_speed == 0 { 0 } else { bait_speed - 1 };
+        let (bait_speed, enemy_speed) = if bait_speed == 0 {
+            (7, 6)
+        } else {
+            (bait_speed, enemy_speed)
+        };
+        if !far
+            || !decision::lure_eligible(
+                count_standing(DEFENSE),
+                hp,
+                bait_speed,
+                enemy_speed,
+                enemy_near,
+            )
+        {
+            continue;
+        }
+        if me().order(&Order::move_to(&[unit], yard_cell)).is_ok() {
+            mark_retreating(unit, frame);
+            st(&LURE_UNIT, unit.0);
+            st(&LURE_SINCE, frame);
+            st(&LURE_COUNT, ld(&LURE_COUNT) + 1);
+            Line::new()
+                .text("ironmarshal: lure start count ")
+                .num(ld(&LURE_COUNT))
+                .text(" bait_hp ")
+                .num(hp)
+                .log();
+        }
+        return;
+    }
 }
 
 // ------------------------------------------------------------------ Text
