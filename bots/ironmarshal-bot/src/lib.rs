@@ -1,4 +1,4 @@
-//! IronMarshal Bot (M5e-3): a Wasm seat bot with economy, strategic and
+//! IronMarshal Bot (bot tiers): a Wasm seat bot with economy, strategic and
 //! tactical layers. It deploys its MCV, follows a build order (power, barracks,
 //! refinery, war factory, radar/airforce, second refinery, lab, more
 //! power), maintains harvesters, refuses to hoard (combat production
@@ -65,6 +65,10 @@ fn st(a: &AtomicI64, value: i64) {
 }
 
 static ME: AtomicI64 = AtomicI64::new(0);
+/// Seat difficulty tier code (0 easy / 1 normal / 2 hard), read once
+/// in start() from the house Difficulty property; -1 until read.
+static TIER: AtomicI64 = AtomicI64::new(-1);
+static TICK_COUNT: AtomicI64 = AtomicI64::new(0);
 static SIDE: AtomicI64 = AtomicI64::new(-1);
 static ON_MAP: AtomicI64 = AtomicI64::new(-1);
 static VISITS: AtomicI64 = AtomicI64::new(0);
@@ -175,6 +179,10 @@ fn me() -> House {
 
 fn on_map() -> Prop {
     Prop(ld(&ON_MAP) as i32)
+}
+
+fn tier() -> decision::Tier {
+    decision::tier_params(ld(&TIER))
 }
 
 fn mode() -> Mode {
@@ -442,9 +450,15 @@ fn start() {
         return;
     }
     st(&ME, house.0);
+    let difficulty = Prop::named("Difficulty")
+        .and_then(|prop| get(house, prop))
+        .unwrap_or(1);
+    st(&TIER, difficulty);
     Line::new()
         .text("ironmarshal: seated on house ")
         .num(get(house, Prop::Index).unwrap_or(-1))
+        .text(" tier ")
+        .text(tier().name())
         .log();
     let _ = Trigger::on(Event::ORDER_REFUSED).enqueue(ON_REFUSED).done();
 }
@@ -478,6 +492,13 @@ fn on_refused(r: &EventRecord) {
 /// Every 15 frames: one job a visit (build / train / strategy), so no
 /// visit does all the work and the ops budget stays far from the cap.
 fn tick() {
+    let tick_count = ld(&TICK_COUNT);
+    st(&TICK_COUNT, tick_count + 1);
+    // Easy tier reacts slower: act only every other visit. The first
+    // visit always runs so deployment is not delayed.
+    if tier().visit_divisor > 1 && tick_count % tier().visit_divisor != 0 {
+        return;
+    }
     let house = me();
     if house.is_none() || get(house, Prop::IsDefeated).unwrap_or(1) != 0 {
         return;
@@ -510,7 +531,12 @@ fn tick() {
     // Train every visit so production queues never idle between jobs;
     // build and strategy alternate.
     train();
-    if visit % 2 == 0 {
+    if tier().both_jobs {
+        // Hard tier reacts faster: build and strategy every visit
+        // instead of alternating.
+        build(yard_cell);
+        strategy(yard_cell);
+    } else if visit % 2 == 0 {
         build(yard_cell);
     } else {
         strategy(yard_cell);
@@ -584,7 +610,7 @@ fn build(yard_cell: Cell) {
     let Some(entry) = entry else {
         // Build order exhausted: convert surplus money into more
         // economy/production instead of letting it sit.
-        let kind = decision::surplus_build(
+        let kind = tier().surplus_build(
             get(house, Prop::Money).unwrap_or(0),
             count_standing(REFINERY),
             count_standing(WAR_FACTORY),
@@ -827,12 +853,12 @@ fn train() {
         if get(house, Prop::Factory_Infantry_Ready).unwrap_or(0) != 0 {
             let _ = house.order(&Order::take_product(KIND_INFANTRY));
         }
-        let cap = decision::infantry_cap(ld(&ENEMY_INF), ld(&ENEMY_VEH));
+        let cap = tier().infantry_cap(ld(&ENEMY_INF), ld(&ENEMY_VEH));
         for _ in 0..3 {
-            if get(house, Prop::Factory_Infantry_Queued).unwrap_or(0) >= 5
+            if get(house, Prop::Factory_Infantry_Queued).unwrap_or(0) >= tier().queue_cap
                 || count_standing(INFANTRY) + get(house, Prop::Factory_Infantry_Queued).unwrap_or(0)
                     >= cap
-                || !decision::may_train_combat(army)
+                || !tier().may_train_combat(army)
             {
                 break;
             }
@@ -845,11 +871,12 @@ fn train() {
         // unique-limit refusals are harmless.
         let frame = i64::from(frame());
         if HERO_ON
+            && tier().playbook
             && !ty(HERO).is_none()
             && count_standing(LAB) > 0
             && count_standing(HERO) == 0
-            && money >= 2500
-            && army >= 16
+            && money >= tier().hero_money
+            && army >= tier().hero_army
             && frame - ld(&HERO_QUEUED_FRAME) >= 2700
         {
             st(&HERO_QUEUED_FRAME, frame);
@@ -866,17 +893,18 @@ fn train() {
             let _ = house.order(&Order::take_product(KIND_VEHICLE));
         }
         for _ in 0..3 {
-            if get(house, Prop::Factory_Vehicle_Queued).unwrap_or(0) >= 5 {
+            if get(house, Prop::Factory_Vehicle_Queued).unwrap_or(0) >= tier().queue_cap {
                 break;
             }
             let harvesters = count_standing(HARVESTER);
-            let want = decision::harvester_target(count_standing(REFINERY));
+            let want = tier().harvester_target(count_standing(REFINERY));
             let slot = if harvesters < want {
                 HARVESTER
-            } else if decision::may_train_combat(
-                army + get(house, Prop::Factory_Vehicle_Queued).unwrap_or(0),
-            ) {
+            } else if tier()
+                .may_train_combat(army + get(house, Prop::Factory_Vehicle_Queued).unwrap_or(0))
+            {
                 match decision::pick_vehicle(
+                    tier(),
                     ld(&ENEMY_AIR),
                     ld(&ENEMY_VEH),
                     count_standing(ANTI_AIR),
@@ -901,11 +929,12 @@ fn train() {
     // by side flag. Only with radar/airforce standing and money spare,
     // so air never starves the ground army.
     if AIR_ON
+        && tier().playbook
         && SIDES[ld(&SIDE).max(0) as usize].fast_air
         && !ty(AIRCRAFT).is_none()
         && count_standing(RADAR) > 0
-        && money >= 3000
-        && army >= 18
+        && money >= tier().air_money
+        && army >= tier().air_army
     {
         if get(house, Prop::Factory_Aircraft_Ready).unwrap_or(0) != 0 {
             let _ = house.order(&Order::take_product(KIND_AIRCRAFT));
@@ -925,7 +954,7 @@ fn strategy(yard_cell: Cell) {
     let army = army_size();
     let threat = visible_threat(yard_cell);
     let since_wave = frame - ld(&WAVE_FRAME);
-    let threshold = decision::attack_threshold(
+    let threshold = tier().attack_threshold(
         get(me(), Prop::Money).unwrap_or(0),
         count_standing(REFINERY),
     );
@@ -933,7 +962,7 @@ fn strategy(yard_cell: Cell) {
         mode(),
         army,
         threat,
-        since_wave >= decision::WAVE_COOLDOWN,
+        since_wave >= tier().wave_cooldown,
         threshold,
     );
     scan_enemy_composition(yard_cell);
@@ -1006,7 +1035,7 @@ fn strategy(yard_cell: Cell) {
         Mode::Attack => {
             // No suicide wave with the starting escort: the economy
             // (refinery + war factory) must stand first.
-            if decision::should_attack(next, army, since_wave, threshold)
+            if tier().should_attack(next, army, since_wave, threshold)
                 && count_standing(REFINERY) > 0
                 && count_standing(WAR_FACTORY) > 0
             {
@@ -1196,7 +1225,7 @@ fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
     if (len as i64) < threshold {
         return;
     }
-    let reserve = decision::reserve_count(Mode::Attack, len as i64) as usize;
+    let reserve = tier().reserve_count(Mode::Attack, len as i64) as usize;
     let send = len - reserve.min(len);
     let (focus_building, target) = match visible_enemy_building(yard_cell) {
         Some((building, cell)) => {
@@ -1539,6 +1568,9 @@ fn squad_alive<const N: usize>(squad: &[AtomicI64; N]) -> i64 {
 }
 
 fn playbook(yard_cell: Cell, frame: i64, current: Mode) {
+    if !tier().playbook {
+        return;
+    }
     if HARASS_ON {
         harass(yard_cell, frame, current);
     }
@@ -1918,6 +1950,7 @@ fn harass(yard_cell: Cell, frame: i64, current: Mode) {
     let kill_value = ld(&INTEL_HARVESTERS).max(2) * 1800;
     let loss_value = squad_size * 900 / 2;
     if !decision::harass_eligible(
+        tier(),
         army,
         squad_size,
         frame - ld(&INTEL_FRAME),
@@ -1931,7 +1964,7 @@ fn harass(yard_cell: Cell, frame: i64, current: Mode) {
     if IM_HARASS_ON {
         let squad_power = decision::unit_power(900, 100, 100) * squad_size;
         let influence = decision::decayed_power(ld(&ENEMY_POWER_INTEL), frame - ld(&INTEL_FRAME));
-        if !decision::harass_im_ok(squad_power, influence) {
+        if !tier().harass_im_ok(squad_power, influence) {
             return;
         }
     }
