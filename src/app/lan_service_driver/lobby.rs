@@ -6,8 +6,8 @@ use crate::app::AppState;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::lan_service::{
-    self, DepartureReason, active_game_name, chat_packet, closed_visit, compatibility, direct,
-    fresh_nonce,
+    self, DepartureReason, active_game_name, chat_packet, closed_visit, compatibility_for_switch,
+    direct, fresh_nonce,
 };
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
@@ -173,8 +173,13 @@ fn lobby_request(
                 country: local.slot.country_shell_value(observe),
                 color: local.slot.color_shell_value(),
                 version: crate::net::lan_messages::LanVersionInterval::RETAIL,
-                compatibility: compatibility(process_assets)
-                    .ok_or_else(|| anyhow::anyhow!("retail compatibility inputs unavailable"))?,
+                // The guest declares its own IronMarshal Pathfinding
+                // switch; the host refuses a mismatch at join.
+                compatibility: compatibility_for_switch(
+                    process_assets,
+                    frontend.skirmish_shell_state.session().ironmarshal_pathfinding,
+                )
+                .ok_or_else(|| anyhow::anyhow!("retail compatibility inputs unavailable"))?,
                 observer_request: u32::from(observe),
             };
             let nonce = fresh_nonce()?;

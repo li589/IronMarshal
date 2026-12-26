@@ -322,8 +322,17 @@ pub fn initialize_skirmish_launch_houses(
         "skirmish houses must be initialized before map objects"
     );
     let slots = normalized_launch_slots(session);
-    sim.session
-        .install_game_options(session.options.to_game_options(session.ai_player_count));
+    let game_options = session.options.to_game_options(session.ai_player_count);
+    let ironmarshal_pathfinding = game_options.ironmarshal_pathfinding;
+    sim.session.install_game_options(game_options);
+    // IronMarshal Pathfinding: the room/session switch applies the
+    // validated preset at frame zero, before any unit moves. Off
+    // leaves both mechanism states absent, upstream bit for bit.
+    if ironmarshal_pathfinding {
+        sim.apply_ironmarshal_config(
+            &crate::sim::pathfinding::IronMarshalConfig::adaptive_faction_preset(),
+        );
+    }
     populate_launch_houses(sim, &slots, rules);
     // 688109 installs the original participant-array index0. These normalized
     // slots retain that launch identity; later MCV placement/viewer choice

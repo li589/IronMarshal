@@ -2531,6 +2531,9 @@ impl ScenarioSession {
         if opts.extra_upgrade_crates {
             b"extra-upgrade-crates-v1".hash(hasher);
         }
+        if opts.ironmarshal_pathfinding {
+            b"ironmarshal-pathfinding-v1".hash(hasher);
+        }
     }
 
     /// Scenario+34B4 (`[Basic] IgnoreGlobalAITriggers=`): the computer's

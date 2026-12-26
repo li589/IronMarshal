@@ -181,11 +181,13 @@ pub enum SkirmishControlKey {
     Pathfinding,
     BuildingProductionQueue,
     AutoRepair,
+    // Appended last so existing controls keep their UiElement bits.
+    IronMarshalPathfinding,
 }
 
 impl SkirmishControlKey {
     /// Every control Skirmish Game Options knows how to display, in canonical order.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::SuperweaponLimit,
         Self::TechLevel,
         Self::UpgradeCrateLimit,
@@ -203,6 +205,7 @@ impl SkirmishControlKey {
         Self::UnitRebalance,
         Self::BuildingProductionQueue,
         Self::AutoRepair,
+        Self::IronMarshalPathfinding,
     ];
 
     /// Baseline four everyday Skirmish checkboxes used by standalone
@@ -237,6 +240,7 @@ impl SkirmishControlKey {
             Self::TerrainDeformation => "TerrainDeformation",
             Self::SkirmishCheats => "SkirmishCheats",
             Self::ExtraUpgradeCrates => "ExtraUpgradeCrates",
+            Self::IronMarshalPathfinding => "IronMarshalPathfinding",
             Self::FixOriginalBugs => "FixOriginalBugs",
             Self::UnitRebalance => "UnitRebalance",
             Self::Pathfinding => "Pathfinding",
@@ -276,6 +280,7 @@ impl SkirmishControlKey {
             Self::TerrainDeformation => "VERA:TerrainDeformation",
             Self::SkirmishCheats => "VERA:SkirmishCheats",
             Self::ExtraUpgradeCrates => "VERA:ExtraUpgradeCrates",
+            Self::IronMarshalPathfinding => "VERA:IronMarshalPathfinding",
             Self::FixOriginalBugs => "VERA:FixOriginalBugs",
             Self::UnitRebalance => "VERA:UnitRebalance",
             Self::Pathfinding => "VERA:Pathfinding",
@@ -298,6 +303,7 @@ impl SkirmishControlKey {
             Self::TerrainDeformation => "VERA:TerrainDeformationHelp",
             Self::SkirmishCheats => "VERA:SkirmishCheatsHelp",
             Self::ExtraUpgradeCrates => "VERA:ExtraUpgradeCratesHelp",
+            Self::IronMarshalPathfinding => "VERA:IronMarshalPathfindingHelp",
             Self::FixOriginalBugs => "VERA:FixOriginalBugsHelp",
             Self::UnitRebalance => "VERA:UnitRebalanceHelp",
             Self::Pathfinding => "VERA:PathfindingHelp",
@@ -673,6 +679,7 @@ impl UiElement {
         Self::Rule(SkirmishControlKey::UnitRebalance),
         Self::Rule(SkirmishControlKey::BuildingProductionQueue),
         Self::Rule(SkirmishControlKey::AutoRepair),
+        Self::Rule(SkirmishControlKey::IronMarshalPathfinding),
         Self::Options(OptionsControlKey::EnhancementsPage),
         Self::Options(OptionsControlKey::ExperimentalPage),
         Self::Options(OptionsControlKey::ExtensionsPage),
@@ -806,6 +813,7 @@ const VERA_RULES_ELEMENTS: &[UiElement] = &[
     UiElement::Rule(SkirmishControlKey::BuildingProductionQueue),
     UiElement::Rule(SkirmishControlKey::AutoRepair),
     UiElement::Rule(SkirmishControlKey::SkirmishCheats),
+    UiElement::Rule(SkirmishControlKey::IronMarshalPathfinding),
 ];
 
 const LOBBY_TOOLS_ELEMENTS: &[UiElement] = &[
@@ -1274,6 +1282,16 @@ pub const SETTING_SPECS: &[SettingSpec] = &[
         kind: SettingKind::Bool,
         default: SettingDefault::Bool(false),
         skirmish_control: Some(SkirmishControlKey::ExtraUpgradeCrates),
+    },
+    SettingSpec {
+        key: "IronMarshalPathfinding",
+        label_key: "VERA:IronMarshalPathfinding",
+        help_key: "VERA:IronMarshalPathfindingHelp",
+        category: SettingCategory::SkirmishRules,
+        scope: SettingScope::Skirmish,
+        kind: SettingKind::Bool,
+        default: SettingDefault::Bool(false),
+        skirmish_control: Some(SkirmishControlKey::IronMarshalPathfinding),
     },
     SettingSpec {
         key: "TerrainDeformation",

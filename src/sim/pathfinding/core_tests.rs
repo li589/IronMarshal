@@ -533,6 +533,35 @@ fn ironmarshal_default_config_is_upstream_identity() {
 }
 
 #[test]
+fn ironmarshal_adaptive_faction_preset_is_the_ingame_switch() {
+    let preset = IronMarshalConfig::adaptive_faction_preset();
+    assert!(!preset.is_default());
+    assert_ne!(preset.fingerprint(), 0);
+    assert_eq!(
+        IronMarshalConfig::fingerprint_for_switch(true),
+        preset.fingerprint()
+    );
+    assert_eq!(IronMarshalConfig::fingerprint_for_switch(false), 0);
+    // The preset round-trips through both mechanism states, so a
+    // match that applies it reports the same fingerprint back.
+    let pricing = CongestionState::from_ironmarshal_config(&preset);
+    let bridge = BridgeLockState::from_ironmarshal_config(&preset).unwrap();
+    let mut merged = pricing.ironmarshal_config();
+    let bridge = bridge.ironmarshal_config();
+    merged.bridge_lock_t_max = bridge.bridge_lock_t_max;
+    merged.bridge_hold_fire = bridge.bridge_hold_fire;
+    merged.bridge_setback = bridge.bridge_setback;
+    merged.bridge_clear = bridge.bridge_clear;
+    merged.bridge_meter = bridge.bridge_meter;
+    merged.bridge_disperse = bridge.bridge_disperse;
+    merged.bridge_faction = bridge.bridge_faction;
+    merged.bridge_convoy = bridge.bridge_convoy;
+    merged.bridge_priority = bridge.bridge_priority;
+    merged.bridge_adaptive = bridge.bridge_adaptive;
+    assert_eq!(merged, preset);
+}
+
+#[test]
 fn ironmarshal_any_mechanism_or_parameter_changes_fingerprint() {
     let base = IronMarshalConfig::default().fingerprint();
     let variants = [

@@ -396,3 +396,44 @@ fn horizon_invalid_profile_falls_back_to_limited_broadcast() {
         Some(Ipv4Addr::new(10, 1, 2, 3))
     );
 }
+
+#[test]
+fn ironmarshal_switch_mismatch_is_refused_at_join() {
+    let off = LanCompatibility {
+        field_0x43: 0x1111_1111,
+        field_0x47: 2,
+        field_0x4b: 3,
+        field_0x4f: 4,
+    };
+    let fingerprint =
+        crate::sim::pathfinding::IronMarshalConfig::fingerprint_for_switch(true);
+    assert_ne!(fingerprint, 0);
+    let on = LanCompatibility {
+        field_0x43: fold_ironmarshal(off.field_0x43, fingerprint),
+        ..off
+    };
+    assert_ne!(on, off);
+    // Same switch state joins; the other state is a proven mismatch.
+    assert!(!ironmarshal_join_mismatch(off, Some(off), Some(on), false));
+    assert!(!ironmarshal_join_mismatch(on, Some(off), Some(on), true));
+    assert!(ironmarshal_join_mismatch(on, Some(off), Some(on), false));
+    assert!(ironmarshal_join_mismatch(off, Some(off), Some(on), true));
+    // A guest whose retail INIs differ matches neither state and is
+    // admitted here; room options carry the switch to it.
+    let other_inis = LanCompatibility {
+        field_0x43: 0x2222_2222,
+        ..off
+    };
+    assert!(!ironmarshal_join_mismatch(
+        other_inis,
+        Some(off),
+        Some(on),
+        true
+    ));
+    assert!(!ironmarshal_join_mismatch(
+        other_inis,
+        Some(off),
+        Some(on),
+        false
+    ));
+}

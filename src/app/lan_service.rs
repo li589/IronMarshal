@@ -1577,16 +1577,33 @@ pub fn compatibility(process_assets: &ProcessAssets) -> Option<LanCompatibility>
     compatibility_with_ironmarshal(process_assets, 0)
 }
 
+/// LAN join compatibility for a player whose IronMarshal Pathfinding
+/// switch is `on`: the preset fingerprint folded in while on, the
+/// retail identity while off. A guest sends its own switch's
+/// fingerprint in its join request; the host compares against its
+/// room's switch, so a mismatch is refused at join (reason 6, the
+/// rules-differ modal) instead of desyncing mid-match.
+pub fn compatibility_for_switch(
+    process_assets: &ProcessAssets,
+    ironmarshal_pathfinding: bool,
+) -> Option<LanCompatibility> {
+    compatibility_with_ironmarshal(
+        process_assets,
+        crate::sim::pathfinding::IronMarshalConfig::fingerprint_for_switch(
+            ironmarshal_pathfinding,
+        ),
+    )
+}
+
 /// LAN join compatibility with the IronMarshal mechanism identity
 /// folded in. The wire format is retail's four words and has no
 /// extension field, so a nonzero mechanism fingerprint folds into
 /// the rules word: peers with different opt-in configurations (or
 /// one side upstream) compare unequal at join and are refused
-/// instead of desyncing mid-match. Fingerprint 0 (every mechanism
-/// off, the only configuration the game can currently select)
-/// leaves the retail identity untouched. When an in-game mechanism
-/// toggle lands, its fingerprint must be passed here at every
-/// join-request and host-comparison site.
+/// instead of desyncing mid-match. Fingerprint 0 (the switch off)
+/// leaves the retail identity untouched. The in-game IronMarshal
+/// Pathfinding switch passes its fingerprint here at the join-request
+/// and host-comparison sites (`compatibility_for_switch`).
 pub fn compatibility_with_ironmarshal(
     process_assets: &ProcessAssets,
     ironmarshal_fingerprint: u64,
@@ -1598,6 +1615,27 @@ pub fn compatibility_with_ironmarshal(
         field_0x4b: hashes.art,
         field_0x4f: crate::ui::wol_lobby::EX_INFO_VERSION as u32,
     })
+}
+
+/// Whether a join request's compatibility proves an IronMarshal
+/// Pathfinding switch mismatch with the host room's. The fingerprint
+/// folds into the rules word, so a mismatch is provable only when
+/// the guest's retail INI hashes match the host's: the request then
+/// equals exactly the other switch state's compatibility. A guest
+/// whose INIs differ matches neither and is admitted here; the
+/// room's options (which carry the switch) and the rules agreement
+/// settle its game, as they did before the switch.
+pub fn ironmarshal_join_mismatch(
+    request: LanCompatibility,
+    off: Option<LanCompatibility>,
+    on: Option<LanCompatibility>,
+    host_on: bool,
+) -> bool {
+    if host_on {
+        Some(request) == off
+    } else {
+        Some(request) == on
+    }
 }
 
 /// Fold a mechanism fingerprint into a retail compatibility word;

@@ -103,10 +103,14 @@ Potomac 窄桥到达 20→**61**、死亡 6→**0**、最终卡死 74→39、换
   配置指纹（全关 0=上游身份；convoy 语义变化后为
   `ironmarshal-sim-v2`）进存档头+配置本体序列化恢复、回放头+
   startup 记录配置、world_hash 条件折叠；LAN 握手折叠进
-  rules 词但游戏内无开关恒传 0，开关落地时须接真实指纹
-  （见 BENCH.md 兼容身份节）。
-- [ ] 游戏内机制开关 + LAN 真实指纹接入（默认开启的工程前置；
-  开关落地前机制只能 sim-bench 开）。
+  rules 词，游戏内开关落地后 join 传真实指纹（见 BENCH.md
+  兼容身份节与游戏内开关节）。
+- [x] 游戏内机制开关 + LAN 真实指纹接入（2026-12-26
+  feature/ingame-switch）：遭遇战/房间级开关「IronMarshal
+  Pathfinding / 铁帅寻路增强」默认关，开启 =
+  adaptive+faction 定版组合，房主决定随房间 options 同步；
+  LAN join 传真实指纹、可证明不一致时拒绝（限制见 BENCH.md
+  游戏内开关节）。
 - [ ] 默认开启本身：以上满足后由 Logan 拍板默认组合
   （候选 `--adaptive --faction`）与开启范围。
 

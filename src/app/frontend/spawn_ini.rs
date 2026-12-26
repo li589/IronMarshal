@@ -1075,6 +1075,7 @@ fn skirmish(
             .into(),
         ),
         extra_upgrade_crates: boolean(settings, "ExtraUpgradeCrates", false)?,
+        ironmarshal_pathfinding: boolean(settings, "IronMarshalPathfinding", false)?,
         ally_change_allowed: boolean(settings, "AlliesAllowed", false)?,
         bans: Default::default(),
         teams: None,

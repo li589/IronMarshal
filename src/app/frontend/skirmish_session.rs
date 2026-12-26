@@ -3566,6 +3566,7 @@ WOLTaunts=junk
         let sandbox_session = crate::skirmish_launch::SessionOptions {
             tech_level: 10,
             extra_upgrade_crates: true,
+            ironmarshal_pathfinding: false,
             upgrade_crate_limit: 64,
             bases: true,
             fog_of_war: false,

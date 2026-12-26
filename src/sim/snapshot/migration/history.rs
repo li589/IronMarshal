@@ -1266,6 +1266,13 @@ const HISTORY: &[Writer] = &[
             Filled("Simulation", "bridge_lock", &[0]),
         ],
     },
+    // IronMarshal Pathfinding, the in-game switch. An older save
+    // reads it off, upstream behaviour.
+    Writer {
+        layout: 0xC295_59DB,
+        after: &[0x855B_B319],
+        adds: &[Fields("GameOptions", &["ironmarshal_pathfinding"])],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

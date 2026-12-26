@@ -951,3 +951,59 @@ Potomac 友军 convoy 74/0/26 flips 2 请求 1650；amazon 友军
 adaptive（82,70↔103,70）93/0/7 flips 20；Hills 友军
 adaptive 63/0/37 flips 10 请求 15381；flat120 adaptive
 135/11/54。
+
+## 游戏内开关 + LAN 真实指纹（2026-12-26，feature/ingame-switch）
+
+设置体系摸底：VERA 自有房间选项已有先例
+（`no_harvester_auto_attack`/`extra_upgrade_crates` 等）——
+`GameOptions`（模拟层，`serde(default)`）←
+`SkirmishLaunchOptions`/`SessionOptions`（启动/会话通路）←
+遭遇战 Game Options UI（`SkirmishControlKey` 目录决定可见控件，
+分页）与房间 Game Options UI（`SESSION_CHECKBOXES`，房主可改、
+客人只读）；房间选项经 LAN `StockRoomSettings` 投影同步给客人；
+会话选项持久化进 VERA.INI `[Skirmish]` 与 saved setups；
+`initialize_skirmish_launch_houses` 是唯一
+`install_game_options` 点（帧零，sim 在手）。已有 Pathfinding
+复选框是 VERA 改进寻路 vs retail 寻路，语义不同，未复用。
+
+开关落点：`ironmarshal_pathfinding`（默认关）沿同一通路全链
+接入——遭遇战 Game Options 新控件「IronMarshal Pathfinding /
+铁帅寻路增强」（en/zh-CN 文案，ALL 目录可见、分页显示）、房间
+Game Options 右列新复选框（房主决定、随房间 options 同步、
+客人只读、变化触发 material-change 发布）、VERA.INI
+`[Skirmish] IronMarshalPathfinding` + saved setups + play
+profile 设置目录、spawn INI `[Settings] IronMarshalPathfinding`。
+开启语义 = `IronMarshalConfig::adaptive_faction_preset()`，
+与 sim-bench `--adaptive --faction` 逐项等价（yield 0.5、
+interface period 900+hold+trip 48+density 26、bridge-lock+
+holdfire+setback 4+clear 6+disperse+convoy+priority、定价与
+桥 faction 均开、拥堵场关）；内部参数不暴露。帧零在
+`install_game_options` 后 `apply_ironmarshal_config(preset)`；
+`fold_game_options` 开启时折叠 `ironmarshal-pathfinding-v1`
+（关时不折，默认 hash 不变）。存档新增 GameOptions 字段登记
+migration writer（layout `0xC295_59DB`，after `0x855B_B319`，
+老存档读关）；存档/回放指纹沿兼容身份轮自动跟随（配置本体
+序列化、头指纹校验、回放 startup 记录）。
+
+LAN：join 请求 compatibility 改传客人遭遇战会话开关的真实
+指纹（`compatibility_for_switch`，指纹仍折叠进 rules 词）；
+房主以房间开关比对，只在可证明不一致时拒绝（客人请求恰等于
+相反开关状态的 compatibility），拒绝原因 6（客人侧已有
+「规则不同」可读 modal）。限制：折叠词无法单独读出客人开关，
+客人 INI 与房主不同（匹配 neither）时放行，靠房间 options
+同步开关 + rules agreement 结算；房主加入后改开关经 options
+同步给客人采纳，握手只做加入时门控。无法实机双开验证，
+靠单测 + 代码审查。
+
+验证：`cargo check -p vera20k --all-targets` 通过；单测
+`ironmarshal_adaptive_faction_preset_is_the_ingame_switch`
+（预设非默认、开关开=预设指纹/关=0、经两 state 往返合并
+等于预设）与 `ironmarshal_switch_mismatch_is_refused_at_join`
+（同状态通过、异状态拒绝、INI 不同放行）通过；pathfinding
+138 passed/2 ignored（doctest WinError 448 未跑，同前）；
+snapshot history 布局测试通过；游戏本体 fast 构建
+（vera20k + sim-bench）通过。默认关四组 hash 逐字一致
+（flat120 `cd280674714a981d`、Potomac `3f9a6226fb213b17`、
+BayOPigs `e9dac7df8fbd5f9f`、Death `2f0564cb3d487924`，
+请求 388074/延后 280617，`ironmarshal_sim=0`）。默认仍关，
+默认开启只剩 Logan 拍默认组合与范围。
