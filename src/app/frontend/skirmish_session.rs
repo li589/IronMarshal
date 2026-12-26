@@ -20,7 +20,7 @@ use crate::map::skirmish_scenarios::{
 use crate::rules::ini_parser::IniFile;
 use crate::sim::rng::SimRng;
 use crate::skirmish_launch::{
-    LaunchCountry, RandomCountryRole, ShellRandomAssignmentState, SkirmishLaunchSession,
+    AiDifficulty, LaunchCountry, RandomCountryRole, ShellRandomAssignmentState, SkirmishLaunchSession,
     SkirmishLocalSlot,
 };
 use crate::skirmish_modes::{SkirmishGameMode, mode_by_id};
@@ -2340,13 +2340,19 @@ fn ai_row_type_from_persisted(value: i32) -> SkirmishAiRowType {
     }
 }
 
-/// Code 8 extends the original rows past LAN observer code 7. A bot is kept as
-/// the Normal computer whose difficulty it plays (RFC 0001 6j).
+/// Code 8 extends the original rows past LAN observer code 7. A bot row
+/// persists as its tier's native difficulty code (IronMarshal
+/// Novice/Standard/Expert); older saves without a tier read as Standard.
 fn persisted_row_type(value: SkirmishAiRowType) -> i32 {
     match value {
         SkirmishAiRowType::None => 1,
         SkirmishAiRowType::Hard => 4,
-        SkirmishAiRowType::Normal | SkirmishAiRowType::Bot(_) => 5,
+        SkirmishAiRowType::Normal => 5,
+        SkirmishAiRowType::Bot(_, difficulty) => match difficulty {
+            AiDifficulty::Hard => 4,
+            AiDifficulty::Easy => 6,
+            _ => 5,
+        },
         SkirmishAiRowType::Easy => 6,
         SkirmishAiRowType::Vera => 8,
     }

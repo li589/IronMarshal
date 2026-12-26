@@ -160,10 +160,19 @@ impl BotChoices {
         self.0.get(usize::from(n))
     }
 
-    /// A row type for each bot, as many as a row type can name.
+    /// Three row types for each bot (IronMarshal Novice/Standard/Expert),
+    /// as many bots as a row type can name.
     pub fn row_types(&self) -> impl Iterator<Item = super::SkirmishAiRowType> + '_ {
-        (0..self.0.len().min(usize::from(u8::MAX) + 1))
-            .map(|n| super::SkirmishAiRowType::Bot(n as u8))
+        use crate::skirmish_launch::AiDifficulty;
+        (0..self.0.len().min(usize::from(u8::MAX) + 1)).flat_map(|n| {
+            [
+                AiDifficulty::Easy,
+                AiDifficulty::Normal,
+                AiDifficulty::Hard,
+            ]
+            .into_iter()
+            .map(move |difficulty| super::SkirmishAiRowType::Bot(n as u8, difficulty))
+        })
     }
 }
 

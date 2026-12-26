@@ -781,14 +781,16 @@ pub enum SkirmishAiRowType {
     Normal,
     Hard,
     Vera,
-    /// VERA: the bot module [`SkirmishShellState::bots`]`[n]` plays the row
-    /// (RFC 0001 6j); its house has the Normal computer's difficulty.
-    Bot(u8),
+    /// IronMarshal: the bot module [`SkirmishShellState::bots`]`[n]` plays
+    /// the row (RFC 0001 6j) at the carried tier (Easy=Novice,
+    /// Normal=Standard, Hard=Expert); the tier only sets the house
+    /// difficulty the bot reads, its economy stays the player's row.
+    Bot(u8, AiDifficulty),
 }
 
 impl SkirmishAiRowType {
-    /// The row's word in a room's options; no room offers bots, which
-    /// read as Normal.
+    /// The row's word in a room's options; no room offers bots, so a bot
+    /// row reads as its tier's native difficulty there.
     pub const fn item_data(self) -> i32 {
         match self.difficulty() {
             None => -1,
@@ -804,7 +806,11 @@ impl SkirmishAiRowType {
         match self {
             Self::None => None,
             Self::Easy => Some(AiDifficulty::Easy),
-            Self::Normal | Self::Bot(_) => Some(AiDifficulty::Normal),
+            Self::Normal => Some(AiDifficulty::Normal),
+            Self::Bot(_, difficulty) => Some(match difficulty {
+                AiDifficulty::Easy | AiDifficulty::Normal | AiDifficulty::Hard => difficulty,
+                AiDifficulty::Vera => AiDifficulty::Normal,
+            }),
             Self::Hard => Some(AiDifficulty::Hard),
             Self::Vera => Some(AiDifficulty::Vera),
         }
@@ -819,7 +825,7 @@ impl SkirmishAiRowType {
             Self::Normal => ("GUI:AINormal", "Normal"),
             Self::Hard => ("GUI:AIHard", "Hard"),
             Self::Vera => ("VERA:DifficultyVera", "VERA AI"),
-            Self::Bot(_) => ("VERA:Bot", "Bot"),
+            Self::Bot(..) => ("VERA:Bot", "Bot"),
         }
     }
 }
