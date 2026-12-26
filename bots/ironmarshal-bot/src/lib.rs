@@ -1,4 +1,4 @@
-//! IronMarshal Bot (M5a): a Wasm seat bot with an economy + strategic
+//! IronMarshal Bot (M5b): a Wasm seat bot with an economy + strategic
 //! skeleton. It deploys its MCV, follows a build order (power, barracks,
 //! refinery, war factory, radar/airforce, second refinery, lab, more
 //! power), maintains harvesters, refuses to hoard (combat production
@@ -67,6 +67,11 @@ static SKIP_ENTRY: AtomicI64 = AtomicI64::new(-1);
 static SKIP_UNTIL: AtomicI64 = AtomicI64::new(0);
 static QUEUE_TRIES: AtomicI64 = AtomicI64::new(0);
 static QUEUE_ENTRY: AtomicI64 = AtomicI64::new(-1);
+/// Visible enemy composition (updated in strategy, read in train).
+static ENEMY_AIR: AtomicI64 = AtomicI64::new(0);
+static ENEMY_INF: AtomicI64 = AtomicI64::new(0);
+static ENEMY_VEH: AtomicI64 = AtomicI64::new(0);
+static GUARD_FRAME: AtomicI64 = AtomicI64::new(-100000);
 
 fn me() -> House {
     House(ld(&ME))
@@ -95,6 +100,7 @@ struct Side {
     infantry: &'static str,
     vehicle: &'static str,
     vehicle2: &'static str,
+    anti_air: &'static str,
     defense: &'static str,
 }
 
@@ -112,6 +118,7 @@ const SIDES: [Side; 3] = [
         infantry: "E2",
         vehicle: "HTNK",
         vehicle2: "APOC",
+        anti_air: "HTK",
         defense: "TESLA",
     },
     Side {
@@ -127,6 +134,7 @@ const SIDES: [Side; 3] = [
         infantry: "E1",
         vehicle: "MTNK",
         vehicle2: "SREF",
+        anti_air: "FV",
         defense: "ATESLA",
     },
     Side {
@@ -142,6 +150,7 @@ const SIDES: [Side; 3] = [
         infantry: "INIT",
         vehicle: "YTNK",
         vehicle2: "YHVR",
+        anti_air: "YGAT",
         defense: "YAPSYT",
     },
 ];
@@ -159,22 +168,30 @@ const INFANTRY: usize = 9;
 const VEHICLE: usize = 10;
 const VEHICLE2: usize = 11;
 const DEFENSE: usize = 12;
-const SLOTS: usize = 13;
+const ANTI_AIR: usize = 13;
+const SLOTS: usize = 14;
 
 /// Build order: (slot, standing target). The second refinery is the
 /// M5a expansion step; deeper expansion is M5b.
-const BUILD_ORDER: [(usize, i64); 11] = [
+const BUILD_ORDER: [(usize, i64); 18] = [
     (POWER, 1),
     (BARRACKS, 1),
     (REFINERY, 1),
     (WAR_FACTORY, 1),
     (RADAR, 1),
-    (DEFENSE, 2),
     (REFINERY, 2),
     (WAR_FACTORY, 2),
+    (DEFENSE, 2),
     (LAB, 1),
-    (DEFENSE, 4),
+    (REFINERY, 3),
+    (WAR_FACTORY, 3),
+    (BARRACKS, 2),
     (POWER, 3),
+    (DEFENSE, 4),
+    (REFINERY, 4),
+    (WAR_FACTORY, 4),
+    (POWER, 5),
+    (DEFENSE, 6),
 ];
 
 static TYPES: [[AtomicI64; SLOTS]; 3] = [const { [const { AtomicI64::new(0) }; SLOTS] }; 3];
@@ -258,7 +275,10 @@ fn collect(slot: usize, army: &mut [Techno], mut len: usize) -> usize {
 }
 
 fn army_size() -> i64 {
-    count_standing(INFANTRY) + count_standing(VEHICLE) + count_standing(VEHICLE2)
+    count_standing(INFANTRY)
+        + count_standing(VEHICLE)
+        + count_standing(VEHICLE2)
+        + count_standing(ANTI_AIR)
 }
 
 fn distance2(a: Cell, b: Cell) -> i64 {
@@ -285,6 +305,7 @@ fn start() {
             names.vehicle,
             names.vehicle2,
             names.defense,
+            names.anti_air,
         ];
         for (slot, name) in all.iter().enumerate() {
             if let Ok(found) = TypeRef::techno_type(name) {
@@ -350,10 +371,13 @@ fn tick() {
     };
     let visit = ld(&VISITS);
     st(&VISITS, visit + 1);
-    match visit % 3 {
-        0 => build(yard_cell),
-        1 => train(),
-        _ => strategy(yard_cell),
+    // Train every visit so production queues never idle between jobs;
+    // build and strategy alternate.
+    train();
+    if visit % 2 == 0 {
+        build(yard_cell);
+    } else {
+        strategy(yard_cell);
     }
 }
 
@@ -395,7 +419,7 @@ fn build(yard_cell: Cell) {
         return;
     }
     // Low power jumps the build order.
-    if get(house, Prop::LowPower).unwrap_or(0) != 0 && count_standing(POWER) < 4 {
+    if get(house, Prop::LowPower).unwrap_or(0) != 0 && count_standing(POWER) < 6 {
         let _ = house.order(&Order::queue_production(ty(POWER)));
         return;
     }
@@ -414,6 +438,23 @@ fn build(yard_cell: Cell) {
             (0..BUILD_ORDER.len()).find(|&i| i as i64 != ld(&SKIP_ENTRY) && counts[i] < targets[i]);
     }
     let Some(entry) = entry else {
+        // Build order exhausted: convert surplus money into more
+        // economy/production instead of letting it sit.
+        let kind = decision::surplus_build(
+            get(house, Prop::Money).unwrap_or(0),
+            count_standing(REFINERY),
+            count_standing(WAR_FACTORY),
+            count_standing(DEFENSE),
+        );
+        let slot = match kind {
+            1 => REFINERY,
+            2 => WAR_FACTORY,
+            3 => BARRACKS,
+            4 => DEFENSE,
+            5 => POWER,
+            _ => return,
+        };
+        let _ = house.order(&Order::queue_production(ty(slot)));
         return;
     };
     let (slot, _) = BUILD_ORDER[entry];
@@ -442,9 +483,16 @@ fn build(yard_cell: Cell) {
 }
 
 fn place(building: TypeRef, yard_cell: Cell) {
+    // Refineries anchor to the nearest seen ore patch (expansion
+    // utility: ore first, then distance); everything else rings the yard.
+    let anchor = if building.0 == ty(REFINERY).0 {
+        nearest_ore(yard_cell).unwrap_or(yard_cell)
+    } else {
+        yard_cell
+    };
     let target = 20 + 12 * ld(&PLACE_FAILS).min(8);
     let mut find = Find::cells()
-        .near(yard_cell, 14 * 256)
+        .near(yard_cell, 20 * 256)
         .of_type(building)
         .seen_by(me())
         .where_prop(Prop::Placeable, Op::Eq, 1);
@@ -457,7 +505,11 @@ fn place(building: TypeRef, yard_cell: Cell) {
             break;
         };
         for &raw in &cells[..count] {
-            let score = (distance2(Cell(raw), yard_cell) - target).abs();
+            let score = if anchor.0 != yard_cell.0 {
+                distance2(Cell(raw), anchor) + distance2(Cell(raw), yard_cell) / 4
+            } else {
+                (distance2(Cell(raw), yard_cell) - target).abs()
+            };
             if score < best_score {
                 best = raw;
                 best_score = score;
@@ -473,45 +525,147 @@ fn place(building: TypeRef, yard_cell: Cell) {
     }
 }
 
+/// Nearest ore cell the bot has seen (fair play: `seen_by`).
+fn nearest_ore(from: Cell) -> Option<Cell> {
+    let mut find =
+        Find::cells()
+            .near(from, 32 * 256)
+            .seen_by(me())
+            .where_prop(Prop::Ore, Op::Gt, 0);
+    let mut page = [NO_HANDLE; 32];
+    let mut after = 0;
+    let mut best: Option<Cell> = None;
+    let mut best_utility = i64::MIN;
+    for _ in 0..6 {
+        let Ok((count, next)) = find.page(&mut page, after) else {
+            break;
+        };
+        for &raw in &page[..count] {
+            let cell = Cell(raw);
+            let utility = decision::expansion_utility(1, distance2(cell, from), 0);
+            if utility > best_utility {
+                best_utility = utility;
+                best = Some(cell);
+            }
+        }
+        if next == 0 {
+            break;
+        }
+        after = next;
+    }
+    best
+}
+
+/// M5b harvester care: idle harvesters go back to ore; a harvester with
+/// visible enemies close by gets a guard detachment from the reserve.
+fn harvester_care(yard_cell: Cell, frame: i64) {
+    let mut harvesters = [Techno(NO_HANDLE); 16];
+    let len = collect(HARVESTER, &mut harvesters, 0);
+    if len == 0 {
+        return;
+    }
+    let mut idle = [Techno(NO_HANDLE); 8];
+    let mut idle_len = 0usize;
+    let mut threatened: Option<Techno> = None;
+    for &unit in &harvesters[..len] {
+        let mission = get(unit, Prop::Mission).unwrap_or(-1);
+        let moving = get(unit, Prop::Moving).unwrap_or(0);
+        if idle_len < idle.len()
+            && moving == 0
+            && (mission == Mission::Guard as i64
+                || mission == Mission::AreaGuard as i64
+                || mission == Mission::Stop as i64)
+        {
+            idle[idle_len] = unit;
+            idle_len += 1;
+        }
+        if threatened.is_none() && get(unit, Prop::NearbyEnemyCount).unwrap_or(0) > 0 {
+            threatened = Some(unit);
+        }
+    }
+    if idle_len > 0 {
+        if let Some(ore) = nearest_ore(yard_cell) {
+            let _ = me().order(&Order::harvest(&idle[..idle_len], ore));
+        }
+    }
+    if let Some(victim) = threatened {
+        if frame - ld(&GUARD_FRAME) >= 600 {
+            st(&GUARD_FRAME, frame);
+            let mut army = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+            let army_len = collect_army(&mut army);
+            let guards = army_len.min(4);
+            if guards > 0 {
+                let _ = me().order(&Order::guard(&army[..guards], victim));
+                Line::new()
+                    .text("ironmarshal: harvester guard dispatched")
+                    .log();
+            }
+        }
+    }
+}
+
 // ----------------------------------------------------------------- Train
 
 fn train() {
     let house = me();
     let army = army_size();
-    // Barracks: infantry up to the cap, and only while the anti-hoard
-    // rule allows combat production at all.
+    let money = get(house, Prop::Money).unwrap_or(0);
+    // Barracks: infantry to the composition cap, queue kept deep so the
+    // barracks never idles while money lasts.
     if count_standing(BARRACKS) > 0 {
         if get(house, Prop::Factory_Infantry_Ready).unwrap_or(0) != 0 {
             let _ = house.order(&Order::take_product(KIND_INFANTRY));
         }
-        if get(house, Prop::Factory_Infantry_Queued).unwrap_or(0) < 2
-            && count_standing(INFANTRY) < decision::INFANTRY_CAP
-            && decision::may_train_combat(army)
-        {
-            let _ = house.order(&Order::queue_production(ty(INFANTRY)));
+        let cap = decision::infantry_cap(ld(&ENEMY_INF), ld(&ENEMY_VEH));
+        for _ in 0..3 {
+            if get(house, Prop::Factory_Infantry_Queued).unwrap_or(0) >= 5
+                || count_standing(INFANTRY) + get(house, Prop::Factory_Infantry_Queued).unwrap_or(0)
+                    >= cap
+                || !decision::may_train_combat(army)
+            {
+                break;
+            }
+            if house.order(&Order::queue_production(ty(INFANTRY))).is_err() {
+                break;
+            }
         }
     }
-    // War factory: harvesters first (economy), then combat vehicles.
+    // War factory: harvesters first (economy), then counter-composition
+    // combat vehicles. Queue kept deep; multiple war factories speed
+    // the same house queue.
     if count_standing(WAR_FACTORY) > 0 {
         if get(house, Prop::Factory_Vehicle_Ready).unwrap_or(0) != 0 {
             let _ = house.order(&Order::take_product(KIND_VEHICLE));
         }
-        if get(house, Prop::Factory_Vehicle_Queued).unwrap_or(0) < 2 {
+        for _ in 0..3 {
+            if get(house, Prop::Factory_Vehicle_Queued).unwrap_or(0) >= 5 {
+                break;
+            }
             let harvesters = count_standing(HARVESTER);
             let want = decision::harvester_target(count_standing(REFINERY));
-            if harvesters < want {
-                let _ = house.order(&Order::queue_production(ty(HARVESTER)));
-            } else if decision::may_train_combat(army) {
-                // Advanced armor once the lab stands and money allows.
-                let slot = if count_standing(LAB) > 0
-                    && get(house, Prop::Money).unwrap_or(0) >= 2500
-                    && count_standing(VEHICLE2) < count_standing(VEHICLE)
-                {
-                    VEHICLE2
-                } else {
-                    VEHICLE
-                };
-                let _ = house.order(&Order::queue_production(ty(slot)));
+            let slot = if harvesters < want {
+                HARVESTER
+            } else if decision::may_train_combat(
+                army + get(house, Prop::Factory_Vehicle_Queued).unwrap_or(0),
+            ) {
+                match decision::pick_vehicle(
+                    ld(&ENEMY_AIR),
+                    ld(&ENEMY_VEH),
+                    count_standing(ANTI_AIR),
+                    count_standing(VEHICLE),
+                    count_standing(VEHICLE2),
+                    count_standing(LAB) > 0,
+                    money,
+                ) {
+                    decision::VehiclePick::AntiAir if !ty(ANTI_AIR).is_none() => ANTI_AIR,
+                    decision::VehiclePick::Advanced => VEHICLE2,
+                    _ => VEHICLE,
+                }
+            } else {
+                break;
+            };
+            if house.order(&Order::queue_production(ty(slot))).is_err() {
+                break;
             }
         }
     }
@@ -524,7 +678,19 @@ fn strategy(yard_cell: Cell) {
     let army = army_size();
     let threat = visible_threat(yard_cell);
     let since_wave = frame - ld(&WAVE_FRAME);
-    let next = decision::next_mode(mode(), army, threat, since_wave >= decision::WAVE_COOLDOWN);
+    let threshold = decision::attack_threshold(
+        get(me(), Prop::Money).unwrap_or(0),
+        count_standing(REFINERY),
+    );
+    let next = decision::next_mode(
+        mode(),
+        army,
+        threat,
+        since_wave >= decision::WAVE_COOLDOWN,
+        threshold,
+    );
+    scan_enemy_composition();
+    harvester_care(yard_cell, frame);
     if next != mode() {
         st(&MODE, next.code());
         Line::new()
@@ -557,15 +723,47 @@ fn strategy(yard_cell: Cell) {
         Mode::Attack => {
             // No suicide wave with the starting escort: the economy
             // (refinery + war factory) must stand first.
-            if decision::should_attack(next, army, since_wave)
+            if decision::should_attack(next, army, since_wave, threshold)
                 && count_standing(REFINERY) > 0
                 && count_standing(WAR_FACTORY) > 0
             {
-                attack_wave(yard_cell, frame);
+                attack_wave(yard_cell, frame, threshold);
             }
         }
         Mode::Develop => {}
     }
+}
+
+/// Visible enemy composition counts for counter-production
+/// (fair play: `Visible` only).
+fn scan_enemy_composition() {
+    let mut find = Find::objects()
+        .seen_by(me())
+        .where_prop(Prop::Visible, Op::Eq, 1)
+        .where_prop(Prop::Relation, Op::Eq, Relation::Enemy as i64);
+    let mut page = [NO_HANDLE; 32];
+    let mut after = 0;
+    let (mut air, mut inf, mut veh) = (0i64, 0i64, 0i64);
+    for _ in 0..6 {
+        let Ok((count, next)) = find.page(&mut page, after) else {
+            break;
+        };
+        for &raw in &page[..count] {
+            match get(Techno(raw), Prop::Category).unwrap_or(-1) {
+                c if c == Category::Aircraft as i64 => air += 1,
+                c if c == Category::Infantry as i64 => inf += 1,
+                c if c == Category::Vehicle as i64 => veh += 1,
+                _ => {}
+            }
+        }
+        if next == 0 {
+            break;
+        }
+        after = next;
+    }
+    st(&ENEMY_AIR, air);
+    st(&ENEMY_INF, inf);
+    st(&ENEMY_VEH, veh);
 }
 
 /// Visible enemy combat units near the yard (fair play: `Visible` only).
@@ -604,6 +802,7 @@ fn visible_threat(yard_cell: Cell) -> i64 {
 fn collect_army(army: &mut [Techno; vera20k_sdk::ORDER_UNITS]) -> usize {
     let len = collect(VEHICLE, army, 0);
     let len = collect(VEHICLE2, army, len);
+    let len = collect(ANTI_AIR, army, len);
     collect(INFANTRY, army, len)
 }
 
@@ -618,10 +817,10 @@ fn defend(yard_cell: Cell) {
     let _ = me().order(&Order::attack_move(&army[..len], yard_cell));
 }
 
-fn attack_wave(yard_cell: Cell, frame: i64) {
+fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
     let mut army = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
     let len = collect_army(&mut army);
-    if (len as i64) < decision::ATTACK_THRESHOLD {
+    if (len as i64) < threshold {
         return;
     }
     let reserve = decision::reserve_count(Mode::Attack, len as i64) as usize;
