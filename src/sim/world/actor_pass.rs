@@ -836,8 +836,22 @@ impl Simulation {
                 )
             })
             .collect();
+        let alliances = &self.house_alliances;
+        let interner = &self.interner;
+        let allied = |a: u32, b: u32| {
+            a == b
+                || (alliances.is_allied(
+                    interner,
+                    crate::sim::intern::InternedId::from_index(a),
+                    crate::sim::intern::InternedId::from_index(b),
+                ) && alliances.is_allied(
+                    interner,
+                    crate::sim::intern::InternedId::from_index(b),
+                    crate::sim::intern::InternedId::from_index(a),
+                ))
+        };
         let moves = match &mut self.bridge_lock {
-            Some(lock) => lock.convoy_moves(self.session.tick(), &units),
+            Some(lock) => lock.convoy_moves(self.session.tick(), &units, &allied),
             None => Vec::new(),
         };
         if moves.is_empty() {

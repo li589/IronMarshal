@@ -1441,6 +1441,29 @@ struct BridgeSegment {
     /// diverts instead of queueing for one bridge.
     #[serde(default)]
     suspended: bool,
+    /// M4h: tick the current drain episode began, across
+    /// abort/re-fire cycles. The M4.2 abort keeps ageing and
+    /// re-fires draining next tick, resetting `drain_since`
+    /// every timeout, so a drain blocked by arrived units
+    /// parked in the exit corridor (amazon allied: holders
+    /// [0,4], yielded 54, frozen from tick 1000) never
+    /// completes and the yielded column never restores.
+    /// Cumulative age lets the lock force the flip.
+    #[serde(default)]
+    drain_age_since: Option<u64>,
+    /// M4h: last tick each travel sign had holders or
+    /// waiters at this segment, for empty-segment direction
+    /// hysteresis (a long deck re-arbitrating in every
+    /// platoon gap flips hundreds of times: Hills allied
+    /// flips 402).
+    #[serde(default)]
+    last_presence: [u64; 2],
+    /// M4h diagnostic: flips attributed to this segment and
+    /// ticks spent contested, for bench summary only.
+    #[serde(default)]
+    seg_flips: u64,
+    #[serde(default)]
+    contested_ticks: u64,
     /// M4g unit-type grade, recomputed each refresh: the
     /// only traffic at this segment is infantry, which
     /// shares sub-cell positions and shuffles through
@@ -1621,6 +1644,7 @@ impl BridgeLockState {
         &mut self,
         tick: u64,
         units: &[((u16, u16), Option<(u16, u16)>, u64, u32, u8, bool)],
+        allied: &dyn Fn(u32, u32) -> bool,
     ) -> Vec<(u64, (u16, u16))> {
         if !self.convoy || !self.faction {
             return Vec::new();
@@ -1719,7 +1743,7 @@ impl BridgeLockState {
         // Displace waiting units blocking an exit corridor.
         let mut ordered: Vec<_> = units.iter().collect();
         ordered.sort_by_key(|unit| unit.2);
-        for &&(cell, dest, id, _, priority, vehicle) in &ordered {
+        for &&(cell, dest, id, house, priority, vehicle) in &ordered {
             let Some(dest) = dest else { continue };
             // M4g unit-type grade: infantry share sub-cell
             // positions and shuffle through an exit face
@@ -1767,6 +1791,27 @@ impl BridgeLockState {
                     }
                 };
                 if sign != -segment.direction {
+                    continue;
+                }
+                // M4h: convoy yielding is for friendly columns.
+                // A segment can be uncontested in a window where
+                // only one house is counted in its zone (the
+                // other column's destinations fall inside the
+                // deck span, so the zone test declines them),
+                // and the displacement then yielded enemy
+                // waiters aside and restored them on the flip,
+                // churning re-paths (Hills enemy convoy
+                // requests 3,088 -> 6,331). Only yield a unit
+                // allied with every house on the deck or
+                // travelling the locked direction.
+                let friendly = units.iter().all(|&(ucell, udest, _, uhouse, _, _)| {
+                    let crossing = segment.contains(ucell)
+                        || udest.is_some_and(|udest| {
+                            segment.travel_sign(ucell, udest) == Some(segment.direction)
+                        });
+                    !crossing || allied(house, uhouse)
+                });
+                if !friendly {
                     continue;
                 }
                 let (low, high) = if segment.axis_x {
@@ -1889,6 +1934,16 @@ impl BridgeLockState {
             if !past_exit || !(lat_low..=lat_high).contains(&lateral) {
                 continue;
             }
+            // M4h: dispersal exists to clear the exit for the
+            // next batch; with nobody waiting opposite it only
+            // churns parked units into re-paths (Hills enemy
+            // disperse alone requests +19%).
+            if self.adaptive {
+                let opposite = usize::from(segment.direction < 0);
+                if segment.waiters[opposite] == 0 {
+                    continue;
+                }
+            }
             let target_lateral = if lateral - lat_low <= lat_high - lateral {
                 lat_low - 6
             } else {
@@ -2010,13 +2065,15 @@ impl BridgeLockState {
                 .iter()
                 .map(|segment| {
                     format!(
-                        "seg{:?} dir={} drain={} contested={} holders={:?} waiters={:?} len={} wid={} bypass={} exit_space={} suspended={} clear={} setback={}",
+                        "seg{:?} dir={} drain={} contested={} holders={:?} waiters={:?} seg_flips={} contested_ticks={} len={} wid={} bypass={} exit_space={} suspended={} clear={} setback={}",
                         segment.bounds,
                         segment.direction,
                         segment.draining,
                         segment.contested,
                         segment.holders,
                         segment.waiters,
+                        segment.seg_flips,
+                        segment.contested_ticks,
                         segment.length(),
                         segment.width(),
                         segment.bypass_near,
@@ -2121,6 +2178,10 @@ impl BridgeLockState {
                     exit_space_min: 0,
                     suspended: false,
                     infantry_only: false,
+                    drain_age_since: old.and_then(|segment| segment.drain_age_since),
+                    last_presence: old.map_or([0, 0], |segment| segment.last_presence),
+                    seg_flips: old.map_or(0, |segment| segment.seg_flips),
+                    contested_ticks: old.map_or(0, |segment| segment.contested_ticks),
                 });
             }
         }
@@ -2258,8 +2319,21 @@ impl BridgeLockState {
             }
             for &(cell, dest, id, _, priority, _) in units {
                 let Some(dest) = dest else { continue };
-                let Some(sign) = segment.travel_sign(cell, dest) else {
-                    continue;
+                // M4h: a destination inside the deck span made
+                // travel_sign decline a unit already on the
+                // deck: uncounted as a holder, the segment
+                // read empty under traffic and re-arbitrated
+                // around it. Count deck units by the way they
+                // are actually travelling (convoy/adaptive).
+                let sign = match segment.travel_sign(cell, dest) {
+                    Some(sign) => sign,
+                    None if (self.adaptive || self.convoy) && segment.contains(cell) => {
+                        match segment.toward_sign(cell, dest) {
+                            Some(sign) => sign,
+                            None => continue,
+                        }
+                    }
+                    None => continue,
                 };
                 let side = usize::from(sign > 0);
                 if segment.contains(cell) {
@@ -2309,6 +2383,25 @@ impl BridgeLockState {
             segment.holders = holders;
             segment.waiters = waiters;
             for side in 0..2 {
+                if holders[side] > 0 || waiters[side] > 0 {
+                    segment.last_presence[side] = tick;
+                }
+            }
+            if segment.contested {
+                segment.contested_ticks += 1;
+                if self.adaptive {
+                    // M4h: contested suspends the lock; freeze
+                    // arbitration too instead of flip-flopping
+                    // direction behind the suspension (Hills
+                    // enemy flips 68 while contested, each
+                    // uncontested window pulsing the gate).
+                    segment.direction = 0;
+                    segment.draining = false;
+                    segment.drain_age_since = None;
+                    continue;
+                }
+            }
+            for side in 0..2 {
                 let sign = if side == 1 { 1 } else { -1 };
                 if waiters[side] > 0 && segment.direction == -sign {
                     segment.wait_since[side].get_or_insert(tick);
@@ -2320,10 +2413,18 @@ impl BridgeLockState {
             if holders[0] > 0 && holders[1] > 0 {
                 // Both directions already inside (claimed before the
                 // lock saw them, or pushed in): admit nobody new
-                // until one direction clears.
-                segment.direction = 0;
+                // until one direction clears. M4h adaptive keeps
+                // the claimed direction through the interlock
+                // instead of resetting to idle: the reset made
+                // every clearance a fresh claim (flips counted
+                // in the hundreds on Hills) and pulsed the gate
+                // for the next platoon.
+                if !self.adaptive {
+                    segment.direction = 0;
+                }
                 if !segment.draining {
                     segment.drain_since = tick;
+                    segment.drain_age_since.get_or_insert(tick);
                 }
                 segment.draining = true;
                 continue;
@@ -2334,6 +2435,7 @@ impl BridgeLockState {
                     segment.direction = sign;
                     segment.since_tick = tick;
                     self.flips += 1;
+                    segment.seg_flips += 1;
                 }
                 let opposite = usize::from(sign < 0);
                 let starved = waiter_weight[opposite] >= BRIDGE_LOCK_Q_MIN
@@ -2343,6 +2445,33 @@ impl BridgeLockState {
                 if starved && !segment.draining {
                     segment.draining = true;
                     segment.drain_since = tick;
+                    segment.drain_age_since.get_or_insert(tick);
+                }
+                // M4h drain force-flip: a drain blocked past a
+                // length-graded cumulative limit (arrived units
+                // parked in the exit corridor, tail holders
+                // unable to leave) flips anyway and restores
+                // the yielded column; the tail is already on
+                // the deck and never gated, and the incoming
+                // column passes it on a multi-cell-wide deck.
+                // Without this the abort/re-fire cycle freezes
+                // the segment for the rest of the match
+                // (amazon allied 39/100, house1 0/50 across).
+                if self.convoy
+                    && segment.draining
+                    && waiters[opposite] > 0
+                    && segment.drain_age_since.is_some_and(|since| {
+                        tick.saturating_sub(since)
+                            >= 250 + u64::try_from(segment.length().max(0)).unwrap_or(0) * 25
+                    })
+                {
+                    segment.direction = -sign;
+                    segment.draining = false;
+                    segment.drain_age_since = None;
+                    segment.since_tick = tick;
+                    self.flips += 1;
+                    segment.seg_flips += 1;
+                    continue;
                 }
                 // A drain that cannot clear (the exit is packed by
                 // the waiting column) must not freeze the segment:
@@ -2380,11 +2509,13 @@ impl BridgeLockState {
             // Empty segment: settle who may enter next.
             if segment.draining {
                 segment.draining = false;
+                segment.drain_age_since = None;
                 let waiting = [waiters[0] > 0, waiters[1] > 0];
                 if waiting[0] != waiting[1] {
                     segment.direction = if waiting[1] { 1 } else { -1 };
                     segment.since_tick = tick;
                     self.flips += 1;
+                    segment.seg_flips += 1;
                     continue;
                 }
             }
@@ -2403,10 +2534,35 @@ impl BridgeLockState {
                     segment.direction = -current;
                     segment.since_tick = tick;
                     self.flips += 1;
+                    segment.seg_flips += 1;
+                    continue;
+                }
+                // M4h empty-segment hysteresis: a platoon gap
+                // (no same-side waiter in the approach zone,
+                // deck momentarily empty) must not hand the
+                // direction to the opposite column and back
+                // when the next platoon arrives. Keep the
+                // direction for a length-graded grace after
+                // the last same-side presence; ageing above
+                // still flips for a starved column.
+                if self.adaptive
+                    && segment.length() >= 14
+                    && waiters[side] == 0
+                    && waiters[opposite] > 0
+                    && tick.saturating_sub(segment.last_presence[side])
+                        < u64::try_from((segment.length() * 12).clamp(180, 360)).unwrap_or(180)
+                {
                     continue;
                 }
                 if waiters[side] == 0 && waiters[opposite] == 0 {
-                    segment.direction = 0;
+                    // M4h adaptive: keep the last direction
+                    // through an idle gap; resetting to 0 made
+                    // every platoon a fresh claim and flip.
+                    // Ageing above still flips for a starved
+                    // opposite column.
+                    if !self.adaptive {
+                        segment.direction = 0;
+                    }
                     continue;
                 }
             }
@@ -2428,6 +2584,7 @@ impl BridgeLockState {
             if segment.direction != current && segment.direction != 0 {
                 segment.since_tick = tick;
                 self.flips += 1;
+                segment.seg_flips += 1;
             }
         }
     }
@@ -2462,6 +2619,9 @@ impl BridgeLockState {
             let sign = match dest {
                 Some(dest) => match segment.travel_sign(source, dest) {
                     Some(sign) => sign,
+                    // M4h: destination inside the deck span
+                    // still enters against the lock; gate by
+                    // actual travel direction (see refresh).
                     None => return false,
                 },
                 None => {
@@ -2595,6 +2755,8 @@ impl BridgeLockState {
             segment.infantry_only.hash(hasher);
             segment.since_tick.hash(hasher);
             segment.wait_since.hash(hasher);
+            segment.drain_age_since.hash(hasher);
+            segment.last_presence.hash(hasher);
         }
     }
 }
@@ -2668,6 +2830,34 @@ impl BridgeSegment {
             return None;
         }
         Some(sign)
+    }
+
+    /// M4h fallback travel sign for a destination inside the
+    /// deck span: on the deck, the way the destination lies;
+    /// off the deck, toward the segment when bound into or
+    /// across its span. `None` when already past and bound
+    /// away, like `travel_sign`.
+    fn toward_sign(&self, cell: (u16, u16), dest: (u16, u16)) -> Option<i8> {
+        let (low, high) = if self.axis_x {
+            (i32::from(self.bounds.0), i32::from(self.bounds.2))
+        } else {
+            (i32::from(self.bounds.1), i32::from(self.bounds.3))
+        };
+        let cell_axis = self.axis_of(cell);
+        let dest_axis = self.axis_of(dest);
+        if self.contains(cell) {
+            if dest_axis == cell_axis {
+                return None;
+            }
+            return Some(if dest_axis > cell_axis { 1 } else { -1 });
+        }
+        if cell_axis < low && dest_axis >= low {
+            Some(1)
+        } else if cell_axis > high && dest_axis <= high {
+            Some(-1)
+        } else {
+            None
+        }
     }
 
     /// Chebyshev distance to the segment bounds when `cell` is in
