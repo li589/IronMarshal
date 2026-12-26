@@ -36,6 +36,10 @@ const AIR_ON: bool = true;
 /// M5d ablation switches.
 const IM_HARASS_ON: bool = true;
 const CRISIS_ON: bool = true;
+/// M5e-2 ablation switches.
+const AMBUSH_ON: bool = true;
+const DUAL_ON: bool = true;
+const WEIJIU_ON: bool = true;
 /// The dispatch key of the bot's one trigger.
 const ON_REFUSED: i32 = 1;
 /// A scouted start counts as reached within this many cells.
@@ -112,6 +116,28 @@ static RELOCATE_CELL: AtomicI64 = AtomicI64::new(0);
 static RELOCATE_SINCE: AtomicI64 = AtomicI64::new(0);
 static BOTTLENECK_CONTESTED: AtomicI64 = AtomicI64::new(-1);
 static BOTTLENECK_WAIT: AtomicI64 = AtomicI64::new(0);
+/// M5e-2 playbook state: ambush / dual-route flank / besiege-to-rescue.
+static ENEMY_POWER_TOTAL: AtomicI64 = AtomicI64::new(0);
+static AMBUSH: [AtomicI64; 12] = [const { AtomicI64::new(0) }; 12];
+static AMBUSH_START: AtomicI64 = AtomicI64::new(0);
+static AMBUSH_SINCE: AtomicI64 = AtomicI64::new(0);
+static AMBUSH_UNTIL: AtomicI64 = AtomicI64::new(0);
+static AMBUSH_COUNT: AtomicI64 = AtomicI64::new(0);
+static AMBUSH_TRIGGERS: AtomicI64 = AtomicI64::new(0);
+static AMBUSH_EXITS: AtomicI64 = AtomicI64::new(0);
+static AMBUSH_CELL: AtomicI64 = AtomicI64::new(0);
+static DUAL: [AtomicI64; 16] = [const { AtomicI64::new(0) }; 16];
+static DUAL_START: AtomicI64 = AtomicI64::new(0);
+static DUAL_SINCE: AtomicI64 = AtomicI64::new(0);
+static DUAL_UNTIL: AtomicI64 = AtomicI64::new(0);
+static DUAL_COUNT: AtomicI64 = AtomicI64::new(0);
+static DUAL_EXITS: AtomicI64 = AtomicI64::new(0);
+static DUAL_CELL: AtomicI64 = AtomicI64::new(0);
+static WEIJIU_SINCE: AtomicI64 = AtomicI64::new(0);
+static WEIJIU_UNTIL: AtomicI64 = AtomicI64::new(0);
+static WEIJIU_COUNT: AtomicI64 = AtomicI64::new(0);
+static WEIJIU_EXITS: AtomicI64 = AtomicI64::new(0);
+static WEIJIU_SUCCESS: AtomicI64 = AtomicI64::new(0);
 
 fn me() -> House {
     House(ld(&ME))
@@ -826,6 +852,7 @@ fn scan_enemy_composition(yard_cell: Cell) {
     let (mut air, mut inf, mut veh) = (0i64, 0i64, 0i64);
     let (mut harv, mut refinery_cell) = (0i64, 0i64);
     let (mut power_near, mut power_intel, mut peak_cell, mut peak_power) = (0i64, 0i64, 0i64, 0i64);
+    let mut power_total = 0i64;
     let intel = Cell(ld(&INTEL_CELL));
     for _ in 0..6 {
         let Ok((count, next)) = find.page(&mut page, after) else {
@@ -862,6 +889,7 @@ fn scan_enemy_composition(yard_cell: Cell) {
                 let cost = get(Techno(unit_type), Prop::Cost).unwrap_or(700);
                 let hp = get(unit, Prop::HealthPercent).unwrap_or(100);
                 let power = decision::unit_power(cost, hp, 100);
+                power_total += power;
                 if let Ok(cell) = get(unit, Prop::Cell).map(Cell) {
                     if distance2(cell, yard_cell) <= 900 {
                         power_near += power;
@@ -882,6 +910,7 @@ fn scan_enemy_composition(yard_cell: Cell) {
         after = next;
     }
     st(&ENEMY_POWER_NEAR, power_near);
+    st(&ENEMY_POWER_TOTAL, power_total);
     st(&ENEMY_POWER_INTEL, power_intel);
     if peak_cell != 0 {
         st(&ENEMY_PEAK_CELL, peak_cell);
@@ -944,10 +973,18 @@ fn defend(yard_cell: Cell) {
     let mut keep = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
     let mut keep_len = 0usize;
     for &unit in &army[..len] {
-        if !is_retreating(unit, frame) {
-            keep[keep_len] = unit;
-            keep_len += 1;
+        if is_retreating(unit, frame) || in_squad(&AMBUSH, unit) {
+            continue;
         }
+        if ld(&WEIJIU_SINCE) > 0
+            && get(unit, Prop::Cell)
+                .map(Cell)
+                .is_ok_and(|c| distance2(c, yard_cell) > 900)
+        {
+            continue;
+        }
+        keep[keep_len] = unit;
+        keep_len += 1;
     }
     if keep_len == 0 {
         return;
@@ -994,8 +1031,60 @@ fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
             None => return,
         },
     };
+    // M5e-2 dual-route: flank (<=35%) to the intel cell when gates
+    // pass; otherwise the whole wave stays one deathball.
+    let mut main_send = send;
+    let flank_target = Cell(ld(&INTEL_CELL));
+    if DUAL_ON
+        && ld(&DUAL_START) <= 0
+        && frame >= ld(&DUAL_UNTIL)
+        && ld(&DUAL_COUNT) < decision::DUAL_MAX_PER_MATCH
+        && ld(&INTEL_CELL) != 0
+        && distance2(flank_target, target) > 225
+    {
+        let flank = (send as i64 * 30 / 100).min(16);
+        let own_power = decision::unit_power(900, 100, 100) * send as i64;
+        let flank_power = decision::unit_power(900, 100, 100) * flank;
+        let eta_main = decision::eta_frames(isqrt(distance2(yard_cell, target)), 100)
+            + ld(&BOTTLENECK_WAIT).max(0) * 15;
+        let eta_flank = decision::eta_frames(isqrt(distance2(yard_cell, flank_target)), 100)
+            + ld(&BOTTLENECK_WAIT).max(0) * 15;
+        if decision::dual_eligible(
+            len as i64,
+            flank,
+            own_power,
+            flank_power,
+            ld(&ENEMY_POWER_TOTAL),
+            eta_main,
+            eta_flank,
+            frame - ld(&INTEL_FRAME),
+        ) {
+            let f = flank as usize;
+            if me()
+                .order(&Order::attack_move(&army[send - f..send], flank_target))
+                .is_ok()
+            {
+                for (i, h) in DUAL.iter().enumerate() {
+                    st(h, if i < f { army[send - f + i].0 } else { 0 });
+                }
+                st(&DUAL_START, flank);
+                st(&DUAL_SINCE, frame);
+                st(&DUAL_CELL, flank_target.0);
+                st(&DUAL_COUNT, ld(&DUAL_COUNT) + 1);
+                main_send = send - f;
+                Line::new()
+                    .text("ironmarshal: dual start count ")
+                    .num(ld(&DUAL_COUNT))
+                    .text(" flank ")
+                    .num(flank)
+                    .text(" main ")
+                    .num(main_send as i64)
+                    .log();
+            }
+        }
+    }
     if me()
-        .order(&Order::attack_move(&army[..send], target))
+        .order(&Order::attack_move(&army[..main_send], target))
         .is_ok()
     {
         st(&WAVE_FRAME, frame);
@@ -1148,7 +1237,7 @@ fn micro(yard_cell: Cell, frame: i64, _current: Mode) -> bool {
             broke_off = true;
             continue;
         }
-        if !is_retreating(unit, frame) {
+        if !is_retreating(unit, frame) && !in_squad(&AMBUSH, unit) {
             healthy[healthy_len] = unit;
             healthy_len += 1;
         }
@@ -1257,6 +1346,21 @@ fn micro(yard_cell: Cell, frame: i64, _current: Mode) -> bool {
 
 // ------------------------------------------------------- Playbook (M5e-1)
 
+fn in_squad<const N: usize>(squad: &[AtomicI64; N], unit: Techno) -> bool {
+    unit.0 != 0 && squad.iter().any(|h| ld(h) == unit.0)
+}
+
+fn squad_alive<const N: usize>(squad: &[AtomicI64; N]) -> i64 {
+    squad
+        .iter()
+        .filter(|h| {
+            ld(h) != 0
+                && !Techno(ld(h)).is_none()
+                && get(Techno(ld(h)), Prop::HealthPercent).unwrap_or(0) > 0
+        })
+        .count() as i64
+}
+
 fn playbook(yard_cell: Cell, frame: i64, current: Mode) {
     if HARASS_ON {
         harass(yard_cell, frame, current);
@@ -1264,6 +1368,272 @@ fn playbook(yard_cell: Cell, frame: i64, current: Mode) {
     if AIR_ON {
         air_strike(yard_cell, frame, current);
     }
+    if AMBUSH_ON {
+        ambush(yard_cell, frame, current);
+    }
+    if DUAL_ON {
+        dual_exit_check(yard_cell, frame);
+    }
+    if WEIJIU_ON {
+        weijiu(yard_cell, frame, current);
+    }
+}
+
+/// M5e-2 defensive ambush: a squad waits on the flank of the enemy
+/// approach (IM peak cell), triggers when the enemy enters range.
+/// Defend-period play; never splits an attack wave.
+fn ambush(yard_cell: Cell, frame: i64, current: Mode) {
+    if ld(&AMBUSH_START) > 0 {
+        let alive = squad_alive(&AMBUSH);
+        let cell = Cell(ld(&AMBUSH_CELL));
+        let peak = Cell(ld(&ENEMY_PEAK_CELL));
+        let enemy_near_squad =
+            ld(&ENEMY_PEAK_CELL) != 0 && ld(&ENEMY_POWER_NEAR) > 0 && distance2(peak, cell) <= 144;
+        let bypassed = ld(&ENEMY_POWER_NEAR) > 0
+            && distance2(peak, yard_cell) <= 225
+            && distance2(peak, cell) > 225;
+        let triggered = enemy_near_squad
+            || AMBUSH
+                .iter()
+                .any(|h| ld(h) != 0 && get(Techno(ld(h)), Prop::NearbyEnemyCount).unwrap_or(0) > 0);
+        if triggered && !bypassed {
+            let mut squad = [Techno(NO_HANDLE); 12];
+            let mut n = 0usize;
+            for h in AMBUSH.iter() {
+                if ld(h) != 0 {
+                    squad[n] = Techno(ld(h));
+                    n += 1;
+                    st(h, 0);
+                }
+            }
+            if n > 0 {
+                let target = if ld(&ENEMY_PEAK_CELL) != 0 {
+                    peak
+                } else {
+                    cell
+                };
+                let _ = me().order(&Order::attack_move(&squad[..n], target));
+            }
+            st(&AMBUSH_START, 0);
+            st(&AMBUSH_UNTIL, frame + decision::AMBUSH_COOLDOWN);
+            st(&AMBUSH_TRIGGERS, ld(&AMBUSH_TRIGGERS) + 1);
+            Line::new()
+                .text("ironmarshal: ambush trigger alive ")
+                .num(alive)
+                .text(" triggers ")
+                .num(ld(&AMBUSH_TRIGGERS))
+                .log();
+            return;
+        }
+        if current == Mode::Attack
+            || decision::ambush_should_exit(
+                frame - ld(&AMBUSH_SINCE),
+                ld(&AMBUSH_START),
+                alive,
+                bypassed,
+            )
+        {
+            let mut squad = [Techno(NO_HANDLE); 12];
+            let mut n = 0usize;
+            for h in AMBUSH.iter() {
+                if ld(h) != 0 {
+                    squad[n] = Techno(ld(h));
+                    n += 1;
+                    st(h, 0);
+                }
+            }
+            if n > 0 {
+                let _ = me().order(&Order::move_to(&squad[..n], yard_cell));
+            }
+            st(&AMBUSH_START, 0);
+            st(&AMBUSH_UNTIL, frame + decision::AMBUSH_COOLDOWN);
+            st(&AMBUSH_EXITS, ld(&AMBUSH_EXITS) + 1);
+            Line::new()
+                .text("ironmarshal: ambush exit alive ")
+                .num(alive)
+                .text(" bypassed ")
+                .num(i64::from(bypassed))
+                .text(" exits ")
+                .num(ld(&AMBUSH_EXITS))
+                .log();
+        }
+        return;
+    }
+    // Start gate: enemy approaching (visible power near, peak known)
+    // but not yet a full defend emergency handled by micro alone.
+    if current == Mode::Attack
+        || frame < ld(&AMBUSH_UNTIL)
+        || ld(&AMBUSH_COUNT) >= decision::AMBUSH_MAX_PER_MATCH
+        || ld(&ENEMY_PEAK_CELL) == 0
+        || ld(&ENEMY_POWER_NEAR) <= 0
+    {
+        return;
+    }
+    let army = army_size();
+    let occupied = harass_alive();
+    let squad_size = (army * 30 / 100).min(decision::AMBUSH_MAX_UNITS);
+    let squad_power = decision::unit_power(900, 100, 100) * squad_size;
+    if !decision::ambush_eligible(
+        army,
+        squad_size,
+        occupied,
+        0,
+        squad_power,
+        ld(&ENEMY_POWER_NEAR),
+    ) {
+        return;
+    }
+    let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let len = collect(VEHICLE, &mut units, 0);
+    let mut squad = [Techno(NO_HANDLE); 12];
+    let mut n = 0usize;
+    for &unit in &units[..len] {
+        if n >= squad_size as usize {
+            break;
+        }
+        if !in_squad(&HARASS, unit) {
+            squad[n] = unit;
+            n += 1;
+        }
+    }
+    if (n as i64) < squad_size {
+        return;
+    }
+    // Ambush cell: two thirds from yard to enemy peak, offset flank.
+    let peak = Cell(ld(&ENEMY_PEAK_CELL));
+    let ax = (i64::from(yard_cell.x()) * 1 + i64::from(peak.x()) * 2) / 3;
+    let ay = (i64::from(yard_cell.y()) * 1 + i64::from(peak.y()) * 2) / 3;
+    let cell = Cell::at((ax + 4).clamp(1, 250) as u16, (ay - 4).clamp(1, 250) as u16);
+    if me().order(&Order::move_to(&squad[..n], cell)).is_ok() {
+        for (i, h) in AMBUSH.iter().enumerate() {
+            st(h, if i < n { squad[i].0 } else { 0 });
+        }
+        st(&AMBUSH_START, squad_size);
+        st(&AMBUSH_SINCE, frame);
+        st(&AMBUSH_CELL, cell.0);
+        st(&AMBUSH_COUNT, ld(&AMBUSH_COUNT) + 1);
+        Line::new()
+            .text("ironmarshal: ambush start count ")
+            .num(ld(&AMBUSH_COUNT))
+            .text(" units ")
+            .num(squad_size)
+            .text(" enemy_power ")
+            .num(ld(&ENEMY_POWER_NEAR))
+            .log();
+    }
+}
+
+/// M5e-2 dual-route flank exit check (launch is in attack_wave).
+fn dual_exit_check(yard_cell: Cell, frame: i64) {
+    if ld(&DUAL_START) <= 0 {
+        return;
+    }
+    let alive = squad_alive(&DUAL);
+    let flank_power = decision::unit_power(900, 100, 100) * alive;
+    // Enemy power near flank approximated by intel influence when the
+    // flank target is the intel cell.
+    let enemy_near = decision::decayed_power(ld(&ENEMY_POWER_INTEL), frame - ld(&INTEL_FRAME));
+    if decision::dual_should_exit(
+        frame - ld(&DUAL_SINCE),
+        ld(&DUAL_START),
+        alive,
+        flank_power,
+        enemy_near,
+    ) {
+        let mut squad = [Techno(NO_HANDLE); 16];
+        let mut n = 0usize;
+        for h in DUAL.iter() {
+            if ld(h) != 0 {
+                squad[n] = Techno(ld(h));
+                n += 1;
+                st(h, 0);
+            }
+        }
+        if n > 0 {
+            let _ = me().order(&Order::move_to(&squad[..n], yard_cell));
+        }
+        st(&DUAL_START, 0);
+        st(&DUAL_UNTIL, frame + decision::DUAL_COOLDOWN);
+        st(&DUAL_EXITS, ld(&DUAL_EXITS) + 1);
+        Line::new()
+            .text("ironmarshal: dual exit alive ")
+            .num(alive)
+            .text(" exits ")
+            .num(ld(&DUAL_EXITS))
+            .log();
+    }
+}
+
+/// M5e-2 besiege-to-rescue: while a wave is out and the base is
+/// pressed, keep the wave on the enemy base when exchange utility
+/// beats recall by 1.3x and the yard is not at risk. Active state
+/// makes defend() order only near-yard units (reserve), so the wave
+/// is not recalled.
+fn weijiu(yard_cell: Cell, frame: i64, current: Mode) {
+    let yard = owned(me(), ty(YARD));
+    let yard_hp = get(yard, Prop::HealthPercent).unwrap_or(100);
+    if ld(&WEIJIU_SINCE) > 0 {
+        let threat_cleared = ld(&ENEMY_POWER_NEAR) <= 0;
+        if decision::weijiu_should_exit(frame - ld(&WEIJIU_SINCE), yard_hp, threat_cleared) {
+            if threat_cleared && yard_hp >= 40 {
+                st(&WEIJIU_SUCCESS, ld(&WEIJIU_SUCCESS) + 1);
+            }
+            st(&WEIJIU_SINCE, 0);
+            st(&WEIJIU_UNTIL, frame + decision::WEIJIU_COOLDOWN);
+            st(&WEIJIU_EXITS, ld(&WEIJIU_EXITS) + 1);
+            Line::new()
+                .text("ironmarshal: weijiu exit success ")
+                .num(ld(&WEIJIU_SUCCESS))
+                .text(" exits ")
+                .num(ld(&WEIJIU_EXITS))
+                .log();
+        }
+        return;
+    }
+    if current != Mode::Defend
+        || frame < ld(&WEIJIU_UNTIL)
+        || ld(&WEIJIU_COUNT) >= decision::WEIJIU_MAX_PER_MATCH
+        || frame - ld(&WAVE_FRAME) > 2700
+        || ld(&WAVES) == 0
+    {
+        return;
+    }
+    // Wave units far from yard = exchange force; near units = reserve.
+    let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let len = collect_army(&mut units);
+    let mut far = 0i64;
+    for &unit in &units[..len] {
+        if get(unit, Prop::Cell)
+            .map(Cell)
+            .is_ok_and(|c| distance2(c, yard_cell) > 900)
+        {
+            far += 1;
+        }
+    }
+    if far < 8 {
+        return;
+    }
+    let exchange = decision::unit_power(900, 100, 100) * far;
+    let defend_benefit = ld(&ENEMY_POWER_NEAR).max(1);
+    let mcv_at_risk = yard_hp < 60 || ld(&ENEMY_POWER_NEAR) > exchange;
+    if !decision::weijiu_eligible(
+        exchange,
+        defend_benefit,
+        mcv_at_risk,
+        frame - ld(&INTEL_FRAME),
+    ) {
+        return;
+    }
+    st(&WEIJIU_SINCE, frame);
+    st(&WEIJIU_COUNT, ld(&WEIJIU_COUNT) + 1);
+    Line::new()
+        .text("ironmarshal: weijiu start count ")
+        .num(ld(&WEIJIU_COUNT))
+        .text(" far ")
+        .num(far)
+        .text(" enemy_power ")
+        .num(ld(&ENEMY_POWER_NEAR))
+        .log();
 }
 
 fn harass_alive() -> i64 {
