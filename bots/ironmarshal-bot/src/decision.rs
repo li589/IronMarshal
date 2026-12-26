@@ -410,3 +410,114 @@ pub fn crisis_relocate(
         && enemy_eta < reserve_eta
         && expected_loss * 2 > relocate_cost * 3
 }
+
+// ---------------------------------------------------- Playbook (M5e-2)
+// Spec: TACTICS-RESEARCH 2.4/2.5/2.7 + guardrails. Squad-level task
+// scheduling only; squads keep attack-move cohesion, the deathball
+// is never split into formation groups (M5c lesson).
+
+/// Defensive ambush: wait limit, cooldown, per-match cap.
+pub const AMBUSH_TIME_LIMIT: i64 = 1800;
+pub const AMBUSH_COOLDOWN: i64 = 1800;
+pub const AMBUSH_MAX_PER_MATCH: i64 = 4;
+pub const AMBUSH_MAX_UNITS: i64 = 12;
+/// Dual-route attack: time limit, cooldown, per-match cap, flank cap.
+pub const DUAL_TIME_LIMIT: i64 = 1800;
+pub const DUAL_COOLDOWN: i64 = 2700;
+pub const DUAL_MAX_PER_MATCH: i64 = 3;
+pub const DUAL_FLANK_PERCENT: i64 = 35;
+/// Besiege-to-rescue (wei-jiu): time limit, cooldown, per-match cap.
+pub const WEIJIU_TIME_LIMIT: i64 = 2700;
+pub const WEIJIU_COOLDOWN: i64 = 2700;
+pub const WEIJIU_MAX_PER_MATCH: i64 = 2;
+/// Combined playbook occupation cap (percent of army); reserve >= 25%.
+pub const PLAYBOOK_OCCUPY_PERCENT: i64 = 40;
+
+/// Ambush gate: fresh intel on an approaching enemy, squad power at
+/// least 1.2x the expected enemy vanguard, reserve stays home and
+/// combined playbook occupation stays within the cap.
+pub fn ambush_eligible(
+    army: i64,
+    squad: i64,
+    occupied: i64,
+    intel_age_frames: i64,
+    squad_power: i64,
+    enemy_vanguard_power: i64,
+) -> bool {
+    army >= 20
+        && squad >= 4
+        && squad <= AMBUSH_MAX_UNITS
+        && (occupied + squad) * 100 <= army * PLAYBOOK_OCCUPY_PERCENT
+        && army - occupied - squad >= army * RESERVE_PERCENT / 100
+        && intel_age_frames <= INTEL_VALID_FRAMES
+        && enemy_vanguard_power > 0
+        && squad_power * 10 >= enemy_vanguard_power * 12
+}
+
+/// Ambush exit: wait timeout, half the squad lost, or the enemy
+/// bypassed the ambush point (near the yard, far from the squad).
+pub fn ambush_should_exit(
+    elapsed: i64,
+    squad_start: i64,
+    squad_alive: i64,
+    bypassed: bool,
+) -> bool {
+    elapsed >= AMBUSH_TIME_LIMIT || squad_alive * 2 <= squad_start || bypassed
+}
+
+/// Dual-route gate: total power ratio >= 1.4, flank <= 35% of the
+/// army, main body alone at least 0.9 of enemy power, both routes
+/// ETA-aligned within 450 frames, flank target intel fresh.
+pub fn dual_eligible(
+    army: i64,
+    flank: i64,
+    own_power: i64,
+    flank_power: i64,
+    enemy_power: i64,
+    eta_main: i64,
+    eta_flank: i64,
+    intel_age_frames: i64,
+) -> bool {
+    army >= 24
+        && flank >= 4
+        && flank * 100 <= army * DUAL_FLANK_PERCENT
+        && enemy_power > 0
+        && own_power * 10 >= enemy_power * 14
+        && (own_power - flank_power) * 10 >= enemy_power * 9
+        && (eta_main - eta_flank).abs() <= 450
+        && intel_age_frames <= INTEL_VALID_FRAMES
+}
+
+/// Dual exit: time limit, half the flank lost, or flank meets a
+/// stronger enemy (local ratio < 0.7).
+pub fn dual_should_exit(
+    elapsed: i64,
+    flank_start: i64,
+    flank_alive: i64,
+    flank_power: i64,
+    enemy_near_flank_power: i64,
+) -> bool {
+    elapsed >= DUAL_TIME_LIMIT
+        || flank_alive * 2 <= flank_start
+        || (enemy_near_flank_power > 0 && flank_power * 10 < enemy_near_flank_power * 7)
+}
+
+/// Besiege-to-rescue gate: exchange expected benefit beats defend
+/// benefit by the 1.3 conservative factor; never gamble the MCV/yard.
+pub fn weijiu_eligible(
+    exchange_benefit: i64,
+    defend_benefit: i64,
+    mcv_at_risk: bool,
+    intel_age_frames: i64,
+) -> bool {
+    !mcv_at_risk
+        && intel_age_frames <= INTEL_VALID_FRAMES
+        && defend_benefit > 0
+        && exchange_benefit * 10 > defend_benefit * 13
+}
+
+/// Besiege exit: time limit without forcing recall, yard in danger,
+/// or threat cleared (success handled by caller logging).
+pub fn weijiu_should_exit(elapsed: i64, yard_hp_percent: i64, threat_cleared: bool) -> bool {
+    elapsed >= WEIJIU_TIME_LIMIT || yard_hp_percent < 40 || threat_cleared
+}
