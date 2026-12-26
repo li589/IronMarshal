@@ -234,6 +234,17 @@ static COUNT_CACHE: [AtomicI64; SLOTS] = [const { AtomicI64::new(-1) }; SLOTS];
 static COUNT_FRAME: AtomicI64 = AtomicI64::new(-1);
 static EXPAND_ESCORT_FRAME: AtomicI64 = AtomicI64::new(-100000);
 static DEPLOY_TRIES: AtomicI64 = AtomicI64::new(0);
+/// Crisis-survival state: far-radius threat (early warning before the
+/// group enters the 30/45-cell near rings), relocation arrival stamp
+/// for the post-move rebuild priority, and stop-loss sell accounting.
+static ENEMY_POWER_FAR: AtomicI64 = AtomicI64::new(0);
+static ENEMY_AIR_POWER_FAR: AtomicI64 = AtomicI64::new(0);
+static ENEMY_AIR_FAR: AtomicI64 = AtomicI64::new(0);
+static ENEMY_PEAK_FAR_CELL: AtomicI64 = AtomicI64::new(0);
+static RELOCATE_ARRIVED_FRAME: AtomicI64 = AtomicI64::new(-100000);
+static CRISIS_SOLD: AtomicI64 = AtomicI64::new(0);
+static REBUILD_SLOT: AtomicI64 = AtomicI64::new(-1);
+static REBUILD_FRAME: AtomicI64 = AtomicI64::new(-100000);
 
 fn me() -> House {
     House(ld(&ME))
@@ -752,6 +763,33 @@ fn deploy() {
         // 900 frames, money piling with no yard).
         let tries = ld(&DEPLOY_TRIES) + 1;
         st(&DEPLOY_TRIES, tries);
+        // Crisis-survival: the whole-army escort guarding the MCV
+        // surrounds it and blocks the deploy footprint (seed13:
+        // arrived 28516, deploy refused for 11000 frames, buildings
+        // stuck at 1 with 9521 credits unspent). Scatter the escort
+        // to a 12-cell ring before deploying; AA stays in range of
+        // the new yard without standing on it.
+        if ld(&RELOCATIONS) > 0 && tries % 6 == 1 {
+            if let Ok(cell) = get(mcv, Prop::Cell).map(Cell) {
+                let mut army = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+                let len = collect_army(&mut army);
+                let offsets = [(12i64, 0i64), (-12, 0), (0, 12), (0, -12)];
+                for (i, &unit) in army[..len].iter().enumerate() {
+                    let (dx, dy) = offsets[i % 4];
+                    let dest = Cell::at(
+                        (i64::from(cell.x()) + dx).clamp(2, 249) as u16,
+                        (i64::from(cell.y()) + dy).clamp(2, 249) as u16,
+                    );
+                    let _ = me().order(&Order::attack_move(&[unit], dest));
+                }
+                st(&DEPLOY_FRAME, frame + 180);
+                Line::new()
+                    .text("ironmarshal: crisis escort scatter for deploy units ")
+                    .num(len as i64)
+                    .log();
+                return;
+            }
+        }
         if tries % 3 == 0 {
             if let Ok(cell) = get(mcv, Prop::Cell).map(Cell) {
                 let offsets = [(6i64, 0i64), (-6, 0), (0, 6), (0, -6), (8, 8), (-8, -8)];
@@ -810,6 +848,54 @@ fn build(yard_cell: Cell) {
     {
         let _ = house.order(&Order::queue_production(ty(POWER)));
         return;
+    }
+    // Crisis-survival rebuild: for a while after a relocation
+    // arrival, the new site gets power -> refinery -> AA defense
+    // -> barracks -> war factory by near-yard counts, ahead of the
+    // normal order (old-site survivors otherwise satisfy every
+    // target and the new yard stands naked under the next wave).
+    if ld(&RELOCATIONS) > 0 && i64::from(frame()) - ld(&RELOCATE_ARRIVED_FRAME) < 12000 {
+        let air_threat = i64::from(frame()) - ld(&AIR_INTEL_FRAME) < 12000;
+        let rebuild: [(usize, i64); 5] = [
+            (POWER, 1),
+            (REFINERY, 1),
+            (AA_DEFENSE, if air_threat { 2 } else { 0 }),
+            (BARRACKS, 1),
+            (WAR_FACTORY, 1),
+        ];
+        for (slot, target) in rebuild {
+            if target == 0 || ty(slot).is_none() || count_near(slot, yard_cell) >= target {
+                continue;
+            }
+            let busy = if slot == AA_DEFENSE {
+                get(house, Prop::Factory_Defense_Queued).unwrap_or(0)
+            } else {
+                get(house, Prop::Factory_Building_Queued).unwrap_or(0)
+            };
+            // AA defense needs radar standing; without it the queue
+            // order is refused asynchronously every visit and blocks
+            // barracks/war-factory rebuild behind it (seed13 slot 22
+            // spam, 15879 credits idle). Throttle repeat attempts of
+            // the same slot for the same reason.
+            if slot == AA_DEFENSE && count_standing(RADAR) == 0 {
+                continue;
+            }
+            if ld(&REBUILD_SLOT) == slot as i64 && i64::from(frame()) - ld(&REBUILD_FRAME) < 900 {
+                continue;
+            }
+            if busy == 0 && get(house, Prop::Money).unwrap_or(0) >= 600 {
+                st(&REBUILD_SLOT, slot as i64);
+                st(&REBUILD_FRAME, i64::from(frame()));
+                if house.order(&Order::queue_production(ty(slot))).is_ok() {
+                    Line::new()
+                        .text("ironmarshal: crisis rebuild queue slot ")
+                        .num(slot as i64)
+                        .log();
+                }
+                return;
+            }
+            break;
+        }
     }
     // Playtest navy: waterside maps get a shipyard after radar.
     // Water = seen cells passable to float movement near the yard.
@@ -2391,6 +2477,8 @@ fn scan_enemy_composition(yard_cell: Cell) {
     let (mut power_near, mut power_intel, mut peak_cell, mut peak_power) = (0i64, 0i64, 0i64, 0i64);
     let mut power_total = 0i64;
     let (mut air_power_near, mut air_near) = (0i64, 0i64);
+    let (mut power_far, mut air_power_far, mut air_far) = (0i64, 0i64, 0i64);
+    let (mut peak_far_cell, mut peak_far_power) = (0i64, 0i64);
     let mut threat = 0i64;
     let intel = Cell(ld(&INTEL_CELL));
     for _ in 0..4 {
@@ -2434,6 +2522,22 @@ fn scan_enemy_composition(yard_cell: Cell) {
                         air_power_near += power;
                         air_near += 1;
                     }
+                    // Crisis-survival early warning: air groups are
+                    // tracked out to 70 cells and ground power to 45,
+                    // so relocation starts while the MCV still has a
+                    // head start (seed13: Kirovs seen at 45 cells left
+                    // no time to pack, travel and redeploy).
+                    if category == Category::Aircraft as i64 && distance2(cell, yard_cell) <= 4900 {
+                        air_power_far += power;
+                        air_far += 1;
+                    }
+                    if distance2(cell, yard_cell) <= 2025 {
+                        power_far += power;
+                        if power > peak_far_power {
+                            peak_far_power = power;
+                            peak_far_cell = cell.0;
+                        }
+                    }
                     if distance2(cell, yard_cell) <= 900 {
                         power_near += power;
                         if power > peak_power {
@@ -2465,6 +2569,12 @@ fn scan_enemy_composition(yard_cell: Cell) {
     st(&ENEMY_POWER_NEAR, power_near);
     st(&ENEMY_AIR_POWER_NEAR, air_power_near);
     st(&ENEMY_AIR_NEAR, air_near);
+    st(&ENEMY_POWER_FAR, power_far);
+    st(&ENEMY_AIR_POWER_FAR, air_power_far);
+    st(&ENEMY_AIR_FAR, air_far);
+    if peak_far_cell != 0 {
+        st(&ENEMY_PEAK_FAR_CELL, peak_far_cell);
+    }
     st(&ENEMY_POWER_TOTAL, power_total);
     st(&ENEMY_POWER_INTEL, power_intel);
     if peak_cell != 0 {
@@ -3452,6 +3562,72 @@ fn air_strike(yard_cell: Cell, frame: i64, current: Mode) {
     }
 }
 
+/// Crisis destination: seen ore 35+ cells from the yard and 45+
+/// from the enemy peak, scored by peak distance first (safety),
+/// then yard distance (head start), capped so the MCV does not
+/// cross the whole map. The old nearest-ore pick landed 20 cells
+/// out, still inside the Kirov group's next leg.
+fn crisis_dest(yard_cell: Cell, peak: Cell) -> Option<Cell> {
+    let mut find = Find::cells()
+        .near(yard_cell, 80 * 256)
+        .seen_by(me())
+        .where_prop(Prop::Ore, Op::Gt, 0);
+    let mut page = [NO_HANDLE; 32];
+    let mut after = 0;
+    let mut best: Option<Cell> = None;
+    let mut best_score = i64::MIN;
+    for _ in 0..4 {
+        let Ok((count, next)) = find.page(&mut page, after) else {
+            break;
+        };
+        for &raw in &page[..count] {
+            let cell = Cell(raw);
+            let dest = Cell::at(
+                (i64::from(cell.x()) + 5).clamp(2, 249) as u16,
+                (i64::from(cell.y()) + 5).clamp(2, 249) as u16,
+            );
+            let yard_d2 = distance2(dest, yard_cell);
+            if yard_d2 < 1225 || yard_d2 > 3600 {
+                continue;
+            }
+            let peak_d2 = if peak.0 != 0 {
+                distance2(dest, peak)
+            } else {
+                10000
+            };
+            if peak_d2 < 2025 {
+                continue;
+            }
+            let score = peak_d2.min(6400) * 2 + yard_d2;
+            if score > best_score {
+                best_score = score;
+                best = Some(dest);
+            }
+        }
+        if next == 0 {
+            break;
+        }
+        after = next;
+    }
+    best
+}
+
+/// Standing count of a slot within 25 cells of a cell (post-move
+/// rebuild checks: old-site buildings must not satisfy the new
+/// site's power/refinery/AA needs).
+fn count_near(slot: usize, cell: Cell) -> i64 {
+    let mut found = [Techno(NO_HANDLE); 16];
+    let n = collect(slot, &mut found, 0);
+    found[..n]
+        .iter()
+        .filter(|&&b| {
+            get(b, Prop::Cell)
+                .map(Cell)
+                .is_ok_and(|c| distance2(c, cell) <= 625)
+        })
+        .count() as i64
+}
+
 /// M5d crisis evaluation: influence-map threat vs local defense.
 /// Returns true when relocation was ordered (strategy stops here).
 fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
@@ -3463,9 +3639,13 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
     if let Ok(prop) = Prop::named("IronMarshalBottleneckWait") {
         st(&BOTTLENECK_WAIT, get(me(), prop).unwrap_or(0));
     }
-    let enemy_power = ld(&ENEMY_POWER_NEAR);
-    let air_power = ld(&ENEMY_AIR_POWER_NEAR);
-    let air_near = ld(&ENEMY_AIR_NEAR);
+    // Early warning rings: ground power within 45 cells, air power
+    // within 70. The near rings (30/45) fired too late for the MCV
+    // to pack, travel 20+ cells and redeploy before the group
+    // arrived (seed13 air crisis: triggered, deployed, still wiped).
+    let enemy_power = ld(&ENEMY_POWER_FAR).max(ld(&ENEMY_POWER_NEAR));
+    let air_power = ld(&ENEMY_AIR_POWER_FAR).max(ld(&ENEMY_AIR_POWER_NEAR));
+    let air_near = ld(&ENEMY_AIR_FAR).max(ld(&ENEMY_AIR_NEAR));
     if frame % 3000 < 45 {
         Line::new()
             .text("ironmarshal: crisis eval frame ")
@@ -3508,8 +3688,12 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
             }
         }
     }
-    let peak = Cell(ld(&ENEMY_PEAK_CELL));
-    let enemy_dist = if ld(&ENEMY_PEAK_CELL) != 0 {
+    let peak = if ld(&ENEMY_PEAK_FAR_CELL) != 0 {
+        Cell(ld(&ENEMY_PEAK_FAR_CELL))
+    } else {
+        Cell(ld(&ENEMY_PEAK_CELL))
+    };
+    let enemy_dist = if peak.0 != 0 {
         isqrt(distance2(peak, yard_cell))
     } else {
         20
@@ -3523,29 +3707,18 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
     // never trigger. Search 56 cells, accept 20+ from the yard
     // and 30+ from the peak; fall back to a cell opposite the
     // peak so an air crisis still packs up.
-    let dest = nearest_ore_radius(yard_cell, 56)
-        .map(|cell| {
-            Cell::at(
-                (i64::from(cell.x()) + 5).clamp(2, 249) as u16,
-                (i64::from(cell.y()) + 5).clamp(2, 249) as u16,
-            )
-        })
-        .filter(|cell| {
-            distance2(*cell, yard_cell) >= 400
-                && (ld(&ENEMY_PEAK_CELL) == 0 || distance2(*cell, peak) >= 900)
-        })
-        .or_else(|| {
-            if ld(&ENEMY_PEAK_CELL) == 0 {
-                return None;
-            }
-            let dx = i64::from(yard_cell.x()) - i64::from(peak.x());
-            let dy = i64::from(yard_cell.y()) - i64::from(peak.y());
-            let len = isqrt(dx * dx + dy * dy).max(1);
-            Some(Cell::at(
-                (i64::from(yard_cell.x()) + dx * 24 / len).clamp(2, 249) as u16,
-                (i64::from(yard_cell.y()) + dy * 24 / len).clamp(2, 249) as u16,
-            ))
-        });
+    let dest = crisis_dest(yard_cell, peak).or_else(|| {
+        if peak.0 == 0 {
+            return None;
+        }
+        let dx = i64::from(yard_cell.x()) - i64::from(peak.x());
+        let dy = i64::from(yard_cell.y()) - i64::from(peak.y());
+        let len = isqrt(dx * dx + dy * dy).max(1);
+        Some(Cell::at(
+            (i64::from(yard_cell.x()) + dx * 40 / len).clamp(2, 249) as u16,
+            (i64::from(yard_cell.y()) + dy * 40 / len).clamp(2, 249) as u16,
+        ))
+    });
     if dest.is_none() {
         st(&CRISIS_DEST_NONE, ld(&CRISIS_DEST_NONE) + 1);
     }
@@ -3622,7 +3795,44 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
         return false;
     }
     let dest = dest.unwrap();
-    // Sell stop-loss: nearly-dead non-yard buildings near the threat.
+    // Sell stop-loss: economy/production buildings around the doomed
+    // yard are sold for rebuild funds (and so their standing counts
+    // stop satisfying the build order at the new site); AA/defense
+    // structures stay to cover the MCV's exit. Then pack the yard.
+    // Ground crisis keeps its buildings: they absorb fire and keep
+    // producing while the MCV leaves (1v3 expert: selling everything
+    // removed the buffer and the house died 54 frames later). Only
+    // an air group makes the old site unsalvageable on a timer.
+    let mut sell_list = [Techno(NO_HANDLE); 24];
+    let mut sell_len = 0usize;
+    for slot in if air_crisis {
+        [POWER, BARRACKS, REFINERY, WAR_FACTORY, RADAR, LAB, DEPOT].as_slice()
+    } else {
+        [].as_slice()
+    } {
+        let slot = *slot;
+        let mut found = [Techno(NO_HANDLE); 8];
+        let n = collect(slot, &mut found, 0);
+        for &building in &found[..n] {
+            if sell_len < sell_list.len()
+                && get(building, Prop::Cell)
+                    .map(Cell)
+                    .is_ok_and(|c| distance2(c, yard_cell) <= 900)
+            {
+                sell_list[sell_len] = building;
+                sell_len += 1;
+            }
+        }
+    }
+    if sell_len > 0 && me().order(&Order::sell(&sell_list[..sell_len])).is_ok() {
+        st(&CRISIS_SOLD, ld(&CRISIS_SOLD) + sell_len as i64);
+        Line::new()
+            .text("ironmarshal: crisis stop-loss sold buildings ")
+            .num(sell_len as i64)
+            .text(" total ")
+            .num(ld(&CRISIS_SOLD))
+            .log();
+    }
     let yard = owned(me(), ty(YARD));
     let _ = me().order(&Order::sell(&[yard]));
     st(&RELOCATE_CELL, dest.0);
@@ -3670,12 +3880,22 @@ fn relocate_move() -> bool {
     // Escort stays with the MCV (guard), reissued periodically; the
     // old whole-army attack-move to the destination left the MCV
     // alone on the road.
-    if frame - ld(&RELOCATE_ESCORT_FRAME) >= 900 {
+    if frame - ld(&RELOCATE_ESCORT_FRAME) >= 300 {
         st(&RELOCATE_ESCORT_FRAME, frame);
         let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
         let len = collect_army(&mut units);
         if len > 0 {
-            let _ = me().order(&Order::guard(&units[..len], mcv));
+            // Pursuit intercept: enemies already on the MCV get an
+            // attack-move onto its cell (AA arm included, so Kirovs
+            // chasing the MCV fly into the escort); otherwise the
+            // whole army guards the MCV and travels with it.
+            if get(mcv, Prop::NearbyEnemyCount).unwrap_or(0) > 0 {
+                if let Ok(cell) = get(mcv, Prop::Cell).map(Cell) {
+                    let _ = me().order(&Order::attack_move(&units[..len], cell));
+                }
+            } else {
+                let _ = me().order(&Order::guard(&units[..len], mcv));
+            }
         }
     }
     let arrived = get(mcv, Prop::Cell)
@@ -3683,6 +3903,7 @@ fn relocate_move() -> bool {
         .is_ok_and(|cell| distance2(cell, dest) <= 36);
     if arrived || frame - ld(&RELOCATE_SINCE) > 4500 {
         st(&RELOCATE_CELL, 0);
+        st(&RELOCATE_ARRIVED_FRAME, frame);
         st(&DEPLOY_TRIES, 0);
         Line::new()
             .text("ironmarshal: crisis mcv arrived, deploying")
