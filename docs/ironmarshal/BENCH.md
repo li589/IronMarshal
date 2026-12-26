@@ -810,3 +810,63 @@ amazon 目标 ≥60 达成（90）；Hills 友军 flips 313→10
 Potomac `3f9a6226fb213b17`、BayOPigs `e9dac7df8fbd5f9f`、
 Death `2f0564cb3d487924`，Death 请求 388074/延后
 280617 逐项相同）。
+
+## M4j Death400 faction 标红治理（2026-12-26，feature/m4j-faction-scale）
+
+矩阵最后一格标红：Death march400 `--adaptive --faction`
+请求 14,938（关 7,896，+89%，红线 +50%；adaptive
+10,302）。全部 opt-in，默认关零影响（四组 hash 逐字
+一致，见下）。
+
+隔离实验定位（3600 tick，种子 0x5EED0001，Death400
+请求）：yield 0.5 单开 6,849、+faction 6,950（定价只数
+友军流本身无害）；faction 单开 =关 7,896；adaptive+
+faction 把 yield 压到 0.25/0 仍 14,354/13,760；桥
+clear/setback 置 0 逐项不变（Death 无桥 flips=0）；
+hold 失效（hold-trip 999 或 hold-density 1）后请求
+6,970——元凶是 interface hold 与 faction 的相互作用。
+机制：hold 规模门控在 321–900 休眠，但 400 档交战
+减员后存活机动单位落回 241–320 爬坡带，hold 部分
+重新生效；per-house 定价场 density 只数友军（约全局
+密度一半），density cap 26 按全局密度标定，豁免几乎
+不触发，被 hold 的纵队对着 hold 重寻路（接触释放的
+单位自由移动/重寻路加剧 churn）。手改 cap 13 实测
+请求 10,987；cap 18/20 为 12,690/13,299。全局 cap 13
+则伤 flat120 faction 到达 106→91（200 单位小纵队
+豁免过宽），故按规模分级而非全局改 cap。
+
+修复（`core.rs::density_exempts`，无新状态字段）：
+faction+adaptive 且存活机动单位 241–900 时 density
+cap 减半，恢复豁免份额；≤240 小纵队与 >900 大军
+保持标定 cap。语义不变：定价仍只数友军（决策 3 保
+进攻意图），只是豁免阈值按友军密度口径折算。
+
+复测（3600 tick，种子 0x5EED0001）：
+| 场景 | 前 | 后 |
+|---|---|---|
+| Death400 adaptive+faction 请求 | 14,938（+89% 标红） | **10,987（+39%）**，展开 1.39M→1.09M |
+| Death400 adaptive 请求 | 10,302 | 10,302（逐项不变） |
+| Bermuda400 adaptive+faction 请求 | 3,299 | 3,299（hash 逐项不变） |
+| flat120 敌军 adaptive+faction | 106/6/88 | 106/6/88（逐项不变） |
+| flat120 敌军 adaptive | 135/11/54 | 135/11/54 |
+| amazon 友军 adaptive | 90/0/10 flips 38 | 90/0/10 flips 38 |
+| Hills 友军 adaptive | 63/0/37 flips 10 | 63/0/37 flips 10 |
+| Hills 敌军 adaptive 请求 | 3,792（到达 80/7/13） | 3,792（80/7/13） |
+| Potomac 友军 adaptive | 74/0/26 | 74/0/26 |
+| BayOPigs 友军 adaptive | 99/0/1 | 99/0/1 |
+| Deadman 友/敌 adaptive | 66/0/34、68/2/30 | 66/0/34、68/2/30 |
+
+标红消除：Death400 faction +89%→+39%，进红线内且
+接近 adaptive 的 10,302。矩阵 adaptive/faction 两
+配置标红格至此清零（Hills 敌军 M4h/M4i 已治）；
+默认开启仍被兼容身份与语义决策（车队所有权等）
+挡住，不在本轮范围。
+
+默认关四组 hash 逐字一致（flat120 `cd280674714a981d`、
+Potomac `3f9a6226fb213b17`、BayOPigs `e9dac7df8fbd5f9f`、
+Death `2f0564cb3d487924`，Death 请求 388074/延后
+280617 逐项相同）。`cargo check -p
+vera20k-sim-pathfinding -p vera20k-core --all-targets`
+通过；pathfinding 测试 133 passed / 2 ignored（doctest
+因 SSH 会话 rustdoc 软链 WinError 448 未跑，同前）；
+rustfmt 只跑 core.rs。
