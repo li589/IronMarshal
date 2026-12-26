@@ -1600,6 +1600,31 @@ impl BridgeLockState {
         clear
     }
 
+    /// M4i graded ageing: batch length scales with deck
+    /// length. A fixed t_max/W_MAX cycle (1200/900) on a
+    /// short deck lets one batch fill the far exit corridor
+    /// with arrived units and strand its tail on the deck
+    /// for the rest of the cycle (amazon allied frozen
+    /// 2200..3600, house1 11/50); shorter batches alternate
+    /// before either exit plugs. Long decks keep long
+    /// batches: their drain cost is the cycle overhead.
+    /// Only with a few parallel segments (bypass 2..=4):
+    /// a lone deck (Potomac bypass 0, 74 -> 71) and a
+    /// many-bridge map (Carville bypass 8, 43 -> 39)
+    /// both measured worse with short batches -- the
+    /// first has no second route to absorb the alternation,
+    /// the second should divert instead of alternating.
+    fn ageing_for(adaptive: bool, t_max: u64, segment: &BridgeSegment) -> (u64, u64) {
+        if !adaptive || !(2..=4).contains(&segment.bypass_near) {
+            return (t_max, BRIDGE_LOCK_W_MAX);
+        }
+        let length = u64::try_from(segment.length().max(0)).unwrap_or(0);
+        (
+            t_max.min((length * 50).clamp(300, 1200)),
+            (length * 25).clamp(200, BRIDGE_LOCK_W_MAX),
+        )
+    }
+
     /// M4g graded setback for one segment. A long deck's
     /// queue already waits far from the far exit, so a deep
     /// setback only freezes it (BayOPigs setback 4 measured
@@ -2244,7 +2269,7 @@ impl BridgeLockState {
                 exit_space_min = exit_space_min.min(space);
             }
             segment.exit_space_min = exit_space_min;
-            segment.suspended = self.adaptive && segment.length() <= 5 && segment.bypass_near >= 3;
+            segment.suspended = self.adaptive && segment.length() <= 5 && segment.bypass_near >= 2;
         }
         self.segments = segments;
     }
@@ -2438,10 +2463,11 @@ impl BridgeLockState {
                     segment.seg_flips += 1;
                 }
                 let opposite = usize::from(sign < 0);
+                let (t_max, w_max) = Self::ageing_for(self.adaptive, self.t_max, segment);
                 let starved = waiter_weight[opposite] >= BRIDGE_LOCK_Q_MIN
-                    && tick.saturating_sub(segment.since_tick) >= self.t_max
+                    && tick.saturating_sub(segment.since_tick) >= t_max
                     || segment.wait_since[opposite]
-                        .is_some_and(|since| tick.saturating_sub(since) >= BRIDGE_LOCK_W_MAX);
+                        .is_some_and(|since| tick.saturating_sub(since) >= w_max);
                 if starved && !segment.draining {
                     segment.draining = true;
                     segment.drain_since = tick;
@@ -2498,7 +2524,8 @@ impl BridgeLockState {
                         // new entrants until the deck empties and
                         // the flip can happen, with only a one-tick
                         // reopen pulse per drain timeout.
-                        segment.since_tick = tick.saturating_sub(self.t_max);
+                        segment.since_tick = tick
+                            .saturating_sub(Self::ageing_for(self.adaptive, self.t_max, segment).0);
                     } else {
                         segment.since_tick = tick;
                         segment.wait_since = [None, None];
@@ -2523,10 +2550,11 @@ impl BridgeLockState {
             if current != 0 {
                 let side = usize::from(current > 0);
                 let opposite = 1 - side;
+                let (t_max, w_max) = Self::ageing_for(self.adaptive, self.t_max, segment);
                 let held_too_long = waiter_weight[opposite] >= BRIDGE_LOCK_Q_MIN
-                    && tick.saturating_sub(segment.since_tick) >= self.t_max
+                    && tick.saturating_sub(segment.since_tick) >= t_max
                     || segment.wait_since[opposite]
-                        .is_some_and(|since| tick.saturating_sub(since) >= BRIDGE_LOCK_W_MAX);
+                        .is_some_and(|since| tick.saturating_sub(since) >= w_max);
                 if waiters[side] > 0 && !held_too_long {
                     continue; // The batch is still coming; keep admitting it.
                 }
@@ -2550,7 +2578,7 @@ impl BridgeLockState {
                     && waiters[side] == 0
                     && waiters[opposite] > 0
                     && tick.saturating_sub(segment.last_presence[side])
-                        < u64::try_from((segment.length() * 12).clamp(180, 360)).unwrap_or(180)
+                        < u64::try_from((segment.length() * 30).clamp(300, 750)).unwrap_or(300)
                 {
                     continue;
                 }

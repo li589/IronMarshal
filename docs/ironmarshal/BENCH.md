@@ -755,3 +755,58 @@ vera20k-sim-pathfinding -p vera20k-core --all-targets` 通过；
 pathfinding 测试 133 passed / 2 ignored（doctest 因 SSH
 会话 rustdoc 软链 WinError 448 未跑，同前）；rustfmt 只跑
 改动两文件，格式化后抽查 hash 不变。
+
+## M4i amazon/Hills 友军继续治理（2026-12-26，feature/m4i-amazon-hills）
+
+全部 opt-in 跟随 `--adaptive`，默认关零影响（四组 hash
+逐字一致，见下）。
+
+形态复核（dump，3600 tick 种子 0x5EED0001）：amazon 友军
+50/0/50 终局 dir=1、holders=[0,4]、waiters=[42,0]、
+yielded=42——东行批次尾部卡桥东段、到达列停东出口走廊，
+西行列整列 yielded 等待；2200 tick 后到达冻结。批次周期
+由固定 t_max=1200/W_MAX=900 决定，与桥长无关：一个批次
+把远端出口填满后，尾部与对方整列陪等整个周期。Hills
+友军 flips 313 分布：主桥（76,73..97,76，长 22）131、
+东小桥（106,77..109,80，长 4）141、西小桥
+（63,67..66,71，长 5）41——小桥 bypass=2 未达 M4g
+停用门槛（长≤5 且 bypass≥3），目的地/集结区附近的
+shuffle 流量让其反复重仲裁。
+
+修复（`core.rs`，无新状态字段）：
+1. 分级老化 `ageing_for`：adaptive 且 bypass 2..=4 时
+   t_max=min(t_max, clamp(桥长×50,300,1200))、
+   W_MAX=clamp(桥长×25,200,900)。短批次在出口填满前
+   交替。bypass 限定是实测：无限定版 Potomac 友军
+   74→71（bypass 0 孤桥无第二路线吸收交替）、Carville
+   友军 43→39（bypass 8 应分流而非交替），限定后两格
+   恢复 74/43。
+2. 小桥停用门槛 bypass≥3 降到 ≥2（长≤5 不变）：
+   Hills 两座小桥整段停用，flips 182 归零。
+3. 长桥（长≥14）空段迟滞宽限 clamp(长×12,180,360)
+   扩到 clamp(长×30,300,750)；×40/900 与 ×30 逐项
+   相同，保留 ×30。
+
+复测（3600 tick，种子 0x5EED0001，`--adaptive`）：
+| 场景 | 前 | 后 |
+|---|---|---|
+| amazon 友军 | 50/0/50（house1 11/50，flips 8） | **90/0/10**（house1 44/50，flips 38，请求 9398→6069） |
+| Hills 友军 | 61/0/33 flips 313 请求 14211 | **63/0/37 flips 10** 请求 15381 |
+| Hills 敌军 | 77/8/15 请求 3637 | 80/7/13 请求 3792（关 3088，+23%） |
+| Carville 友军 | 43/0/47 flips 7 | 43/0/47 flips 7 |
+| Potomac 友军 | 74/0/26 flips 2 | 74/0/26 flips 2 |
+| BayOPigs 友军 | 99/0/1 | 99/0/1 |
+| Deadman 友/敌 | 66/0/34、68/2/30 | 66/0/34、68/2/30 |
+| amazon 敌军 | 90/5/5 | 90/5/5 |
+| flat120 敌军 | 135/11/54 | 135/11/54 |
+
+amazon 目标 ≥60 达成（90）；Hills 友军 flips 313→10
+（个位数目标差 1，剩余为主桥真实批次交替）、到达
+61→63。Hills 敌军请求 3637→3792、到达 77→80，
+仍在标红线内（关 +23%）。Death march400
+`--adaptive --faction` +89% 标红本轮未治，如实记。
+
+默认关四组 hash 逐字一致（flat120 `cd280674714a981d`、
+Potomac `3f9a6226fb213b17`、BayOPigs `e9dac7df8fbd5f9f`、
+Death `2f0564cb3d487924`，Death 请求 388074/延后
+280617 逐项相同）。
