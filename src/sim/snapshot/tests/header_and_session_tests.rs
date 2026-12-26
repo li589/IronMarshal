@@ -840,3 +840,36 @@ fn snapshot_layout_describes_every_saved_type() {
         assert_eq!(super::snapshot_layout(), super::snapshot_layout());
     });
 }
+
+#[test]
+fn ironmarshal_mechanism_config_survives_save_load() {
+    // Default: upstream identity in the header.
+    let plain = Simulation::new();
+    assert_eq!(plain.ironmarshal_fingerprint(), 0);
+    let bytes = GameSnapshot::save(&plain, 0, 0, "plain", 0);
+    assert_eq!(GameSnapshot::read_header(&bytes).unwrap().ironmarshal_sim, 0);
+
+    // Adaptive-style configuration: header carries the fingerprint
+    // and the loaded world restores the same configuration instead
+    // of dropping the pricing mode as the old serde(skip) did.
+    let mut sim = Simulation::new();
+    sim.set_congestion(Some(2));
+    sim.set_yield(Some(2));
+    sim.set_interface_lock(Some(900), 0);
+    sim.set_interface_hold(true);
+    sim.set_interface_hold_trip(48);
+    sim.set_interface_hold_density(26);
+    sim.set_bridge_lock(Some(1200));
+    sim.set_bridge_lock_options(true, 4, 6, 0, true, true, true);
+    sim.set_faction(true);
+    sim.set_adaptive(true);
+    let config = sim.ironmarshal_config();
+    assert!(!config.is_default());
+    let bytes = GameSnapshot::save(&sim, 0, 0, "ironmarshal", 0);
+    let header = GameSnapshot::read_header(&bytes).unwrap();
+    assert_eq!(header.ironmarshal_sim, config.fingerprint());
+    assert_ne!(header.ironmarshal_sim, 0);
+    let loaded = GameSnapshot::load(&bytes).expect("ironmarshal save loads");
+    assert_eq!(loaded.ironmarshal_sim, config.fingerprint());
+    assert_eq!(loaded.sim.ironmarshal_config(), config);
+}

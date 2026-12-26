@@ -1251,6 +1251,21 @@ const HISTORY: &[Writer] = &[
         after: &[0x9105_1694],
         adds: &[Fields("SavedMapMetadata", &["replay_start"])],
     },
+    // IronMarshal opt-in mechanism state and compatibility identity:
+    // the bridge direction lock, the congestion-pricing
+    // configuration and the header fingerprint. An older save reads
+    // every mechanism off and fingerprint 0, the upstream identity.
+    Writer {
+        layout: 0x855B_B319,
+        after: &[0x9937_4990],
+        adds: &[
+            Fields("GameSnapshot", &["ironmarshal_sim"]),
+            // Option discriminants: one zero byte is None; the
+            // full described size would insert a whole empty state.
+            Filled("Simulation", "congestion", &[0]),
+            Filled("Simulation", "bridge_lock", &[0]),
+        ],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.

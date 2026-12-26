@@ -3117,6 +3117,10 @@ pub fn run(argv: impl Iterator<Item = String>) -> Result<(), String> {
             println!("bridge_lock {summary}");
         }
     }
+    println!(
+        "ironmarshal_sim={:016x}",
+        runtime.simulation.ironmarshal_fingerprint()
+    );
     let final_hash = runtime.simulation.state_hash();
     println!("final_hash={final_hash:016x}");
     let (asleep, counted) = runtime.simulation.idle_sleep_counts();

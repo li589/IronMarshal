@@ -142,6 +142,7 @@ fn authored_match_reconstructs(mode_id: i32) {
     let marker = serde_json::to_value(&startup).unwrap();
     assert!(marker.get("vera_commander_slots").is_none());
     let mut log = ReplayLog::new(ReplayHeader {
+        ironmarshal_sim: 0,
         version: REPLAY_VERSION,
         tick_hz: 45,
         seed: 0x5eed_015,
@@ -274,6 +275,7 @@ fn authored_match_reconstructs(mode_id: i32) {
 #[test]
 fn standalone_replay_rejects_missing_startup_before_opening_assets() {
     let replay = ReplayLog::new(ReplayHeader {
+        ironmarshal_sim: 0,
         version: 2,
         tick_hz: 45,
         seed: 7,

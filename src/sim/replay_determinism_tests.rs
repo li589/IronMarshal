@@ -73,6 +73,7 @@ fn run_with_frame_profile(total_ms: u32, frame_ms: u32) -> (u64, Vec<Option<u64>
     let mut acc_ms: u64 = 0;
     let mut hashes: Vec<Option<u64>> = Vec::new();
     let mut replay = ReplayLog::new(ReplayHeader {
+        ironmarshal_sim: 0,
         pixel_conversion_bounds: sim.test_parts().session.pixel_conversion_bounds(),
         version: 1,
         tick_hz: 30,
@@ -174,6 +175,7 @@ fn replay_reapplies_header_seed() {
     let rules = replay_rules();
     let (mut sim, grid) = sim_with_unit(&desc, &rules);
     let mut replay = ReplayLog::new(ReplayHeader {
+        ironmarshal_sim: 0,
         pixel_conversion_bounds: sim.test_parts().session.pixel_conversion_bounds(),
         version: 1,
         tick_hz: 30,

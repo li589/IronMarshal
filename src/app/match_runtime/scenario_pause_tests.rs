@@ -118,6 +118,7 @@ fn radar_movie_service_cannot_add_or_release_a_recorded_pause() {
     let paused_hash = sim.state_hash();
 
     let log = ReplayLog::new(ReplayHeader {
+        ironmarshal_sim: 0,
         version: REPLAY_VERSION,
         tick_hz: 15,
         seed: 7,

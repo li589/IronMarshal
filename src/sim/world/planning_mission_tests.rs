@@ -378,6 +378,7 @@ fn retail_rate_one_plans_replay_with_the_same_publication_order_and_state() {
     // Version3 logged internal flag2 copies without publication phases.
     // A production playback must reject that protocol before regenerating.
     let legacy = ReplayLog::new(ReplayHeader {
+        ironmarshal_sim: 0,
         version: 3,
         tick_hz: 30,
         seed: replay.simulation.session.seed(),

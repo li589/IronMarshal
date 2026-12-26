@@ -400,6 +400,7 @@ impl AuthoredReplay {
         )
         .unwrap();
         let mut log = ReplayLog::new(ReplayHeader {
+            ironmarshal_sim: 0,
             version: REPLAY_VERSION,
             tick_hz: 45,
             seed: u64::from(SEED),

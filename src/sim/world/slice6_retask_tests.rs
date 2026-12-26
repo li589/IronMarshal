@@ -557,6 +557,7 @@ fn check_retask_replay(rules: &RuleSet, name: &str, expected_hash: u64) {
     ];
 
     let mut log = ReplayLog::new(ReplayHeader {
+        ironmarshal_sim: 0,
         version: 1,
         pixel_conversion_bounds: sim.test_parts().session.pixel_conversion_bounds(),
         tick_hz: 15,

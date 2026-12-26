@@ -524,3 +524,92 @@ fn packed_path_descriptor_round_trips_full_parent_and_height_range() {
         }
     }
 }
+
+#[test]
+fn ironmarshal_default_config_is_upstream_identity() {
+    let config = IronMarshalConfig::default();
+    assert!(config.is_default());
+    assert_eq!(config.fingerprint(), 0);
+}
+
+#[test]
+fn ironmarshal_any_mechanism_or_parameter_changes_fingerprint() {
+    let base = IronMarshalConfig::default().fingerprint();
+    let variants = [
+        IronMarshalConfig {
+            congestion_alpha_quarters: 2,
+            ..Default::default()
+        },
+        IronMarshalConfig {
+            congestion_alpha_quarters: 1,
+            ..Default::default()
+        },
+        IronMarshalConfig {
+            yield_beta_quarters: Some(2),
+            ..Default::default()
+        },
+        IronMarshalConfig {
+            interface_period: Some(900),
+            interface_hold: true,
+            interface_hold_trip: 48,
+            interface_hold_density: 26,
+            ..Default::default()
+        },
+        IronMarshalConfig {
+            bridge_lock_t_max: Some(1200),
+            bridge_hold_fire: true,
+            bridge_setback: 4,
+            bridge_clear: 6,
+            bridge_disperse: true,
+            bridge_faction: true,
+            bridge_convoy: true,
+            bridge_priority: true,
+            bridge_adaptive: true,
+            pricing_adaptive: true,
+            ..Default::default()
+        },
+        IronMarshalConfig {
+            pricing_faction: true,
+            ..Default::default()
+        },
+    ];
+    let mut seen = std::collections::BTreeSet::new();
+    for variant in variants {
+        let fingerprint = variant.fingerprint();
+        assert_ne!(fingerprint, base);
+        assert!(seen.insert(fingerprint), "fingerprints must differ");
+        assert!(variant.canonical().starts_with("ironmarshal-sim-v1;"));
+    }
+    // Same configuration, same fingerprint, every time.
+    assert_eq!(variants[0].fingerprint(), variants[0].fingerprint());
+    assert_eq!(variants[0].canonical(), variants[0].canonical());
+}
+
+#[test]
+fn ironmarshal_config_round_trips_through_states() {
+    let mut congestion = CongestionState::new(2);
+    congestion.set_yield_beta_quarters(Some(2));
+    congestion.set_interface_period(Some(900), 0);
+    congestion.set_interface_hold(true);
+    congestion.set_interface_hold_trip(48);
+    congestion.set_interface_hold_density(26);
+    congestion.set_faction(true);
+    congestion.set_adaptive(true);
+    let pricing = congestion.ironmarshal_config();
+    let restored = CongestionState::from_ironmarshal_config(&pricing);
+    assert_eq!(restored.ironmarshal_config(), pricing);
+
+    let mut lock = BridgeLockState::new(1200);
+    lock.set_hold_fire(true);
+    lock.set_setback(4);
+    lock.set_clear(6);
+    lock.set_disperse(true);
+    lock.set_faction(true);
+    lock.set_convoy(true);
+    lock.set_priority(true);
+    lock.set_adaptive(true);
+    let bridge = lock.ironmarshal_config();
+    let restored = BridgeLockState::from_ironmarshal_config(&bridge).unwrap();
+    assert_eq!(restored.ironmarshal_config(), bridge);
+    assert!(BridgeLockState::from_ironmarshal_config(&IronMarshalConfig::default()).is_none());
+}

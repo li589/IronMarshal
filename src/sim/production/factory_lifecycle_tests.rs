@@ -1275,6 +1275,7 @@ fn prerequisite_loss_events_preserve_player_copies_cleanup_and_snapshot_replay_b
     assert_eq!(restored.state_hash(), sim.state_hash(), "saved loss state");
 
     let header = ReplayHeader {
+        ironmarshal_sim: 0,
         version: crate::sim::replay::REPLAY_VERSION,
         tick_hz: 15,
         seed: sim.session.seed(),

@@ -313,6 +313,13 @@ pub struct GameSnapshot {
     pub map_name: String,
     /// Capability of the retained Rules owner, or this build for synthetic saves.
     compatibility: RulesCompatibility,
+    /// IronMarshal compatibility identity: fingerprint of the opt-in
+    /// mechanism configuration the world was saved under; 0 is every
+    /// mechanism off (upstream identity). The configuration itself
+    /// rides in the world; this header copy lets the save browser
+    /// and admission see it before decoding, and load refuses a
+    /// header that disagrees with the world.
+    pub ironmarshal_sim: u64,
     /// Decoded world. Its skipped caches and live process state need restoration.
     #[cfg(not(any(test, feature = "test-support")))]
     #[serde(deserialize_with = "deserialize_simulation")]
@@ -386,6 +393,8 @@ pub struct GameSnapshotHeader {
     pub save_timestamp: u64,
     pub map_name: String,
     compatibility: RulesCompatibility,
+    /// IronMarshal mechanism fingerprint; 0 is upstream identity.
+    pub ironmarshal_sim: u64,
 }
 
 /// The metadata prefix used before the capability marker. An incompatible
@@ -440,6 +449,10 @@ pub enum SnapshotError {
     MapMismatch { expected: u64, found: u64 },
     #[error("rules hash {found:#018x} does not match active rules {expected:#018x}")]
     RulesMismatch { expected: u64, found: u64 },
+    #[error(
+        "IronMarshal mechanism identity {found:#018x} does not match the saved world {expected:#018x}"
+    )]
+    IronMarshalMismatch { expected: u64, found: u64 },
     #[cfg(any(test, feature = "test-support"))]
     #[error("snapshot map name {found:?} does not match active map {expected:?}")]
     MapNameMismatch { expected: String, found: String },
@@ -484,6 +497,7 @@ struct GameSnapshotRef<'a> {
     save_timestamp: u64,
     map_name: String,
     compatibility: RulesCompatibility,
+    ironmarshal_sim: u64,
     sim: &'a Simulation,
     sinking_waterlines: &'a [(u64, i16)],
     anim_intensities: &'a [(u64, i32)],
@@ -533,6 +547,7 @@ impl GameSnapshot {
                 .map_or_else(RulesCompatibility::default, |resources| {
                     resources.compatibility()
                 }),
+            ironmarshal_sim: sim.ironmarshal_fingerprint(),
             sim,
             sinking_waterlines,
             anim_intensities,
@@ -934,6 +949,12 @@ impl GameSnapshot {
                 simulation_tick: snapshot.sim.session().tick(),
             });
         }
+        if snapshot.ironmarshal_sim != snapshot.sim.ironmarshal_fingerprint() {
+            return Err(SnapshotError::IronMarshalMismatch {
+                expected: snapshot.sim.ironmarshal_fingerprint(),
+                found: snapshot.ironmarshal_sim,
+            });
+        }
         if snapshot.map_name != snapshot.sim.session().map_name() {
             return Err(SnapshotError::MapNameMetadataMismatch {
                 header_map_name: snapshot.map_name.clone(),
@@ -1017,6 +1038,7 @@ impl GameSnapshot {
                 // The schema mismatch always rejects this row. The old format
                 // did not record a capability and cannot certify either mode.
                 compatibility: RulesCompatibility::Retail,
+                ironmarshal_sim: 0,
             });
         }
         Ok(save_codec::deserialize(bytes)?)

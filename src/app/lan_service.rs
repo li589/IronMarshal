@@ -1574,13 +1574,42 @@ pub fn endpoint_id(endpoint: SocketAddrV4) -> u64 {
 }
 
 pub fn compatibility(process_assets: &ProcessAssets) -> Option<LanCompatibility> {
+    compatibility_with_ironmarshal(process_assets, 0)
+}
+
+/// LAN join compatibility with the IronMarshal mechanism identity
+/// folded in. The wire format is retail's four words and has no
+/// extension field, so a nonzero mechanism fingerprint folds into
+/// the rules word: peers with different opt-in configurations (or
+/// one side upstream) compare unequal at join and are refused
+/// instead of desyncing mid-match. Fingerprint 0 (every mechanism
+/// off, the only configuration the game can currently select)
+/// leaves the retail identity untouched. When an in-game mechanism
+/// toggle lands, its fingerprint must be passed here at every
+/// join-request and host-comparison site.
+pub fn compatibility_with_ironmarshal(
+    process_assets: &ProcessAssets,
+    ironmarshal_fingerprint: u64,
+) -> Option<LanCompatibility> {
     let hashes = process_assets.native_ini_hashes()?;
     Some(LanCompatibility {
-        field_0x43: hashes.rules,
+        field_0x43: fold_ironmarshal(hashes.rules, ironmarshal_fingerprint),
         field_0x47: hashes.ai,
         field_0x4b: hashes.art,
         field_0x4f: crate::ui::wol_lobby::EX_INFO_VERSION as u32,
     })
+}
+
+/// Fold a mechanism fingerprint into a retail compatibility word;
+/// 0 is the identity fold.
+pub fn fold_ironmarshal(word: u32, ironmarshal_fingerprint: u64) -> u32 {
+    if ironmarshal_fingerprint == 0 {
+        return word;
+    }
+    let mixed = ironmarshal_fingerprint
+        ^ ironmarshal_fingerprint.rotate_left(32)
+        ^ 0x6972_6f6e_6d61_7273; // "ironmars"
+    word ^ (mixed as u32) ^ ((mixed >> 32) as u32)
 }
 
 pub fn local_name_or(session: &MatchSession, fallback: &str) -> String {

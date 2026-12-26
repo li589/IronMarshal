@@ -203,6 +203,7 @@ mod tests {
             ));
         let mut runtime = SimRuntime::from_simulation(sim);
         let mut replay = ReplayLog::new(ReplayHeader {
+            ironmarshal_sim: 0,
             version: REPLAY_VERSION,
             tick_hz: 15,
             seed: 73,
@@ -256,6 +257,7 @@ mod tests {
     #[test]
     fn diagnostic_log_json_roundtrip() {
         let mut log = ReplayLog::new(ReplayHeader {
+            ironmarshal_sim: 0,
             pixel_conversion_bounds: Default::default(),
             version: 1,
             tick_hz: 30,
@@ -326,6 +328,7 @@ mod tests {
             ));
         sim.session_mut_for_test().set_tick_for_test(3);
         let mut log = ReplayLog::new(ReplayHeader {
+            ironmarshal_sim: 0,
             pixel_conversion_bounds: Default::default(),
             version: 1,
             tick_hz: 15,
@@ -371,6 +374,7 @@ mod tests {
         assert_eq!(recorded.session().game_options().game_speed, 4);
 
         let mut log = ReplayLog::new(ReplayHeader {
+            ironmarshal_sim: 0,
             pixel_conversion_bounds: Default::default(),
             version: 1,
             tick_hz: 15,
@@ -395,6 +399,7 @@ mod tests {
         let mut sim = Simulation::with_seed(7);
         let owner = sim.intern("Local");
         let mut log = ReplayLog::new(ReplayHeader {
+            ironmarshal_sim: 0,
             pixel_conversion_bounds: Default::default(),
             version: 1,
             tick_hz: 15,

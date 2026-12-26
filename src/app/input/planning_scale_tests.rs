@@ -728,6 +728,7 @@ fn shared_waypoints(count: usize, network: bool) {
     }
     let mut playback = sim.clone();
     let mut log = ReplayLog::new(ReplayHeader {
+        ironmarshal_sim: 0,
         version: REPLAY_VERSION,
         tick_hz: 30,
         seed: sim.session().seed(),

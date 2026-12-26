@@ -803,6 +803,7 @@ fn bridge_crossing_replay_is_deterministic_and_baseline_stable() {
         &seed_draws,
     );
     let mut log = ReplayLog::new(ReplayHeader {
+        ironmarshal_sim: 0,
         version: 1,
         pixel_conversion_bounds: rec.test_parts().session.pixel_conversion_bounds(),
         tick_hz: 15,

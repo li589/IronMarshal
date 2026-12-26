@@ -1255,6 +1255,7 @@ fn master_frame_save_load_continues_trigger_projectile_and_delete_state() {
 
     let original_tick = ordinary_master_frame(&mut original, None, None, true);
     let mut replay_log = ReplayLog::new(ReplayHeader {
+        ironmarshal_sim: 0,
         pixel_conversion_bounds: Default::default(),
         version: 1,
         tick_hz: 15,
