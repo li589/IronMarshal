@@ -64,7 +64,7 @@ IronMarshal 是 [VERA20K](https://github.com/YuriPlanet/vera20k) 的一个开源
   `bots/ironmarshal-bot/` 座位 bot，经济+战略骨架（建造序/采矿/
   不屯兵/达标进攻/HFSM），sim-bench --bot 验收存活、预算与
   audit 全零（数字见 BENCH.md）。M5b 经济深化完成（2026-12-26，amazon
-  normal 获胜，见 BENCH.md）；M5c 战术微操、M5d 危机/ETA 待做。
+  normal 获胜，见 BENCH.md）；M5c 战术微操完成（2026-12-26，防守微操定版、进攻微操消融否决，见 BENCH.md）；M5d 危机/ETA、M5e 打法包（AI-DESIGN 防盲用护栏）待做。
 - [ ] **M6 评估预约表/流场**：待定。用现有数据看，定价+方向承诺+批次
   保持已覆盖主要场景，启动 spike 前先做多地图验证与默认开启前置条件。
 

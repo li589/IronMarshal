@@ -1,6 +1,6 @@
-# IronMarshal Bot (M5b)
+# IronMarshal Bot (M5c)
 
-Wasm seat bot for VERA20K: economy + strategic layers (M5b economy deepening). Decision
+Wasm seat bot for VERA20K: economy, strategic and tactical layers (M5c defend micro). Decision
 design: `docs/ironmarshal/AI-DESIGN.md`; route decision:
 `docs/ironmarshal/AI-BOT-ROUTE.md`.
 
@@ -17,7 +17,10 @@ ore and threatened harvesters guarded; deep production queues trained
 every visit; counter-composition from visible enemy counts (anti-air,
 infantry cap); attack threshold scales with money/refineries, combat
 production stops at the anti-hoard cap; defend mode when visible enemy
-combat units approach the base.
+combat units approach the base, with tactical micro there (low-health
+vehicles break off, healthy army focus-fires wounded attackers).
+Attack waves stay one deathball: formation splits, focus chasing and
+attack retreats were ablated on amazon and all lost a won game.
 Fair play: enemy information only via `Visible`; no cheat orders
 (`bot_audit` stays zero). Allied/Soviet/Yuri.
 
