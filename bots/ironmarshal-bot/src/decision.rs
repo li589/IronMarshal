@@ -18,7 +18,7 @@
 pub const ATTACK_THRESHOLD: i64 = 18;
 /// Hard anti-hoard cap: at this many combat units the bot stops queueing
 /// more combat units and must spend the army on an attack instead.
-pub const HOARD_CAP: i64 = 36;
+pub const HOARD_CAP: i64 = 40;
 /// Minimum frames between attack waves (15 frames = 1 game second).
 pub const WAVE_COOLDOWN: i64 = 1200;
 /// Share of the army kept home as reserve during an attack wave, in
@@ -87,7 +87,7 @@ pub fn tier_params(difficulty: i64) -> Tier {
         0 => Tier {
             code: 0,
             attack_base: 24,
-            hoard_cap: 32,
+            hoard_cap: 36,
             wave_cooldown: 2400,
             reserve_percent: 35,
             harvesters_per_refinery: 2,
@@ -99,7 +99,7 @@ pub fn tier_params(difficulty: i64) -> Tier {
             harass_im_den: 2,
             advanced_money_gate: 3000,
             surplus_money: 9000,
-            queue_cap: 3,
+            queue_cap: 4,
             air_money: 4000,
             air_army: 24,
             hero_money: 3500,
@@ -338,6 +338,7 @@ pub enum VehiclePick {
     Main,
     Advanced,
     AntiAir,
+    Support,
 }
 
 /// Counter-composition from *visible* enemy counts: enemy aircraft pull
@@ -352,16 +353,32 @@ pub fn pick_vehicle(
     own_anti_air: i64,
     own_main: i64,
     own_advanced: i64,
+    own_support: i64,
     lab: bool,
     money: i64,
 ) -> VehiclePick {
+    // Combined-arms (playtest 2026-12-27): AA was far too thin -- a
+    // Kirov group walked over ~3 AA vehicles. Keep roughly two AA
+    // per three remembered aircraft plus a standing floor, capped
+    // so AA never crowds out the main battle line.
     let want_aa = if enemy_air > 0 {
         (enemy_air / 3 + 2).min(8)
     } else {
         0
     };
+    // Tank core first: AA escort never starves the main battle line
+    // (first combined-arms bench fielded 13 AA and ~0 main tanks).
+    if own_main < 6 && own_anti_air >= 2 {
+        return VehiclePick::Main;
+    }
     if own_anti_air < want_aa {
         return VehiclePick::AntiAir;
+    }
+    // Support arm (V3 / Mirage / Magnetron): ~1 per 6 main-line
+    // vehicles once radar stands, so sieges and mind-control screens
+    // are not answered by main tanks alone.
+    if money >= 1200 && own_main >= 8 && own_support * 6 < own_main {
+        return VehiclePick::Support;
     }
     if lab && money >= tier.advanced_money_gate && own_advanced * 2 < own_main.max(4) {
         return VehiclePick::Advanced;
@@ -538,13 +555,13 @@ pub fn crisis_relocate(
     frame: i64,
     already_relocated: i64,
 ) -> bool {
-    frame > 6000
+    frame > 4500
         && already_relocated < 2
         && safe_destination
-        && enemy_power_near >= 60
-        && enemy_power_near * 2 > own_defense_power * 3
+        && enemy_power_near >= 40
+        && enemy_power_near * 5 > own_defense_power * 6
         && enemy_eta < reserve_eta
-        && expected_loss * 2 > relocate_cost * 3
+        && expected_loss > relocate_cost
 }
 
 // ---------------------------------------------------- Playbook (M5e-2)
@@ -748,9 +765,9 @@ pub const SPACING_DIST2: i64 = 25;
 /// Harvester stuck this many frames in one cell counts as on strike.
 pub const HARVESTER_STUCK_FRAMES: i64 = 450;
 /// Expansion MCV gates: money, refineries standing, army size.
-pub const EXPAND_MONEY: i64 = 4000;
+pub const EXPAND_MONEY: i64 = 3000;
 pub const EXPAND_REFINERIES: i64 = 2;
-pub const EXPAND_ARMY: i64 = 16;
+pub const EXPAND_ARMY: i64 = 14;
 /// After blowing a bridge, no repair dispatch for this long (mutex).
 pub const BRIDGE_REPAIR_LOCKOUT: i64 = 4500;
 
@@ -790,6 +807,7 @@ pub fn sell_blocker_worth(blocked_frames: i64, blocker_cost: i64, blocked_value:
 }
 
 pub fn expansion_mcv_wanted(
+    frame: i64,
     money: i64,
     refineries: i64,
     army: i64,
@@ -798,10 +816,11 @@ pub fn expansion_mcv_wanted(
     defending: bool,
 ) -> bool {
     !defending
+        && frame > 12000
         && money >= EXPAND_MONEY
         && refineries >= EXPAND_REFINERIES
         && army >= EXPAND_ARMY
-        && yards < 2
+        && yards < 3
         && mcvs == 0
 }
 

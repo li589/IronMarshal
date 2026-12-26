@@ -1364,3 +1364,35 @@ amazon seed1 3000 ticks tier easy/normal/hard logs match,
 stopped=no, audit zero, ops_max <=91301; UI unit test
 bot_row_types_carry_ironmarshal_tiers passes (tests_ui);
 default-off flat120 final_hash cd280674714a981d unchanged.
+
+## Combined arms (2026-12-27)
+Playtest feedback: tank production not aggressive, too little AA,
+Kirov group rushed the base and the yard did not relocate, no
+multi-base expansion, single unit type; 4v4 relied on VERA AI.
+Research + adaptation: docs/ironmarshal/COMBINED-ARMS.md.
+Implemented: hoard cap 40, tank-core-first composition, support arm
+(V3/Mirage/Magnetron ~1 per 6 main), AA/AT infantry ~1 per 2 basic,
+conditional AA defense structures (remembered air >= 4), air-aware
+crisis relocation (air power within 45 cells vs AA arm only, tanks
+do not count as air defense; ground thresholds 60->40 power,
+1.5x->1.2x), expansion gates money 3000/army 14/frame>12000/up to
+3 yards, Soviet Kirov production with lab (cap 3), capital ship
+second naval slot, combined composition status log + queued
+counters. Ablated and reverted: queue depth 8 + surplus 3000 +
+hoard 48 (spent 54725 vs 73897), strong AA ratio (13 AA / ~0 main
+tanks), unconditional AA cannons in build order, ungated early
+expansion MCV (drained opening economy).
+Bench (sim-bench --bot, amazon, computers=2, normal,normal, 40000):
+- seed1: alive buildings 25 spent 78515 losses 60, AI buildings
+  lost 2 (playtest baseline 25 / 73897 / 62/60, AI buildings 14);
+  expansion MCV queued at tick 39391, yards 1 at cutoff.
+- seed7: defeated tick 16038 spent 25561 (baseline defeated
+  spent 45730) -- worse cell, wave lost then defense failed.
+- seed13: alive buildings 19 spent 62321 losses 91 (baseline
+  defeated spent 53313) -- better cell.
+- Composition seed1 end: veh/veh2/aa/support/inf/inf2 3/0/2/0/11/6,
+  queued_vehicles 41 queued_aa 17; crisis air eval running,
+  relocations 0 in bench (no air group), expansion queued once.
+- ops_max <=400579/500000, bot_audit all zero, stopped=no.
+- Default-off flat120 crossing 84/4/112 final_hash
+  cd280674714a981d, ironmarshal_sim=0 unchanged.

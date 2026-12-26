@@ -208,3 +208,10 @@ Potomac 窄桥到达 20→**61**、死亡 6→**0**、最终卡死 74→39、换
   Novice/Standard/Expert per bot; tier carried by the row type
   into launch difficulty. Bot-seat multipliers already neutral
   (player Normal row). See BENCH.md tier UI section.
+
+- Combined arms (2026-12-27): support arm, AA/AT infantry,
+  conditional AA defenses, air-aware crisis relocation, looser
+  multi-yard expansion, Kirov/capital-ship production. Mixed bench
+  (seed1 economy up, seed7 worse, seed13 better); several
+  over-aggressive variants ablated and reverted. See BENCH.md
+  combined-arms section and COMBINED-ARMS.md.
