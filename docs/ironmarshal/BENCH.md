@@ -657,3 +657,28 @@ pathfinding 测试 133 passed / 2 ignored（doctest 因 SSH
 仍未做，默认开启前置 (d) 不变。分级阈值（240/320/900/
 1400、bypass 3/5、行程 48）由六图+三 flat+march 三档
 标定，换图仍可能漂移，默认开启前需再跑完整矩阵。
+
+## 上游同步（2026-12-26，chore/upstream-sync-2026-12-26）
+
+merge upstream/main（同步点 `ecf6c1dad2`，fork 基线
+`c403ebd` 以来 42 个上游提交）进 fork，merge 提交
+`ead7da3a90`。唯一冲突 `src/bin/sim-bench.rs` 一处：
+computers 判定两边 arm 都保留（上游 Skirmish+
+load_checkpoint、我方 March|Crossing）；Args 自动合并，
+上游新参数（`--ai-report-dir`/`--save-checkpoint`/
+`--verify-replay-seeks` 等）与 crossing/全部 opt-in
+开关共存，usage 冒烟确认。寻路核心/object_entry/
+path_batch/cheats 上游未触碰。
+
+复测（3600 tick，种子 0x5EED0001）：默认关四组与同步前
+逐项相同，final_hash 未变（上游 world_hash 重构未影响
+这四组口径）——flat120 84/4/112 `cd280674714a981d`、
+Potomac 20/6/74 `3f9a6226fb213b17`、BayOPigs 95/3/2
+`e9dac7df8fbd5f9f`、Death 请求 388074/延后 280617
+`2f0564cb3d487924`。定版抽查不变：flat120 `--adaptive`
+135/11/54，Potomac 友军 `--convoy` 74/0/26（请求
+1650）。`cargo build --profile fast --bin sim-bench`、
+`cargo check -p vera20k-sim-pathfinding -p vera20k-core
+--all-targets` 通过，pathfinding 测试 133 passed /
+2 ignored（doctest 因 SSH rustdoc 软链 WinError 448
+未跑，同前）。
