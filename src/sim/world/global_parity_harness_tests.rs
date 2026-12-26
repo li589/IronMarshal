@@ -388,6 +388,7 @@ fn cross_house_move_and_stop_execute_and_replay_without_changing_actor_owner() {
         },
     );
     let mut replay = ReplayLog::new(ReplayHeader {
+        ironmarshal_sim: 0,
         version: 1,
         pixel_conversion_bounds: recorded.test_parts().session.pixel_conversion_bounds(),
         tick_hz: 15,

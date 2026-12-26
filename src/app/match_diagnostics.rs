@@ -713,6 +713,7 @@ impl MatchDiagnosticsState {
                 seed: sim.session().seed(),
                 map_name: sim.session().map_name().to_owned(),
                 rules_hash: runtime.resources.rules.simulation_config_hash(),
+                ironmarshal_sim: sim.ironmarshal_fingerprint(),
             })
         }))
     }
@@ -1246,6 +1247,7 @@ mod tests {
 
     fn sample_log_with(seed: u64, map_name: &str, state_hash: u64) -> ReplayLog {
         let mut log = ReplayLog::new(ReplayHeader {
+            ironmarshal_sim: 0,
             pixel_conversion_bounds: Default::default(),
             version: crate::sim::replay::REPLAY_VERSION,
             tick_hz: 15,

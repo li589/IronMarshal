@@ -1029,6 +1029,7 @@ mod tests {
                 sim.pause_scenario_for_test(0);
             }
             let mut log = ReplayLog::new(ReplayHeader {
+                ironmarshal_sim: 0,
                 pixel_conversion_bounds: Default::default(),
                 version: 2,
                 tick_hz: 15,

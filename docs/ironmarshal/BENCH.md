@@ -870,3 +870,42 @@ vera20k-sim-pathfinding -p vera20k-core --all-targets`
 通过；pathfinding 测试 133 passed / 2 ignored（doctest
 因 SSH 会话 rustdoc 软链 WinError 448 未跑，同前）；
 rustfmt 只跑 core.rs。
+
+## 兼容身份（2026-12-26，feature/compat-identity）
+
+上游现有机制摸底：LAN 握手 `LanCompatibility` 四个 u32 wire 字段
+（rules/ai/art 原生 INI 哈希 + EX_INFO_VERSION），join 时比较不一致
+拒绝；存档 `GameSnapshot` 信封（layout 描述哈希 + RulesCompatibility
++ map/rules 哈希），加保存字段须登记 snapshot migration HISTORY；
+回放 JSON 诊断日志 `ReplayHeader`（version/seed/map/rules_hash）+
+`ReplayStartup`（checkpoint 或 frame-zero 重建，initial_hash 校验）；
+world_hash 有条件折叠先例（bridge-lock-v1）。
+
+设计：`IronMarshalConfig` 规范串 `ironmarshal-sim-v1;...`（全部
+opt-in 开关+参数，alpha/beta 整数四分之一单位，固定序）FNV-1a64
+指纹；全关指纹 0 = 上游身份，任一机制开启指纹非零且互异。
+挂载：存档头 `ironmarshal_sim` + 配置本体进 Simulation 序列化
+（拥堵定价不再 serde(skip)，读档恢复配置，头与世界指纹不一致
+拒绝；migration HISTORY 新增 writer 0x855B_B319，老存档读全关）；
+回放头 `ironmarshal_sim`（0 时省略，旧日志可读）+ startup 记录
+完整配置，播放按记录配置重放/校验 checkpoint 指纹；world_hash
+指纹非零时折叠 `ironmarshal-sim-v1`+指纹——**opt-in 配置的
+final_hash 因此与此前 BENCH 记录不同一次**（flat120 adaptive
+到达 135 不变，final_hash 变为 `b4f5a47e42f4386f`，指纹
+`8b87e4b372dee949`）；LAN 握手无扩展字段，指纹折叠进 rules 词
+（0 为恒等），但游戏内尚无机制开关，LAN 当前恒传 0——开关落地
+时 join/host 比较处须传入真实指纹，此为已知限制。
+
+验证：默认关四组 hash 逐字一致（flat120 `cd280674714a981d`、
+Potomac `3f9a6226fb213b17`、BayOPigs `e9dac7df8fbd5f9f`、Death
+`2f0564cb3d487924`，`ironmarshal_sim=0000000000000000`）；
+pathfinding 测试 136 passed/2 ignored（含指纹三单测：全关 0、
+六变体互异、配置往返）；存档单测
+`ironmarshal_mechanism_config_survives_save_load` 通过；
+snapshot history 测试 19/20（classified-cameos 转换通过；
+brutal-queues 老 fixture 转换仍 UnexpectedEnd，该测试在 fork
+main 上因 layout 未登记已失败，本轮修复其余三项，遗留待查；
+并行跑需 RUST_MIN_STACK 放大否则转换测试栈溢出）；
+`cargo check -p vera20k-sim-pathfinding -p vera20k-core
+--all-targets` 与 `-p vera20k --all-targets` 通过（doctest
+WinError 448 未跑，同前）。

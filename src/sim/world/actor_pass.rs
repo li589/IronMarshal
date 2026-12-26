@@ -517,6 +517,50 @@ impl Simulation {
         }
     }
 
+    /// The complete IronMarshal opt-in configuration of this
+    /// simulation, merged from the pricing and bridge-lock states.
+    /// Default (all off) is upstream behaviour and identity.
+    pub fn ironmarshal_config(&self) -> crate::sim::pathfinding::IronMarshalConfig {
+        let mut config = self
+            .congestion
+            .as_ref()
+            .map_or_else(Default::default, |state| state.ironmarshal_config());
+        if let Some(lock) = &self.bridge_lock {
+            let bridge = lock.ironmarshal_config();
+            config.bridge_lock_t_max = bridge.bridge_lock_t_max;
+            config.bridge_hold_fire = bridge.bridge_hold_fire;
+            config.bridge_setback = bridge.bridge_setback;
+            config.bridge_clear = bridge.bridge_clear;
+            config.bridge_meter = bridge.bridge_meter;
+            config.bridge_disperse = bridge.bridge_disperse;
+            config.bridge_faction = bridge.bridge_faction;
+            config.bridge_convoy = bridge.bridge_convoy;
+            config.bridge_priority = bridge.bridge_priority;
+            config.bridge_adaptive = bridge.bridge_adaptive;
+        }
+        config
+    }
+
+    /// Compatibility fingerprint of the configuration above: 0 when
+    /// every mechanism is off (upstream identity).
+    pub fn ironmarshal_fingerprint(&self) -> u64 {
+        self.ironmarshal_config().fingerprint()
+    }
+
+    /// Apply a recorded configuration at frame zero (replay
+    /// startup). Replaces both mechanism states wholesale; a
+    /// checkpoint replay does not call this, its world already
+    /// carries the states.
+    pub fn apply_ironmarshal_config(
+        &mut self,
+        config: &crate::sim::pathfinding::IronMarshalConfig,
+    ) {
+        let pricing = crate::sim::pathfinding::CongestionState::from_ironmarshal_config(config);
+        self.congestion = pricing.any_on().then_some(pricing);
+        self.bridge_lock =
+            crate::sim::pathfinding::BridgeLockState::from_ironmarshal_config(config);
+    }
+
     /// Ally two houses both ways (sim-bench allied crossing).
     pub fn ironmarshal_make_allied(
         &mut self,

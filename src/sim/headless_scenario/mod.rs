@@ -626,6 +626,7 @@ pub fn record_authored_match(
     let tick_hz = crate::util::fixed_math::RA2_LOGIC_FRAMES_PER_SECOND;
     let tick_ms = SIM_TICK_MS;
     let mut log = crate::sim::replay::ReplayLog::new(crate::sim::replay::ReplayHeader {
+        ironmarshal_sim: 0,
         version: crate::sim::replay::REPLAY_VERSION,
         tick_hz,
         seed: sim.session().seed(),

@@ -269,6 +269,13 @@ pub struct ReplayStartup {
     /// back the one its match began with, which the world is rebuilt from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     loaded_seed: Option<u64>,
+    /// IronMarshal opt-in mechanism configuration at frame zero;
+    /// absent is every mechanism off (upstream). Playback applies
+    /// it before the initial-hash check, so a recording made with
+    /// mechanisms on replays under the same rules instead of
+    /// desyncing or being refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ironmarshal: Option<crate::sim::pathfinding::IronMarshalConfig>,
 }
 
 /// Far more loads than a match sees, so that a damaged file cannot stall.
@@ -486,6 +493,10 @@ impl ReplayStartup {
             every_frame_network,
             saved_loads: 0,
             loaded_seed: None,
+            ironmarshal: {
+                let config = sim.ironmarshal_config();
+                (!config.is_default()).then_some(config)
+            },
         })
     }
 
@@ -590,6 +601,10 @@ impl ReplayStartup {
         anyhow::ensure!(
             header.pixel_conversion_bounds == self.session().pixel_conversion_bounds(),
             "replay pixel bounds/header disagree"
+        );
+        anyhow::ensure!(
+            header.ironmarshal_sim == self.ironmarshal.map_or(0, |config| config.fingerprint()),
+            "replay IronMarshal mechanism identity/header disagree"
         );
         Ok(())
     }
@@ -1167,6 +1182,21 @@ impl ReplayPlayback {
             );
             sim.play_computer_inputs()?;
         }
+        // IronMarshal: a frame-zero recording applies its recorded
+        // mechanism configuration; a checkpoint world already
+        // carries the states, so there the identity is verified
+        // instead of re-applied (which would drop lock state).
+        match (&startup.ironmarshal, startup.checkpoint.is_some()) {
+            (Some(config), false) => sim.apply_ironmarshal_config(config),
+            (Some(config), true) => anyhow::ensure!(
+                sim.ironmarshal_fingerprint() == config.fingerprint(),
+                "replay checkpoint IronMarshal mechanism identity differs"
+            ),
+            (None, _) => anyhow::ensure!(
+                sim.ironmarshal_fingerprint() == 0,
+                "replay recorded without IronMarshal mechanisms,                  playback world has them on"
+            ),
+        }
         if startup.checkpoint.is_some() {
             anyhow::ensure!(
                 sim.state_hash() == startup.initial_hash,
@@ -1202,6 +1232,12 @@ impl ReplayPlayback {
         anyhow::ensure!(
             replay.header.version == REPLAY_VERSION,
             "unsupported replay version"
+        );
+        anyhow::ensure!(
+            replay.header.ironmarshal_sim == runtime.simulation.ironmarshal_fingerprint(),
+            "replay IronMarshal mechanism identity mismatch: header {:#018x},              playback {:#018x}",
+            replay.header.ironmarshal_sim,
+            runtime.simulation.ironmarshal_fingerprint()
         );
         anyhow::ensure!(
             runtime.simulation.session().map_name() == replay.header.map_name,

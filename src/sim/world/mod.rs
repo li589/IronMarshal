@@ -1284,9 +1284,11 @@ pub struct Simulation {
     /// searches in native order. Its registrations wait across a save.
     pub(crate) path_batch: Option<crate::sim::movement::path_batch::PathBatch>,
     /// IronMarshal congestion pricing (opt-in, default off): the density
-    /// snapshot A* prices routes against. Never saved or hashed; the
-    /// host (sim-bench `--congestion`) turns it on per run.
-    #[serde(skip)]
+    /// snapshot A* prices routes against. The configuration saves and
+    /// hashes with the world (compatibility identity, see
+    /// `IronMarshalConfig`); the snapshot itself rebuilds per tick.
+    /// The host (sim-bench `--congestion`) turns it on per run.
+    #[serde(default)]
     pub(crate) congestion: Option<crate::sim::pathfinding::CongestionState>,
     /// IronMarshal M4 bridge direction lock (opt-in, default off):
     /// one direction lock per bridge segment. Unlike congestion

@@ -455,6 +455,16 @@ impl Simulation {
                         b"bridge-lock-v1".hash(h);
                         lock.hash_state(h);
                     }
+                    // IronMarshal compatibility identity: the full
+                    // opt-in configuration fingerprint, so peers
+                    // with different mechanism rules diverge in the
+                    // checksum at once instead of mid-match. Default
+                    // (all off) folds nothing: upstream hash.
+                    let ironmarshal = self.ironmarshal_fingerprint();
+                    if ironmarshal != 0 {
+                        b"ironmarshal-sim-v1".hash(h);
+                        ironmarshal.hash(h);
+                    }
                 }),
             ),
             (

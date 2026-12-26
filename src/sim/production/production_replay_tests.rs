@@ -152,6 +152,7 @@ fn record(
     ticks: u64,
 ) -> (Vec<Option<u64>>, ReplayLog) {
     let mut log = ReplayLog::new(ReplayHeader {
+        ironmarshal_sim: 0,
         pixel_conversion_bounds: Default::default(),
         version: 1,
         tick_hz: 15,

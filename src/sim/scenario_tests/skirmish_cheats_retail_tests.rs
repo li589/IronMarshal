@@ -115,6 +115,7 @@ fn a_retail_skirmish_grants_credits_reveals_the_map_and_places_200_rhinos() {
         resources: scene.runtime.resources.clone(),
     };
     let mut log = ReplayLog::new(ReplayHeader {
+        ironmarshal_sim: 0,
         version: REPLAY_VERSION,
         tick_hz: 15,
         seed: 17,

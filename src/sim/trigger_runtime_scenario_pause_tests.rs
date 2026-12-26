@@ -235,6 +235,7 @@ fn scenario_services_replay_between_production_frames() {
         };
         let mut live = runtime();
         let mut replay = ReplayLog::new(ReplayHeader {
+            ironmarshal_sim: 0,
             pixel_conversion_bounds: live.simulation.session.pixel_conversion_bounds(),
             version: crate::sim::replay::REPLAY_VERSION,
             tick_hz: 15,

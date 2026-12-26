@@ -379,6 +379,7 @@ mod tests {
             shared_cell_dummy
                 .apply_bridge_flag_slot(crate::map::bridge_facts::BridgeStampSlot::Anchor, true);
             let mut replay = ReplayLog::new(ReplayHeader {
+                ironmarshal_sim: 0,
                 pixel_conversion_bounds: Default::default(),
                 version: 1,
                 tick_hz: 15,

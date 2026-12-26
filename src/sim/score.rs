@@ -501,6 +501,7 @@ mod tests {
         let tick = recorded.advance_tick(&[], None, None, None, 67);
         assert!(tick.terminal_score_finalized);
         let mut replay = ReplayLog::new(ReplayHeader {
+            ironmarshal_sim: 0,
             pixel_conversion_bounds: Default::default(),
             version: 1,
             tick_hz: 15,

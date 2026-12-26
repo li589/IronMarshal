@@ -576,6 +576,17 @@ pub struct ReplayHeader {
     pub seed: u64,
     pub map_name: String,
     pub rules_hash: u64,
+    /// IronMarshal compatibility identity: fingerprint of the opt-in
+    /// mechanism configuration recorded; 0 (absent in older logs) is
+    /// every mechanism off, the upstream identity. Playback applies
+    /// the recorded configuration from the startup and refuses a
+    /// header that disagrees with it.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub ironmarshal_sim: u64,
+}
+
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
 }
 
 /// How often normal play's diagnostic log records the state hash.

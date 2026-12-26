@@ -1004,9 +1004,13 @@ impl CongestionField {
 
 /// The opt-in congestion mode's state: the chosen alpha and the latest
 /// density snapshot, rebuilt when the simulation tick moves on. Held by
-/// the simulation, never serialized or hashed; a save/load starts with
-/// the mode off unless the host turns it on again.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// the simulation; the configuration serializes with the world (the
+/// snapshot fields below are skipped and rebuilt), so a save/load
+/// restores the mode instead of silently dropping it. The
+/// configuration also folds into the world hash through
+/// [`IronMarshalConfig::fingerprint`]; absent (the default) folds
+/// nothing and stays upstream bit for bit.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CongestionState {
     alpha_quarters: u8,
     /// M4b yield order: `Some(beta_quarters)` is on (beta 0 keeps
@@ -1032,8 +1036,11 @@ pub struct CongestionState {
     faction: bool,
     /// M4g adaptive grading (opt-in, `--adaptive`).
     adaptive: bool,
+    #[serde(skip)]
     built_tick: Option<u64>,
+    #[serde(skip)]
     field: Option<CongestionField>,
+    #[serde(skip)]
     house_fields: Vec<(u32, CongestionField)>,
 }
 
@@ -1266,6 +1273,194 @@ impl CongestionState {
             }
         }
         self.built_tick = Some(tick);
+    }
+}
+
+/// IronMarshal compatibility identity: the complete opt-in mechanism
+/// configuration of one simulation, in canonical form.
+///
+/// Every mechanism is opt-in and off by default; the default
+/// configuration is upstream behaviour and its fingerprint is 0, so
+/// an all-off simulation keeps the upstream identity everywhere
+/// (LAN handshake, save header, replay header, world hash). Any
+/// mechanism on, or any parameter changed, gives a different
+/// fingerprint, so two peers (or a replay, or a save) with different
+/// simulation rules are refused at admission instead of desyncing
+/// mid-match. Parameters are integers throughout (alpha/beta in
+/// quarter units), so the canonical form and fingerprint are stable
+/// across platforms and thread counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct IronMarshalConfig {
+    /// M3 congestion pricing alpha x 4; 0 is off.
+    pub congestion_alpha_quarters: u8,
+    /// M4b yield beta x 4; `None` is off.
+    pub yield_beta_quarters: Option<u8>,
+    /// M4.2 exit-clear pricing beta x 4; `None` is off.
+    pub clear_beta_quarters: Option<u8>,
+    /// M4c interface commitment flip period; `None` is off.
+    pub interface_period: Option<u64>,
+    pub interface_gate: u8,
+    pub interface_lane_q: Option<i32>,
+    /// M4c search-budget multiplier; 1 is upstream.
+    pub interface_budget: u64,
+    pub interface_hold: bool,
+    pub interface_hold_trip: i32,
+    pub interface_hold_move_only: bool,
+    pub interface_hold_density: u8,
+    pub interface_offset: u64,
+    /// M4e faction awareness on the pricing fields.
+    pub pricing_faction: bool,
+    /// M4g adaptive grading on the pricing/hold side.
+    pub pricing_adaptive: bool,
+    /// M4 bridge direction lock batch limit; `None` is off.
+    pub bridge_lock_t_max: Option<u64>,
+    pub bridge_hold_fire: bool,
+    pub bridge_setback: i32,
+    pub bridge_clear: i32,
+    pub bridge_meter: u32,
+    pub bridge_disperse: bool,
+    /// M4e faction awareness on the bridge lock (contested).
+    pub bridge_faction: bool,
+    pub bridge_convoy: bool,
+    pub bridge_priority: bool,
+    /// M4g adaptive grading on the bridge side.
+    pub bridge_adaptive: bool,
+}
+
+impl Default for IronMarshalConfig {
+    fn default() -> Self {
+        Self {
+            congestion_alpha_quarters: 0,
+            yield_beta_quarters: None,
+            clear_beta_quarters: None,
+            interface_period: None,
+            interface_gate: 0,
+            interface_lane_q: None,
+            interface_budget: 1,
+            interface_hold: false,
+            interface_hold_trip: 0,
+            interface_hold_move_only: false,
+            interface_hold_density: 0,
+            interface_offset: 0,
+            pricing_faction: false,
+            pricing_adaptive: false,
+            bridge_lock_t_max: None,
+            bridge_hold_fire: false,
+            bridge_setback: 0,
+            bridge_clear: 0,
+            bridge_meter: 0,
+            bridge_disperse: false,
+            bridge_faction: false,
+            bridge_convoy: false,
+            bridge_priority: false,
+            bridge_adaptive: false,
+        }
+    }
+}
+
+impl IronMarshalConfig {
+    /// Whether every mechanism is off: upstream behaviour, upstream
+    /// identity.
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Canonical serialization: fixed field order, integer values,
+    /// `ironmarshal-sim-v1` version prefix. A semantics change to any
+    /// mechanism bumps the version, never reuses it.
+    pub fn canonical(&self) -> String {
+        fn opt<T: std::fmt::Display>(value: Option<T>) -> String {
+            value.map_or_else(|| "-".to_owned(), |value| value.to_string())
+        }
+        format!(
+            "ironmarshal-sim-v1;alpha={};yield={};clear_beta={};period={};gate={};lane={};budget={};hold={};hold_trip={};hold_move_only={};hold_density={};offset={};pricing_faction={};pricing_adaptive={};t_max={};hold_fire={};setback={};clear={};meter={};disperse={};bridge_faction={};convoy={};priority={};bridge_adaptive={}",
+            self.congestion_alpha_quarters,
+            opt(self.yield_beta_quarters),
+            opt(self.clear_beta_quarters),
+            opt(self.interface_period),
+            self.interface_gate,
+            opt(self.interface_lane_q),
+            self.interface_budget,
+            u8::from(self.interface_hold),
+            self.interface_hold_trip,
+            u8::from(self.interface_hold_move_only),
+            self.interface_hold_density,
+            self.interface_offset,
+            u8::from(self.pricing_faction),
+            u8::from(self.pricing_adaptive),
+            opt(self.bridge_lock_t_max),
+            u8::from(self.bridge_hold_fire),
+            self.bridge_setback,
+            self.bridge_clear,
+            self.bridge_meter,
+            u8::from(self.bridge_disperse),
+            u8::from(self.bridge_faction),
+            u8::from(self.bridge_convoy),
+            u8::from(self.bridge_priority),
+            u8::from(self.bridge_adaptive),
+        )
+    }
+
+    /// Compatibility fingerprint: 0 for the default (upstream)
+    /// configuration, otherwise FNV-1a 64 over the canonical form,
+    /// forced nonzero so 0 always means upstream.
+    pub fn fingerprint(&self) -> u64 {
+        if self.is_default() {
+            return 0;
+        }
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in self.canonical().bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        hash | 1
+    }
+}
+
+impl CongestionState {
+    /// This state's half of the compatibility identity.
+    pub fn ironmarshal_config(&self) -> IronMarshalConfig {
+        IronMarshalConfig {
+            congestion_alpha_quarters: self.alpha_quarters,
+            yield_beta_quarters: self.yield_beta_quarters,
+            clear_beta_quarters: self.clear_beta_quarters,
+            interface_period: self.interface_period,
+            interface_gate: self.interface_gate,
+            interface_lane_q: self.interface_lane_q,
+            interface_budget: self.interface_budget,
+            interface_hold: self.interface_hold,
+            interface_hold_trip: self.interface_hold_trip,
+            interface_hold_move_only: self.interface_hold_move_only,
+            interface_hold_density: self.interface_hold_density,
+            interface_offset: self.interface_offset,
+            pricing_faction: self.faction,
+            pricing_adaptive: self.adaptive,
+            ..IronMarshalConfig::default()
+        }
+    }
+
+    /// Rebuild a state from a recorded configuration (replay
+    /// startup); the snapshot rebuilds on the next tick.
+    pub fn from_ironmarshal_config(config: &IronMarshalConfig) -> Self {
+        Self {
+            alpha_quarters: config.congestion_alpha_quarters,
+            yield_beta_quarters: config.yield_beta_quarters,
+            clear_beta_quarters: config.clear_beta_quarters,
+            interface_period: config.interface_period,
+            interface_gate: config.interface_gate,
+            interface_lane_q: config.interface_lane_q,
+            interface_budget: config.interface_budget.max(1),
+            interface_hold: config.interface_hold,
+            interface_hold_trip: config.interface_hold_trip,
+            interface_hold_move_only: config.interface_hold_move_only,
+            interface_hold_density: config.interface_hold_density,
+            interface_offset: config.interface_offset,
+            faction: config.pricing_faction,
+            adaptive: config.pricing_adaptive,
+            built_tick: None,
+            field: None,
+            house_fields: Vec::new(),
+        }
     }
 }
 
@@ -1577,6 +1772,39 @@ impl BridgeLockState {
 
     pub fn adaptive_on(&self) -> bool {
         self.adaptive
+    }
+
+    /// This state's half of the compatibility identity.
+    pub fn ironmarshal_config(&self) -> IronMarshalConfig {
+        IronMarshalConfig {
+            bridge_lock_t_max: Some(self.t_max),
+            bridge_hold_fire: self.hold_fire,
+            bridge_setback: self.setback,
+            bridge_clear: self.clear,
+            bridge_meter: self.meter,
+            bridge_disperse: self.disperse,
+            bridge_faction: self.faction,
+            bridge_convoy: self.convoy,
+            bridge_priority: self.priority,
+            bridge_adaptive: self.adaptive,
+            ..IronMarshalConfig::default()
+        }
+    }
+
+    /// Rebuild a lock from a recorded configuration (replay
+    /// startup, frame zero: no segments or yielded units yet).
+    pub fn from_ironmarshal_config(config: &IronMarshalConfig) -> Option<Self> {
+        let mut lock = Self::new(config.bridge_lock_t_max?);
+        lock.hold_fire = config.bridge_hold_fire;
+        lock.setback = config.bridge_setback;
+        lock.clear = config.bridge_clear;
+        lock.meter = config.bridge_meter;
+        lock.disperse = config.bridge_disperse;
+        lock.faction = config.bridge_faction;
+        lock.convoy = config.bridge_convoy;
+        lock.priority = config.bridge_priority;
+        lock.adaptive = config.bridge_adaptive;
+        Some(lock)
     }
 
     /// M4g graded clear depth for one segment. Non-adaptive

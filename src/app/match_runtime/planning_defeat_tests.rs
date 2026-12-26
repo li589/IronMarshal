@@ -117,6 +117,7 @@ fn retail_local_defeat_leaves_planning_in_the_same_house_frame() {
         return;
     };
     let mut recorded = ReplayLog::new(ReplayHeader {
+        ironmarshal_sim: 0,
         version: crate::sim::replay::REPLAY_VERSION,
         tick_hz: 15,
         seed: rt.simulation.session().seed(),
