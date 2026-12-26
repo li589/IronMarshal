@@ -1291,3 +1291,60 @@ exchange on seed7. Single-seed wave timing is chaotic (see tuning
 above); hard differentiation is currently modest and mostly in
 playbook gates. More seeds / a hard-specific tempo that survives
 ablation are follow-ups, recorded honestly rather than claimed.
+
+## Playtest fixes (2026-12-26/27, feature/playtest-fixes, stacked on bot-tiers)
+
+Logan live-play feedback, three batches: building density /
+superweapon loss, power overbuild, production/refinery exits sealed,
+passive production, no expansion; harvester strikes, sell-to-unblock,
+blow-bridge vs engineer-repair conflict, ally aid/coordination;
+own army+harvesters jammed on a bridge (single-side jam fixable by
+strategy); navy unseen, AA rarely built, air only occasional raids.
+
+Implemented (decision.rs gates + lib.rs adapter):
+- Placement: wider ring, spacing penalty, south exit-corridor
+  penalty for production/refinery (soft, cramped starts still place).
+- Power: margin cap 150 -- POWER entries skipped above it.
+- Production: deeper queue attempts, surplus conversion at 4500,
+  harvester queue counted against target (overshoot fix).
+- Expansion: MCV queued at money>=4000/refineries>=2/army>=16,
+  driven to remote seen ore and deployed (VERA expand_bases
+  behaviour reference). Not triggered in bench (money rarely piles
+  that high); gate/logic in place, live verification pending.
+- Harvester strike: same-cell >=450 frames re-dispatched to ore.
+- Sell blocker: vehicle ready >=600 frames + own building in exit
+  corridor -> sell cheapest blocker (utility gate). Exit blocked 0
+  in bench after corridor placement.
+- Bridge doctrine: losing defense + >=3 enemy on deck + none own
+  -> force-attack deck; engineer capture (bridge hut repair) only
+  outside defend-losing and after 4500-frame post-blow lockout.
+- Ally: aid detachment to ally building under visible attack
+  (reserve kept); coordinated-attack logging when ally units are
+  near the wave target (triggered in 3-bot run).
+- Own congestion: stuck-cluster (>=6 same-cell >=300 frames, or
+  >=4 on bridge) -> harvesters yield to yard, combat units scatter
+  to regroup offsets and re-attack-move after 600 frames.
+- Navy: waterside (float-passable seen cells) shipyard after radar
+  + refineries>=3, fleet cap 4, sortie attack-move at >=3 ships.
+- AA: enemy-air memory 9000 frames + standing floor after radar.
+- Air: wing cap 6, normal gates money 2000 / army 14, queue filled.
+
+Bench (sim-bench --bot, amazon, computers=2, difficulty
+normal,normal, 40000 ticks; note this parameterisation differs
+from the M5f/tiers runs, so same-parameter old-wasm comparison):
+- seed1: alive buildings 25 spent 73897 losses 62/60, AI buildings
+  lost 14 (old wasm: 21 / 72496 / 44/15, AI buildings lost 1).
+- seed7: defeated spent 45730 (old: defeated spent 33849).
+- seed13: defeated spent 53313 (old: alive spent 73883) -- worse
+  cell, recorded.
+- 3-bot amazon 20000: all stopped=no, audit zero, ally coordinated
+  attack triggered, bridge repair dispatched.
+- Naval sortie triggered in seed13 tuning run (3 ships); AA/air
+  counts in status log (playtest2 line).
+- Congestion adjust / expansion / sell blocker / blow bridge /
+  ally aid: evaluated (counters in log), not triggered in bench.
+- ops_max 325k-397k of 500000 (new scans throttled + budget guard
+  + train count caching; an unthrottled first cut exceeded budget
+  and stopped the bot -- fixed, recorded).
+- bot_audit all zero; default-off flat120 84/4/112
+  final_hash cd280674714a981d, ironmarshal_sim=0 unchanged.
