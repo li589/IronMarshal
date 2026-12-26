@@ -259,3 +259,81 @@ pub fn focus_utility(
 ) -> i64 {
     category_bonus * 10_000 + kind_bonus * 10_000 - health_percent * 40 - dist2_to_centroid
 }
+
+// ------------------------------------------------------- Playbook (M5e-1)
+// Spec: docs/ironmarshal/TACTICS-RESEARCH.md 2.1/2.2 + guardrails.
+// Playbook squads are independent of the main wave: they never split
+// the attack-move deathball (M5c ablation lesson).
+
+/// Harass squad size cap, share of army cap (percent), time limit,
+/// cooldown and per-match cap (guardrails 3/4/5).
+pub const HARASS_MAX_UNITS: i64 = 6;
+pub const HARASS_ARMY_PERCENT: i64 = 20;
+pub const HARASS_TIME_LIMIT: i64 = 900;
+pub const HARASS_COOLDOWN: i64 = 2700;
+pub const HARASS_MAX_PER_MATCH: i64 = 6;
+/// Enemy intel memory validity (frames); older intel is unknown.
+pub const INTEL_VALID_FRAMES: i64 = 2700;
+/// Air strike: wing cap, cooldown, per-match cap, HP-loss abort.
+pub const AIR_MAX_UNITS: i64 = 4;
+pub const AIR_COOLDOWN: i64 = 1800;
+pub const AIR_MAX_PER_MATCH: i64 = 8;
+pub const AIR_ABORT_HP_LOSS_PERCENT: i64 = 25;
+
+/// Harass utility gate: squad is at most 20% of the army, the reserve
+/// (>=25% of army) stays home, intel is fresh, at least two enemy
+/// harvesters were seen (or a naked refinery), and expected kill value
+/// (harvester cost + mining pause, adapter-estimated) beats expected
+/// loss by the 1.5 conservative factor. Unknown intel = no play.
+pub fn harass_eligible(
+    army: i64,
+    squad: i64,
+    intel_age_frames: i64,
+    enemy_harvesters_seen: i64,
+    naked_refinery: bool,
+    expected_kill_value: i64,
+    expected_loss_value: i64,
+) -> bool {
+    army >= 32
+        && squad >= 3
+        && squad <= HARASS_MAX_UNITS
+        && squad * 100 <= army * HARASS_ARMY_PERCENT
+        && army - squad >= army * RESERVE_PERCENT / 100
+        && intel_age_frames <= INTEL_VALID_FRAMES
+        && (enemy_harvesters_seen >= 2 || naked_refinery)
+        && expected_kill_value * 2 > expected_loss_value * 3
+}
+
+/// Harass exit: time limit, half the squad lost, or visible guard
+/// strength above 1.2x the squad.
+pub fn harass_should_exit(
+    elapsed: i64,
+    squad_start: i64,
+    squad_alive: i64,
+    guard_units: i64,
+) -> bool {
+    elapsed >= HARASS_TIME_LIMIT
+        || squad_alive * 2 <= squad_start
+        || guard_units * 10 > squad_alive * 12
+}
+
+/// Air-strike utility gate: target value at least half the wing cost,
+/// expected AA damage under 30% of wing HP, intel fresh.
+pub fn air_eligible(
+    wing: i64,
+    intel_age_frames: i64,
+    target_value: i64,
+    wing_cost: i64,
+    expected_aa_damage_percent: i64,
+) -> bool {
+    wing >= 2
+        && wing <= AIR_MAX_UNITS
+        && intel_age_frames <= INTEL_VALID_FRAMES
+        && target_value * 2 >= wing_cost
+        && expected_aa_damage_percent < 30
+}
+
+/// Air return: ammo spent, HP loss past abort threshold, or target gone.
+pub fn air_should_return(ammo_left: i64, hp_loss_percent: i64, target_alive: bool) -> bool {
+    ammo_left <= 0 || hp_loss_percent > AIR_ABORT_HP_LOSS_PERCENT || !target_alive
+}

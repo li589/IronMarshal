@@ -1,4 +1,4 @@
-//! IronMarshal Bot (M5c): a Wasm seat bot with economy, strategic and
+//! IronMarshal Bot (M5e-1): a Wasm seat bot with economy, strategic and
 //! tactical layers. It deploys its MCV, follows a build order (power, barracks,
 //! refinery, war factory, radar/airforce, second refinery, lab, more
 //! power), maintains harvesters, refuses to hoard (combat production
@@ -29,6 +29,10 @@ const REASON_CANNOT_PLACE: i64 = 7;
 /// `Factory.<Kind>` indices `TakeProduct` takes.
 const KIND_INFANTRY: i64 = 2;
 const KIND_VEHICLE: i64 = 3;
+const KIND_AIRCRAFT: i64 = 5;
+/// M5e-1 ablation switches (bench variants flip these).
+const HARASS_ON: bool = true;
+const AIR_ON: bool = true;
 /// The dispatch key of the bot's one trigger.
 const ON_REFUSED: i32 = 1;
 /// A scouted start counts as reached within this many cells.
@@ -78,6 +82,23 @@ static FOCUS: AtomicI64 = AtomicI64::new(0);
 static FOCUS_FRAME: AtomicI64 = AtomicI64::new(-100000);
 static RETREATING: [AtomicI64; 24] = [const { AtomicI64::new(0) }; 24];
 static RETREAT_UNTIL: [AtomicI64; 24] = [const { AtomicI64::new(0) }; 24];
+/// M5e-1 enemy intel memory (visible harvesters/refinery, timestamped)
+/// and playbook squad state.
+static INTEL_CELL: AtomicI64 = AtomicI64::new(0);
+static INTEL_FRAME: AtomicI64 = AtomicI64::new(-100000);
+static INTEL_HARVESTERS: AtomicI64 = AtomicI64::new(0);
+static INTEL_REFINERY: AtomicI64 = AtomicI64::new(0);
+static HARASS: [AtomicI64; 6] = [const { AtomicI64::new(0) }; 6];
+static HARASS_START: AtomicI64 = AtomicI64::new(0);
+static HARASS_SINCE: AtomicI64 = AtomicI64::new(0);
+static HARASS_UNTIL: AtomicI64 = AtomicI64::new(0);
+static HARASS_COUNT: AtomicI64 = AtomicI64::new(0);
+static HARASS_EXITS: AtomicI64 = AtomicI64::new(0);
+static AIR_SINCE: AtomicI64 = AtomicI64::new(0);
+static AIR_UNTIL: AtomicI64 = AtomicI64::new(0);
+static AIR_COUNT: AtomicI64 = AtomicI64::new(0);
+static AIR_TARGET: AtomicI64 = AtomicI64::new(0);
+static AIR_START_HP: AtomicI64 = AtomicI64::new(0);
 
 fn me() -> House {
     House(ld(&ME))
@@ -108,6 +129,8 @@ struct Side {
     vehicle2: &'static str,
     anti_air: &'static str,
     defense: &'static str,
+    aircraft: &'static str,
+    fast_air: bool,
 }
 
 const SIDES: [Side; 3] = [
@@ -126,6 +149,8 @@ const SIDES: [Side; 3] = [
         vehicle2: "APOC",
         anti_air: "HTK",
         defense: "TESLA",
+        aircraft: "ZEP",
+        fast_air: false,
     },
     Side {
         mcv: "AMCV",
@@ -142,6 +167,8 @@ const SIDES: [Side; 3] = [
         vehicle2: "SREF",
         anti_air: "FV",
         defense: "ATESLA",
+        aircraft: "ORCA",
+        fast_air: true,
     },
     Side {
         mcv: "YAMCV",
@@ -158,6 +185,8 @@ const SIDES: [Side; 3] = [
         vehicle2: "YHVR",
         anti_air: "YGAT",
         defense: "YAPSYT",
+        aircraft: "DISC",
+        fast_air: true,
     },
 ];
 
@@ -175,7 +204,8 @@ const VEHICLE: usize = 10;
 const VEHICLE2: usize = 11;
 const DEFENSE: usize = 12;
 const ANTI_AIR: usize = 13;
-const SLOTS: usize = 14;
+const AIRCRAFT: usize = 14;
+const SLOTS: usize = 15;
 
 /// Build order: (slot, standing target). The second refinery is the
 /// M5a expansion step; deeper expansion is M5b.
@@ -312,6 +342,7 @@ fn start() {
             names.vehicle2,
             names.defense,
             names.anti_air,
+            names.aircraft,
         ];
         for (slot, name) in all.iter().enumerate() {
             if let Ok(found) = TypeRef::techno_type(name) {
@@ -675,6 +706,25 @@ fn train() {
             }
         }
     }
+    // Fast aircraft for hit-and-run (M5e-1); slow air (Kirov) excluded
+    // by side flag. Only with radar/airforce standing and money spare,
+    // so air never starves the ground army.
+    if AIR_ON
+        && SIDES[ld(&SIDE).max(0) as usize].fast_air
+        && !ty(AIRCRAFT).is_none()
+        && count_standing(RADAR) > 0
+        && money >= 3000
+        && army >= 18
+    {
+        if get(house, Prop::Factory_Aircraft_Ready).unwrap_or(0) != 0 {
+            let _ = house.order(&Order::take_product(KIND_AIRCRAFT));
+        }
+        if count_standing(AIRCRAFT) + get(house, Prop::Factory_Aircraft_Queued).unwrap_or(0)
+            < decision::AIR_MAX_UNITS
+        {
+            let _ = house.order(&Order::queue_production(ty(AIRCRAFT)));
+        }
+    }
 }
 
 // -------------------------------------------------------------- Strategy
@@ -697,6 +747,7 @@ fn strategy(yard_cell: Cell) {
     );
     scan_enemy_composition();
     harvester_care(yard_cell, frame);
+    playbook(yard_cell, frame, next);
     if next != mode() {
         st(&MODE, next.code());
         Line::new()
@@ -754,12 +805,29 @@ fn scan_enemy_composition() {
     let mut page = [NO_HANDLE; 32];
     let mut after = 0;
     let (mut air, mut inf, mut veh) = (0i64, 0i64, 0i64);
+    let (mut harv, mut refinery_cell) = (0i64, 0i64);
     for _ in 0..6 {
         let Ok((count, next)) = find.page(&mut page, after) else {
             break;
         };
         for &raw in &page[..count] {
-            match get(Techno(raw), Prop::Category).unwrap_or(-1) {
+            let unit = Techno(raw);
+            let unit_type = get(unit, Prop::Type).unwrap_or(0);
+            let is_harvester =
+                (0..SIDES.len()).any(|side| ld(&TYPES[side][HARVESTER]) == unit_type);
+            let is_refinery = (0..SIDES.len()).any(|side| ld(&TYPES[side][REFINERY]) == unit_type);
+            if is_harvester {
+                harv += 1;
+                if let Ok(cell) = get(unit, Prop::Cell).map(Cell) {
+                    refinery_cell = cell.0;
+                }
+            }
+            if is_refinery {
+                if let Ok(cell) = get(unit, Prop::Cell).map(Cell) {
+                    refinery_cell = cell.0;
+                }
+            }
+            match get(unit, Prop::Category).unwrap_or(-1) {
                 c if c == Category::Aircraft as i64 => air += 1,
                 c if c == Category::Infantry as i64 => inf += 1,
                 c if c == Category::Vehicle as i64 => veh += 1,
@@ -774,6 +842,12 @@ fn scan_enemy_composition() {
     st(&ENEMY_AIR, air);
     st(&ENEMY_INF, inf);
     st(&ENEMY_VEH, veh);
+    if refinery_cell != 0 {
+        st(&INTEL_CELL, refinery_cell);
+        st(&INTEL_FRAME, i64::from(frame()));
+        st(&INTEL_HARVESTERS, harv);
+        st(&INTEL_REFINERY, 1);
+    }
 }
 
 /// Visible enemy combat units near the yard (fair play: `Visible` only).
@@ -845,6 +919,19 @@ fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
     // waves, not from splitting the order.
     let mut army = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
     let len = collect_army(&mut army);
+    if (len as i64) < threshold {
+        return;
+    }
+    // Harass squad is independent: it never joins the deathball wave.
+    let mut wave = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let mut wave_len = 0usize;
+    for &unit in &army[..len] {
+        if !HARASS.iter().any(|h| ld(h) == unit.0 && unit.0 != 0) {
+            wave[wave_len] = unit;
+            wave_len += 1;
+        }
+    }
+    let (army, len) = (wave, wave_len);
     if (len as i64) < threshold {
         return;
     }
@@ -1119,6 +1206,245 @@ fn micro(yard_cell: Cell, frame: i64, _current: Mode) -> bool {
         }
     }
     acted
+}
+
+// ------------------------------------------------------- Playbook (M5e-1)
+
+fn playbook(yard_cell: Cell, frame: i64, current: Mode) {
+    if HARASS_ON {
+        harass(yard_cell, frame, current);
+    }
+    if AIR_ON {
+        air_strike(yard_cell, frame, current);
+    }
+}
+
+fn harass_alive() -> i64 {
+    HARASS
+        .iter()
+        .filter(|h| {
+            ld(h) != 0
+                && !Techno(ld(h)).is_none()
+                && get(Techno(ld(h)), Prop::HealthPercent).unwrap_or(0) > 0
+        })
+        .count() as i64
+}
+
+fn harass(yard_cell: Cell, frame: i64, current: Mode) {
+    let active = ld(&HARASS_START) > 0;
+    if active {
+        let alive = harass_alive();
+        // Visible guard strength near the intel cell.
+        let target = Cell(ld(&INTEL_CELL));
+        let mut guard = 0i64;
+        let mut find = Find::objects()
+            .seen_by(me())
+            .where_prop(Prop::Visible, Op::Eq, 1)
+            .where_prop(Prop::Relation, Op::Eq, Relation::Enemy as i64);
+        let mut page = [NO_HANDLE; 32];
+        if let Ok((count, _)) = find.page(&mut page, 0) {
+            for &raw in &page[..count] {
+                let unit = Techno(raw);
+                let cat = get(unit, Prop::Category).unwrap_or(-1);
+                if (cat == Category::Vehicle as i64 || cat == Category::Infantry as i64)
+                    && get(unit, Prop::Cell)
+                        .map(Cell)
+                        .is_ok_and(|c| distance2(c, target) <= 144)
+                {
+                    guard += 1;
+                }
+            }
+        }
+        let near_target = HARASS.iter().any(|h| {
+            ld(h) != 0
+                && get(Techno(ld(h)), Prop::Cell)
+                    .map(Cell)
+                    .is_ok_and(|c| distance2(c, target) <= 400)
+        });
+        let effective_guard = if near_target || frame - ld(&HARASS_SINCE) > 300 {
+            guard
+        } else {
+            0
+        };
+        if current == Mode::Defend
+            || decision::harass_should_exit(
+                frame - ld(&HARASS_SINCE),
+                ld(&HARASS_START),
+                alive,
+                effective_guard,
+            )
+        {
+            let mut squad = [Techno(NO_HANDLE); 6];
+            let mut n = 0usize;
+            for h in HARASS.iter() {
+                if ld(h) != 0 {
+                    squad[n] = Techno(ld(h));
+                    n += 1;
+                    st(h, 0);
+                }
+            }
+            if n > 0 {
+                let _ = me().order(&Order::move_to(&squad[..n], yard_cell));
+            }
+            st(&HARASS_START, 0);
+            st(&HARASS_UNTIL, frame + decision::HARASS_COOLDOWN);
+            st(&HARASS_EXITS, ld(&HARASS_EXITS) + 1);
+            Line::new()
+                .text("ironmarshal: harass exit alive ")
+                .num(alive)
+                .text(" guard ")
+                .num(guard)
+                .text(" exits ")
+                .num(ld(&HARASS_EXITS))
+                .log();
+        }
+        return;
+    }
+    if current == Mode::Defend
+        || frame - ld(&WAVE_FRAME) > 1200
+        || frame < ld(&HARASS_UNTIL)
+        || ld(&HARASS_COUNT) >= decision::HARASS_MAX_PER_MATCH
+        || ld(&INTEL_CELL) == 0
+    {
+        return;
+    }
+    let army = army_size();
+    let squad_size = (army / 5).min(decision::HARASS_MAX_UNITS);
+    // Expected values in credits: harvester ~1400 + mining pause;
+    // squad loss priced at main-vehicle cost with guard discount.
+    let kill_value = ld(&INTEL_HARVESTERS).max(2) * 1800;
+    let loss_value = squad_size * 900 / 2;
+    if !decision::harass_eligible(
+        army,
+        squad_size,
+        frame - ld(&INTEL_FRAME),
+        ld(&INTEL_HARVESTERS),
+        ld(&INTEL_REFINERY) != 0,
+        kill_value,
+        loss_value,
+    ) {
+        return;
+    }
+    let mut army_units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let len = collect(VEHICLE, &mut army_units, 0);
+    if (len as i64) < squad_size {
+        return;
+    }
+    let n = squad_size as usize;
+    for (i, h) in HARASS.iter().enumerate() {
+        st(h, if i < n { army_units[i].0 } else { 0 });
+    }
+    let target = Cell(ld(&INTEL_CELL));
+    if me()
+        .order(&Order::attack_move(&army_units[..n], target))
+        .is_ok()
+    {
+        st(&HARASS_START, squad_size);
+        st(&HARASS_SINCE, frame);
+        st(&HARASS_COUNT, ld(&HARASS_COUNT) + 1);
+        Line::new()
+            .text("ironmarshal: harass start count ")
+            .num(ld(&HARASS_COUNT))
+            .text(" units ")
+            .num(squad_size)
+            .text(" target ")
+            .num(i64::from(target.x()))
+            .text(",")
+            .num(i64::from(target.y()))
+            .log();
+    } else {
+        for h in HARASS.iter() {
+            st(h, 0);
+        }
+    }
+}
+
+fn air_strike(yard_cell: Cell, frame: i64, current: Mode) {
+    if !SIDES[ld(&SIDE).max(0) as usize].fast_air {
+        return;
+    }
+    let mut wing = [Techno(NO_HANDLE); 8];
+    let len = collect(AIRCRAFT, &mut wing, 0);
+    if len == 0 {
+        return;
+    }
+    let active = ld(&AIR_SINCE) > 0;
+    if active {
+        let ammo: i64 = wing[..len]
+            .iter()
+            .map(|u| get(*u, Prop::Ammo).unwrap_or(0))
+            .sum();
+        let hp: i64 = wing[..len]
+            .iter()
+            .map(|u| get(*u, Prop::HealthPercent).unwrap_or(0))
+            .sum();
+        let start_hp = ld(&AIR_START_HP).max(1);
+        let hp_loss = (start_hp - hp).max(0) * 100 / start_hp;
+        let target_alive = ld(&AIR_TARGET) == 0
+            || get(Techno(ld(&AIR_TARGET)), Prop::HealthPercent).unwrap_or(0) > 0;
+        if frame - ld(&AIR_SINCE) >= 900 || decision::air_should_return(ammo, hp_loss, target_alive)
+        {
+            let _ = me().order(&Order::move_to(&wing[..len], yard_cell));
+            st(&AIR_SINCE, 0);
+            st(&AIR_UNTIL, frame + decision::AIR_COOLDOWN);
+            Line::new()
+                .text("ironmarshal: air return wing ")
+                .num(len as i64)
+                .text(" hp_loss ")
+                .num(hp_loss)
+                .log();
+        }
+        return;
+    }
+    if current == Mode::Defend
+        || frame < ld(&AIR_UNTIL)
+        || ld(&AIR_COUNT) >= decision::AIR_MAX_PER_MATCH
+        || ld(&INTEL_CELL) == 0
+        || (len as i64) < 2
+    {
+        return;
+    }
+    // Only launch with ammo aboard (reloaded at the airfield).
+    let ammo: i64 = wing[..len]
+        .iter()
+        .map(|u| get(*u, Prop::Ammo).unwrap_or(0))
+        .sum();
+    if ammo <= 0 {
+        return;
+    }
+    let wing_cost = len as i64 * 1200;
+    let target_value = ld(&INTEL_HARVESTERS).max(1) * 1400 + 1000;
+    if !decision::air_eligible(
+        len as i64,
+        frame - ld(&INTEL_FRAME),
+        target_value,
+        wing_cost,
+        10,
+    ) {
+        return;
+    }
+    let target = Cell(ld(&INTEL_CELL));
+    if me()
+        .order(&Order::attack_move(&wing[..len], target))
+        .is_ok()
+    {
+        st(&AIR_SINCE, frame);
+        st(&AIR_COUNT, ld(&AIR_COUNT) + 1);
+        st(&AIR_TARGET, 0);
+        st(
+            &AIR_START_HP,
+            wing[..len]
+                .iter()
+                .map(|u| get(*u, Prop::HealthPercent).unwrap_or(100))
+                .sum(),
+        );
+        Line::new()
+            .text("ironmarshal: air strike count ")
+            .num(ld(&AIR_COUNT))
+            .text(" wing ")
+            .num(len as i64)
+            .log();
+    }
 }
 
 fn scout_target(army: &[Techno], own: Cell, frame: i64) -> Option<Cell> {
