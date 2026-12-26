@@ -2384,6 +2384,19 @@ impl BridgeLockState {
         }
     }
 
+    /// IronMarshal read-only bottleneck summary for seat bots:
+    /// (contested segment count, max total waiters on one segment).
+    pub fn bottleneck_summary(&self) -> (i64, i64) {
+        let contested = self.segments.iter().filter(|s| s.contested).count() as i64;
+        let wait = self
+            .segments
+            .iter()
+            .map(|s| i64::from(s.waiters[0] + s.waiters[1]))
+            .max()
+            .unwrap_or(0);
+        (contested, wait)
+    }
+
     pub fn flips(&self) -> u64 {
         self.flips
     }

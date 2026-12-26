@@ -337,3 +337,76 @@ pub fn air_eligible(
 pub fn air_should_return(ammo_left: i64, hp_loss_percent: i64, target_alive: bool) -> bool {
     ammo_left <= 0 || hp_loss_percent > AIR_ABORT_HP_LOSS_PERCENT || !target_alive
 }
+
+// ------------------------------------------------- Influence map (M5d)
+// Spec: docs/ironmarshal/AI-DESIGN.md M5d + squad/theater section;
+// TACTICS-RESEARCH influence-map section. Integer only.
+
+/// Combat power of one unit: cost scaled by remaining health and a
+/// counter percent (100 = neutral). Returned in hundreds of credits.
+pub fn unit_power(cost: i64, health_percent: i64, counter_percent: i64) -> i64 {
+    cost.max(0) / 100 * health_percent.clamp(0, 100) / 100 * counter_percent.max(0) / 100
+}
+
+/// Intel influence decays linearly to zero at the validity horizon.
+pub fn decayed_power(power: i64, age_frames: i64) -> i64 {
+    if age_frames >= INTEL_VALID_FRAMES {
+        0
+    } else {
+        power * (INTEL_VALID_FRAMES - age_frames.max(0)) / INTEL_VALID_FRAMES
+    }
+}
+
+/// Theater (sector) count by utility: small maps / small armies stay
+/// one sector (M5c piecemeal lesson); large maps with a real army
+/// split, and the count merges back when the army shrinks.
+pub fn sector_count(map_span_cells: i64, army: i64, ore_points: i64) -> i64 {
+    if map_span_cells < 90 || army < 24 {
+        1
+    } else if map_span_cells >= 140 && army >= 36 && ore_points >= 3 {
+        4
+    } else {
+        2
+    }
+}
+
+/// ETA estimate in frames from distance and a speed percent
+/// (type Speed, 100 = nominal). Congestion wait from the engine
+/// bottleneck read is added by the caller.
+pub fn eta_frames(dist_cells: i64, speed_percent: i64) -> i64 {
+    dist_cells.max(0) * 45 * 100 / speed_percent.max(25)
+}
+
+/// Harass target selection by influence: the squad must locally
+/// out-power the decayed enemy influence at the intel cell.
+pub fn harass_im_ok(squad_power: i64, enemy_influence: i64) -> bool {
+    squad_power > enemy_influence * 5 / 4
+}
+
+// ------------------------------------------------------- Crisis (M5d)
+
+/// Relocate gate: visible enemy power near the yard overwhelms local
+/// defense by 1.5x, the enemy arrives before our reserve can, the
+/// yard is still worth saving (not already nearly dead is NOT
+/// required -- relocate early, before low HP), and a safe
+/// destination exists. Expected loss (yard + nearby buildings)
+/// must beat relocation cost by the conservative factor.
+pub fn crisis_relocate(
+    enemy_power_near: i64,
+    own_defense_power: i64,
+    enemy_eta: i64,
+    reserve_eta: i64,
+    expected_loss: i64,
+    relocate_cost: i64,
+    safe_destination: bool,
+    frame: i64,
+    already_relocated: i64,
+) -> bool {
+    frame > 6000
+        && already_relocated < 2
+        && safe_destination
+        && enemy_power_near >= 60
+        && enemy_power_near * 2 > own_defense_power * 3
+        && enemy_eta < reserve_eta
+        && expected_loss * 2 > relocate_cost * 3
+}

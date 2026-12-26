@@ -1,4 +1,4 @@
-//! IronMarshal Bot (M5e-1): a Wasm seat bot with economy, strategic and
+//! IronMarshal Bot (M5d): a Wasm seat bot with economy, strategic and
 //! tactical layers. It deploys its MCV, follows a build order (power, barracks,
 //! refinery, war factory, radar/airforce, second refinery, lab, more
 //! power), maintains harvesters, refuses to hoard (combat production
@@ -33,6 +33,9 @@ const KIND_AIRCRAFT: i64 = 5;
 /// M5e-1 ablation switches (bench variants flip these).
 const HARASS_ON: bool = true;
 const AIR_ON: bool = true;
+/// M5d ablation switches.
+const IM_HARASS_ON: bool = true;
+const CRISIS_ON: bool = true;
 /// The dispatch key of the bot's one trigger.
 const ON_REFUSED: i32 = 1;
 /// A scouted start counts as reached within this many cells.
@@ -99,6 +102,16 @@ static AIR_UNTIL: AtomicI64 = AtomicI64::new(0);
 static AIR_COUNT: AtomicI64 = AtomicI64::new(0);
 static AIR_TARGET: AtomicI64 = AtomicI64::new(0);
 static AIR_START_HP: AtomicI64 = AtomicI64::new(0);
+/// M5d influence map / crisis state.
+static ENEMY_POWER_NEAR: AtomicI64 = AtomicI64::new(0);
+static ENEMY_POWER_INTEL: AtomicI64 = AtomicI64::new(0);
+static ENEMY_PEAK_CELL: AtomicI64 = AtomicI64::new(0);
+static CRISIS_EVALS: AtomicI64 = AtomicI64::new(0);
+static RELOCATIONS: AtomicI64 = AtomicI64::new(0);
+static RELOCATE_CELL: AtomicI64 = AtomicI64::new(0);
+static RELOCATE_SINCE: AtomicI64 = AtomicI64::new(0);
+static BOTTLENECK_CONTESTED: AtomicI64 = AtomicI64::new(-1);
+static BOTTLENECK_WAIT: AtomicI64 = AtomicI64::new(0);
 
 fn me() -> House {
     House(ld(&ME))
@@ -400,6 +413,9 @@ fn tick() {
     }
     let yard = owned(house, ty(YARD));
     if yard.is_none() {
+        if ld(&RELOCATE_CELL) != 0 && relocate_move() {
+            return;
+        }
         deploy();
         return;
     }
@@ -745,7 +761,10 @@ fn strategy(yard_cell: Cell) {
         since_wave >= decision::WAVE_COOLDOWN,
         threshold,
     );
-    scan_enemy_composition();
+    scan_enemy_composition(yard_cell);
+    if CRISIS_ON && crisis(yard_cell, frame, army) {
+        return;
+    }
     harvester_care(yard_cell, frame);
     playbook(yard_cell, frame, next);
     if next != mode() {
@@ -797,7 +816,7 @@ fn strategy(yard_cell: Cell) {
 
 /// Visible enemy composition counts for counter-production
 /// (fair play: `Visible` only).
-fn scan_enemy_composition() {
+fn scan_enemy_composition(yard_cell: Cell) {
     let mut find = Find::objects()
         .seen_by(me())
         .where_prop(Prop::Visible, Op::Eq, 1)
@@ -806,6 +825,8 @@ fn scan_enemy_composition() {
     let mut after = 0;
     let (mut air, mut inf, mut veh) = (0i64, 0i64, 0i64);
     let (mut harv, mut refinery_cell) = (0i64, 0i64);
+    let (mut power_near, mut power_intel, mut peak_cell, mut peak_power) = (0i64, 0i64, 0i64, 0i64);
+    let intel = Cell(ld(&INTEL_CELL));
     for _ in 0..6 {
         let Ok((count, next)) = find.page(&mut page, after) else {
             break;
@@ -827,17 +848,43 @@ fn scan_enemy_composition() {
                     refinery_cell = cell.0;
                 }
             }
-            match get(unit, Prop::Category).unwrap_or(-1) {
+            let category = get(unit, Prop::Category).unwrap_or(-1);
+            match category {
                 c if c == Category::Aircraft as i64 => air += 1,
                 c if c == Category::Infantry as i64 => inf += 1,
                 c if c == Category::Vehicle as i64 => veh += 1,
                 _ => {}
+            }
+            if category == Category::Infantry as i64
+                || category == Category::Vehicle as i64
+                || category == Category::Aircraft as i64
+            {
+                let cost = get(Techno(unit_type), Prop::Cost).unwrap_or(700);
+                let hp = get(unit, Prop::HealthPercent).unwrap_or(100);
+                let power = decision::unit_power(cost, hp, 100);
+                if let Ok(cell) = get(unit, Prop::Cell).map(Cell) {
+                    if distance2(cell, yard_cell) <= 900 {
+                        power_near += power;
+                        if power > peak_power {
+                            peak_power = power;
+                            peak_cell = cell.0;
+                        }
+                    }
+                    if ld(&INTEL_CELL) != 0 && distance2(cell, intel) <= 225 {
+                        power_intel += power;
+                    }
+                }
             }
         }
         if next == 0 {
             break;
         }
         after = next;
+    }
+    st(&ENEMY_POWER_NEAR, power_near);
+    st(&ENEMY_POWER_INTEL, power_intel);
+    if peak_cell != 0 {
+        st(&ENEMY_PEAK_CELL, peak_cell);
     }
     st(&ENEMY_AIR, air);
     st(&ENEMY_INF, inf);
@@ -1325,6 +1372,13 @@ fn harass(yard_cell: Cell, frame: i64, current: Mode) {
     ) {
         return;
     }
+    if IM_HARASS_ON {
+        let squad_power = decision::unit_power(900, 100, 100) * squad_size;
+        let influence = decision::decayed_power(ld(&ENEMY_POWER_INTEL), frame - ld(&INTEL_FRAME));
+        if !decision::harass_im_ok(squad_power, influence) {
+            return;
+        }
+    }
     let mut army_units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
     let len = collect(VEHICLE, &mut army_units, 0);
     if (len as i64) < squad_size {
@@ -1445,6 +1499,152 @@ fn air_strike(yard_cell: Cell, frame: i64, current: Mode) {
             .num(len as i64)
             .log();
     }
+}
+
+/// M5d crisis evaluation: influence-map threat vs local defense.
+/// Returns true when relocation was ordered (strategy stops here).
+fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
+    st(&CRISIS_EVALS, ld(&CRISIS_EVALS) + 1);
+    // Engine bottleneck read (read-only named props; -1 = absent).
+    if let Ok(prop) = Prop::named("IronMarshalContested") {
+        st(&BOTTLENECK_CONTESTED, get(me(), prop).unwrap_or(-1));
+    }
+    if let Ok(prop) = Prop::named("IronMarshalBottleneckWait") {
+        st(&BOTTLENECK_WAIT, get(me(), prop).unwrap_or(0));
+    }
+    let enemy_power = ld(&ENEMY_POWER_NEAR);
+    if frame % 3000 < 45 {
+        Line::new()
+            .text("ironmarshal: crisis eval frame ")
+            .num(frame)
+            .text(" enemy_power ")
+            .num(enemy_power)
+            .text(" contested ")
+            .num(ld(&BOTTLENECK_CONTESTED))
+            .text(" wait ")
+            .num(ld(&BOTTLENECK_WAIT))
+            .text(" relocations ")
+            .num(ld(&RELOCATIONS))
+            .log();
+    }
+    if enemy_power < 60 {
+        return false;
+    }
+    // Own defense: army power near yard + standing defenses.
+    let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let len = collect_army(&mut units);
+    let mut defense_power = count_standing(DEFENSE) * 8;
+    let mut reserve_dist = 0i64;
+    for &unit in &units[..len] {
+        if let Ok(cell) = get(unit, Prop::Cell).map(Cell) {
+            let d2 = distance2(cell, yard_cell);
+            if d2 <= 900 {
+                defense_power += decision::unit_power(900, 100, 100);
+            } else {
+                reserve_dist = reserve_dist.max(isqrt(d2));
+            }
+        }
+    }
+    let peak = Cell(ld(&ENEMY_PEAK_CELL));
+    let enemy_dist = if ld(&ENEMY_PEAK_CELL) != 0 {
+        isqrt(distance2(peak, yard_cell))
+    } else {
+        20
+    };
+    let enemy_eta = decision::eta_frames(enemy_dist, 100);
+    let reserve_eta = decision::eta_frames(reserve_dist, 100) + ld(&BOTTLENECK_WAIT).max(0) * 15;
+    // Safe destination: seen ore far from the enemy peak.
+    let dest = nearest_ore(yard_cell).filter(|cell| {
+        distance2(*cell, yard_cell) >= 1600
+            && (ld(&ENEMY_PEAK_CELL) == 0 || distance2(*cell, peak) >= 1600)
+    });
+    let yard_hp = {
+        let yard = owned(me(), ty(YARD));
+        get(yard, Prop::HealthPercent).unwrap_or(100)
+    };
+    let expected_loss = 30 + count_standing(REFINERY) * 20 + count_standing(WAR_FACTORY) * 20;
+    let relocate = decision::crisis_relocate(
+        enemy_power,
+        defense_power,
+        enemy_eta,
+        reserve_eta,
+        expected_loss,
+        30,
+        dest.is_some(),
+        frame,
+        ld(&RELOCATIONS),
+    );
+    if frame % 3000 < 45 {
+        Line::new()
+            .text("ironmarshal: crisis eval enemy_power ")
+            .num(enemy_power)
+            .text(" defense ")
+            .num(defense_power)
+            .text(" yard_hp ")
+            .num(yard_hp)
+            .text(" contested ")
+            .num(ld(&BOTTLENECK_CONTESTED))
+            .text(" wait ")
+            .num(ld(&BOTTLENECK_WAIT))
+            .text(" sectors ")
+            .num(decision::sector_count(120, army, count_standing(REFINERY)))
+            .log();
+    }
+    if !relocate {
+        return false;
+    }
+    let dest = dest.unwrap();
+    // Sell stop-loss: nearly-dead non-yard buildings near the threat.
+    let yard = owned(me(), ty(YARD));
+    let _ = me().order(&Order::sell(&[yard]));
+    st(&RELOCATE_CELL, dest.0);
+    st(&RELOCATE_SINCE, frame);
+    st(&RELOCATIONS, ld(&RELOCATIONS) + 1);
+    // Escort: whole army covers the move.
+    if len > 0 {
+        let _ = me().order(&Order::attack_move(&units[..len], dest));
+    }
+    Line::new()
+        .text("ironmarshal: crisis relocate count ")
+        .num(ld(&RELOCATIONS))
+        .text(" enemy_power ")
+        .num(enemy_power)
+        .text(" defense ")
+        .num(defense_power)
+        .log();
+    true
+}
+
+/// Move the packed MCV to the relocation cell; true while travelling.
+fn relocate_move() -> bool {
+    let frame = i64::from(frame());
+    let dest = Cell(ld(&RELOCATE_CELL));
+    let mcv = owned(me(), ty(MCV));
+    if mcv.is_none() {
+        // MCV not out yet (sell in progress) or lost: wait, then deploy.
+        if frame - ld(&RELOCATE_SINCE) > 900 {
+            st(&RELOCATE_CELL, 0);
+            return false;
+        }
+        return true;
+    }
+    let arrived = get(mcv, Prop::Cell)
+        .map(Cell)
+        .is_ok_and(|cell| distance2(cell, dest) <= 36);
+    if arrived || frame - ld(&RELOCATE_SINCE) > 4500 {
+        st(&RELOCATE_CELL, 0);
+        return false;
+    }
+    let _ = me().order(&Order::move_to(&[mcv], dest));
+    true
+}
+
+fn isqrt(value: i64) -> i64 {
+    let mut root = 0i64;
+    while (root + 1) * (root + 1) <= value {
+        root += 1;
+    }
+    root
 }
 
 fn scout_target(army: &[Techno], own: Cell, frame: i64) -> Option<Cell> {
