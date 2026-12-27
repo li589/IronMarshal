@@ -265,3 +265,7 @@ Release packaging should cover all of them:
 - [ ] macOS: upstream-supported; verify at release time.
 - [ ] Release: multi-platform packages from one tag, bot wasm
       bundled in each, GPL-3.0 + LEGAL.md notices included.
+
+- 2026-12-27 upstream sync: 108 commits to c3308ed8b3 merged on
+  chore/upstream-sync-2026-12-27; default-off hashes unchanged;
+  merge save-layout writer 0x8CAE_1FA1; bot smoke alive, audit zero.

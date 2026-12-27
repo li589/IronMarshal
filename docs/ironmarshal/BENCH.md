@@ -1630,3 +1630,29 @@ change (probes reverted); default-off flat120 hash unchanged
 (see below). Honest leftovers: 1v3 second relocation redeploys
 near the old site and buildings stay low (8); seed13 buildings
 13 vs 14 baseline.
+
+## Upstream sync 2026-12-27
+
+- Base: main b1144bed5b (PR #43, repack-fix merged). Upstream
+  ecf6c1dad2..c3308ed8b3: 108 commits, 293 files (VERA AI behaviour,
+  save-layout sharing, LAN Direct Connect, 0.5.3, Phobos MultiWeapon).
+- Overlap with IronMarshal changes: 30 files; 4 real conflicts:
+  lan_service_driver/lobby.rs (kept upstream send_join_request +
+  DirectJoin, injected compatibility_for_switch ironmarshal switch),
+  sim/snapshot.rs (kept upstream envelope macro, ironmarshal_sim added
+  to header_tail in the same wire position), snapshot migration
+  history (both writer lines kept plus merge writer 0x8CAE_1FA1
+  after 0x8FD1_415D and 0xC295_59DB, adds nothing), header tests
+  (both tests kept, legacy prefix now header-2).
+- cargo check --locked passes. Pathfinding tests 138 passed /
+  2 ignored (doctest WinError 448 SSH symlink limit, known).
+  Snapshot history/envelope/ironmarshal tests pass.
+- Default-off hashes unchanged: flat120 cd280674714a981d (84/4/112),
+  Potomac 3f9a6226fb213b17 (20/6/74), BayOPigs e9dac7df8fbd5f9f
+  (95/3/2), Death march 2f0564cb3d487924, ironmarshal_sim=0.
+- Bot smoke (amazon, computers=2, normal,normal, 40000): seed1
+  alive buildings 12 spent 53694 (upstream Original AI stronger:
+  spent 68328, buildings 29; pre-sync bot 21/57064), seed13 alive
+  buildings 15 spent 64629 relocations 2. Hard 1v2 (computers=3,
+  teams 1,2,2, 20000) alive buildings 9. audit all zero,
+  stopped=no, ops_max <= 263863.

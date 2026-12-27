@@ -3721,6 +3721,10 @@ mod bot_seat_tests {
     #[test]
     #[ignore = "requires RA2_DIR"]
     fn bots_play_and_report_their_seats() {
+        vera20k_core::util::test_fixture::on_game_stack(check_seat_reports);
+    }
+
+    fn check_seat_reports() {
         const FRAMES: u64 = 12;
         let _folder = BOTS_FOLDER
             .lock()
@@ -3857,6 +3861,10 @@ mod bot_seat_tests {
     #[test]
     #[ignore = "requires RA2_DIR"]
     fn bot_runs_repeat_and_match_the_launch() {
+        vera20k_core::util::test_fixture::on_game_stack(check_repeatability);
+    }
+
+    fn check_repeatability() {
         const FRAMES: u64 = 30;
         let _folder = BOTS_FOLDER
             .lock()
