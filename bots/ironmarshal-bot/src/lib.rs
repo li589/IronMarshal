@@ -736,16 +736,131 @@ fn tick() {
         return;
     }
     let Ok(yard_cell) = get(yard, Prop::Cell).map(Cell) else {
+        if ld(&RELOCATE_CELL) != 0 {
+            Line::new()
+                .text("ironmarshal: relocate yard cell err yard ")
+                .num(yard.0)
+                .text(" mcvs ")
+                .num(count_standing(MCV))
+                .log();
+            // Yard is gone/limbo but still the first owned match:
+            // drive the MCV directly instead of idling.
+            if relocate_move() {
+                return;
+            }
+        }
         return;
     };
+    // Crisis pack delay: keep the yard footprint clear. Running
+    // the normal jobs here let strategy recall the army onto the
+    // yard (1v3 hard: own_near 8 / enemy_near 6 at pack time, MCV
+    // unlimbo refused, refund paid, no MCV). Re-scatter every 90
+    // frames and skip train/build/strategy until the pack order.
+    if ld(&RELOCATE_CELL) != 0 && i64::from(frame()) - ld(&RELOCATE_SINCE) < 450 {
+        if i64::from(frame()) - ld(&RELOCATE_ESCORT_FRAME) >= 90 {
+            st(&RELOCATE_ESCORT_FRAME, i64::from(frame()));
+            let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+            let mut len = collect_army(&mut units);
+            len = collect(HARVESTER, &mut units, len);
+            len = collect(ENGINEER, &mut units, len);
+            for (i, &unit) in units[..len].iter().enumerate() {
+                // Only footprint blockers scatter; the rest guard
+                // the yard so it is not shot apart mid-pack (1v3:
+                // whole-army scatter left the yard naked, it died
+                // during the selling mission, no MCV).
+                let on_footprint = get(unit, Prop::Cell)
+                    .map(Cell)
+                    .is_ok_and(|c| distance2(c, yard_cell) <= 9);
+                if !on_footprint {
+                    // Defend from an 8-cell ring: guarding the yard
+                    // itself clusters the escort back onto the
+                    // footprint and blocks the MCV unlimbo cell.
+                    let offsets = [(8i64, 0i64), (-8, 0), (0, 8), (0, -8)];
+                    let (dx, dy) = offsets[i % 4];
+                    let ring = Cell::at(
+                        (i64::from(yard_cell.x()) + dx).clamp(2, 249) as u16,
+                        (i64::from(yard_cell.y()) + dy).clamp(2, 249) as u16,
+                    );
+                    let _ = house.order(&Order::attack_move(&[unit], ring));
+                    continue;
+                }
+                let offsets = [(16i64, 0i64), (-16, 0), (0, 16), (0, -16)];
+                let (dx, dy) = offsets[i % 4];
+                let ring = Cell::at(
+                    (i64::from(yard_cell.x()) + dx).clamp(2, 249) as u16,
+                    (i64::from(yard_cell.y()) + dy).clamp(2, 249) as u16,
+                );
+                let _ = house.order(&Order::move_to(&[unit], ring));
+            }
+        }
+        return;
+    }
     // Crisis two-phase pack, phase 2: escort scattered 450 frames
-    // ago, now sell the yard so the MCV unlimbo cell is clear.
+    // ago, now pack the yard up into its MCV. This must be the
+    // UndeployBuilding order, not SellBuilding: a plain sell of a
+    // construction yard is only a refund sale (no ArchiveTarget /
+    // explicit undeploy route, so `qualifying_undeploy` fails and
+    // no MCV ever appears -- 1v3 hard probe yards 0 / mcv 0, and
+    // Logan saw the yard simply sold in a live game). The undeploy
+    // order takes the delegated-redeploy route and converts.
     if ld(&RELOCATE_CELL) != 0 && i64::from(frame()) - ld(&RELOCATE_SINCE) >= 450 {
-        // Sell once: re-issuing every tick restarts the selling
+        // Pack once: re-issuing every tick restarts the selling
         // mission and the MCV never unlimboes.
         if ld(&RELOCATE_YARD_SOLD) == 0 {
             st(&RELOCATE_YARD_SOLD, 1);
-            let _ = house.order(&Order::sell(&[yard]));
+            let packed = house
+                .order(&Order::new(Command::UndeployBuilding, 0, 0, &[yard]))
+                .is_ok();
+            let mut army = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+            let alen = collect_army(&mut army);
+            let own_near = army[..alen]
+                .iter()
+                .filter(|&&u| {
+                    get(u, Prop::Cell)
+                        .map(Cell)
+                        .is_ok_and(|c| distance2(c, yard_cell) <= 25)
+                })
+                .count();
+            Line::new()
+                .text("ironmarshal: crisis yard undeploy order ok ")
+                .num(i64::from(packed))
+                .text(" yard_hp ")
+                .num(get(yard, Prop::HealthPercent).unwrap_or(-1))
+                .text(" enemy_near ")
+                .num(get(yard, Prop::NearbyEnemyCount).unwrap_or(-1))
+                .text(" own_near ")
+                .num(own_near as i64)
+                .text(" yard ")
+                .num(i64::from(yard_cell.x()))
+                .text(",")
+                .num(i64::from(yard_cell.y()))
+                .log();
+            if !packed {
+                // MCVRedeploy off or yard cannot pack: abort the
+                // relocation instead of idling with a live yard.
+                st(&RELOCATE_CELL, 0);
+                Line::new()
+                    .text("ironmarshal: crisis undeploy refused, relocation aborted")
+                    .log();
+            }
+        } else if i64::from(frame()) % 150 < 15 {
+            Line::new()
+                .text("ironmarshal: crisis pack wait yard_hp ")
+                .num(get(yard, Prop::HealthPercent).unwrap_or(-1))
+                .text(" mcvs ")
+                .num(count_standing(MCV))
+                .text(" since ")
+                .num(i64::from(frame()) - ld(&RELOCATE_SINCE))
+                .log();
+        }
+        if ld(&RELOCATE_YARD_SOLD) != 0 && i64::from(frame()) - ld(&RELOCATE_SINCE) > 1800 {
+            // Yard still standing long after the pack order: the
+            // selling mission never completed. Abort and resume
+            // normal play rather than freezing every job.
+            st(&RELOCATE_CELL, 0);
+            Line::new()
+                .text("ironmarshal: crisis yard still standing, relocation aborted")
+                .log();
         }
         return;
     }
@@ -3942,12 +4057,10 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
             .log();
     }
     // Two-phase pack: scatter the escort off the yard footprint
-    // first, sell the yard 450 frames later (tick). Selling with
-    // units standing on the repack cell (yard +1,+1) fails the
-    // MCV unlimbo and the MCV never appears (1v3 hard probe:
-    // yards 0, mcv 0 for the whole 900-frame wait, house died).
-    // Air crisis seed13 packed clean only because the escort was
-    // not standing on the footprint that day.
+    // first, undeploy the yard 450 frames later (tick). Packing
+    // with units standing on the repack cell (yard +1,+1) can
+    // refuse the MCV unlimbo (refused unit stays in limbo and
+    // the refund is paid instead).
     for (i, &unit) in units[..len].iter().enumerate() {
         let offsets = [(16i64, 0i64), (-16, 0), (0, 16), (0, -16)];
         let (dx, dy) = offsets[i % 4];
@@ -3987,11 +4100,17 @@ fn relocate_move() -> bool {
     let dest = Cell(ld(&RELOCATE_CELL));
     let mcv = owned(me(), ty(MCV));
     if mcv.is_none() {
-        // MCV not out yet (sell in progress) or lost: wait, then deploy.
-        if frame - ld(&RELOCATE_SINCE) > 900 {
+        // MCV not out yet (pack-up in progress) or lost: wait for
+        // the selling mission to convert, then deploy. The pack
+        // order goes out 450 frames after the trigger and the
+        // reverse buildup takes several hundred more.
+        if frame - ld(&RELOCATE_SINCE) > 1800 {
             st(&RELOCATE_CELL, 0);
             Line::new()
-                .text("ironmarshal: crisis mcv missing, relocation aborted")
+                .text("ironmarshal: crisis mcv missing, relocation aborted yards ")
+                .num(count_standing(YARD))
+                .text(" mcvs ")
+                .num(count_standing(MCV))
                 .log();
             return false;
         }
@@ -4014,7 +4133,11 @@ fn relocate_move() -> bool {
                     let _ = me().order(&Order::attack_move(&units[..len], cell));
                 }
             } else {
-                let _ = me().order(&Order::guard(&units[..len], mcv));
+                // Escort leads to the destination instead of
+                // guarding the MCV: guard clusters the whole army
+                // on the MCV cell and blocks its exit (1v3: MCV
+                // out at 47,97 hp100, never moved, died in place).
+                let _ = me().order(&Order::attack_move(&units[..len], dest));
             }
         }
     }

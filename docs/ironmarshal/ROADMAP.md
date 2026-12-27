@@ -237,3 +237,11 @@ Potomac 窄桥到达 20→**61**、死亡 6→**0**、最终卡死 74→39、换
   MCV still never unlimboes under fire, defeated 11882);
   invalid -1 type-ref guard stops bot-stop. See BENCH.md
   bot-hardening-2 section.
+- Repack fix (2026-12-27): crisis pack-up used SellBuilding
+  (refund only, no MCV -- Logan saw the yard simply sold live);
+  now UndeployBuilding (delegated-redeploy conversion),
+  pack-delay footprint clearing with jobs paused, escort leads
+  to destination instead of guarding/clustering on the MCV.
+  1v3 hard defeated 11882 -> alive at 20000, two relocations
+  arrived; seed1/7/Allied item-identical. See BENCH.md
+  repack-fix section.
