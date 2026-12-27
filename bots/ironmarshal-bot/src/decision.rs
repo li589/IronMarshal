@@ -381,7 +381,7 @@ pub fn pick_vehicle(
     // the main core (12) is rebuilt before AA beyond the floor
     // unless a real air group (>= 6) is remembered.
     let want_aa = if enemy_air > 0 {
-        (enemy_air / 4 + 2).min(6)
+        (enemy_air / 4 + 2).min(4)
     } else {
         0
     };
@@ -611,6 +611,28 @@ pub fn crisis_relocate(
         && expected_loss > relocate_cost
 }
 
+/// Doomed-yard bypass (4v4 audit 2026-12-27): defense 1 vs enemy
+/// 39 with the yard at 33% still refused relocation -- the ETA /
+/// expected-loss gates veto a yard that is already being killed.
+/// When the enemy is on the yard, overwhelming, and the yard is
+/// taking real damage (or defense is a quarter of the attack),
+/// pack unconditionally; arithmetic about saving it is over.
+pub fn doomed_yard_relocate(
+    enemy_power_near: i64,
+    own_defense_power: i64,
+    yard_hp: i64,
+    enemy_dist: i64,
+    frame: i64,
+    already_relocated: i64,
+) -> bool {
+    frame > 3000
+        && already_relocated < 2
+        && enemy_power_near >= 24
+        && enemy_dist <= 30
+        && ((yard_hp < 50 && enemy_power_near > own_defense_power * 2)
+            || own_defense_power * 4 < enemy_power_near)
+}
+
 /// Air-group crisis (Kirov rush): tanks cannot answer aircraft, so
 /// the comparison is air power vs the AA arm only. Extracted as a
 /// pure gate so the trigger is unit-testable without a live air
@@ -634,7 +656,7 @@ pub fn air_crisis_relocate(
 /// wave 1: veh 7 / aa 1 / inf 12). Require a real tank core before
 /// the army count alone may launch a wave.
 pub fn wave_composition_ready(main_vehicles: i64, army: i64) -> bool {
-    main_vehicles >= 10 && main_vehicles * 3 >= army
+    main_vehicles >= 14 && main_vehicles * 3 >= army
 }
 
 // ---------------------------------------------------- Playbook (M5e-2)
@@ -972,9 +994,13 @@ pub fn ally_aid_wanted(
     defending: bool,
     reserve_percent: i64,
 ) -> bool {
+    // Team-game rescale (4v4 audit): gates calibrated for 1v1
+    // never fired while a teammate was rushed at frame ~6000
+    // with army ~12. Aid earlier with a smaller detachment; the
+    // reserve stays home either way.
     !defending
-        && ally_threat >= 4
-        && aid >= 4
+        && ally_threat >= 3
+        && aid >= 3
         && army - aid >= army * reserve_percent / 100
-        && army >= 20
+        && army >= 12
 }

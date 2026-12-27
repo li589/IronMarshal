@@ -1687,3 +1687,45 @@ Acceptance amazon computers=2 normal,normal 40000: seed1 alive
 buildings14 spent57140 (sync baseline 12/53694), seed7 alive
 19/65974, seed13 alive 16/58603 (baseline 15/64629). audit zero,
 stopped=no, ops_max <=383734 across 4v4 seats.
+
+## Early rush survival (2026-12-27)
+
+Target restated by Logan: Brutal is beatable (strong players win
+1v4 Brutal), so the goal is 4v4 vs Brutal won and single-seat vs
+Brutal not outclassed -- economy multipliers are not an excuse.
+Gradient added: 1v1 and 1v2 vs Brutal (amazon seed1).
+
+Diagnosis from 1v1 Brutal logs: refineries stuck at 2, money
+pinned at 0, power plants up to 6, lab standing with veh2/support
+never queued (money gate), wave 1 at frame 18345 with veh 7-10 +
+infantry 12 + AA queued 17/38 vehicles; counterattack then took
+refineries/harvesters. Concrete decision gaps, not just income.
+
+Changes (wasm a45c37e9): doomed-yard relocation bypass (enemy on
+yard, overwhelming, yard_hp<50 or defense < enemy/4 packs
+unconditionally; verdict log now carries doomed/defense/yard_hp);
+ally aid team rescale (army>=12, aid>=3, threat>=3); insurance
+MCV earlier (frame>4500, army>=10, money>=1200); economy-first
+build order (refinery 3 + depot before lab/defense 2); wave
+composition main vehicles >=14 (was 10); AA want cap 4 (was 6).
+Rejected: single early defense structure before radar -- amazon1
+buildings 14->4, 4v4 Brutal survival 39677->33289 (same direction
+as the audit's defense-2 ablation); economy reorder alone --
+amazon much better but 1v1 Brutal died 20856 (wave at 13155,
+reserve 7, refineries gone by 18015), fixed by the wave/AA gates.
+
+Acceptance (amazon computers=2 normal,normal 40000 unless noted;
+audit baseline seed1 14/57140, seed7 19/65974, seed13 16/58603):
+seed1 alive buildings25 spent76820; seed7 alive 25/69631;
+seed13 alive 14/53925 (spent below baseline, buildings -2).
+1v1 Brutal: alive at 40000, buildings9 spent65912 units_lost
+43 vs Brutal 54 (pre-round: defeated 36560, spent52036, lost95).
+1v2 Brutal: defeated 27480 with relocation arrival (pre-round
+24107), spent47176.
+4v4 Death seed1: vs Brutal all defeated 30877 (audit 39677 --
+worse, honest), spent/seat 29-37k vs 81-85k; vs VERA all
+defeated 20921 (audit 17741 -- better), relocations arrived on
+all seats; mixed team lost 28910, bots died 19055/21067 first.
+No 4v4 win yet. audit zero, stopped=no, ops_max <=318523.
+Default-off flat120 crossing final_hash cd280674714a981d,
+ironmarshal_sim=0, unchanged.
