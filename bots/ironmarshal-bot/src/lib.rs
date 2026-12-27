@@ -258,6 +258,13 @@ static SW_READY_SEEN: AtomicI64 = AtomicI64::new(0);
 static SW_LAST_FRAME: AtomicI64 = AtomicI64::new(-100000);
 static SW_CHRONO_SINCE: AtomicI64 = AtomicI64::new(-100000);
 static SW_QUEUE_FRAME: AtomicI64 = AtomicI64::new(-100000);
+/// Multi-front state: cached map span (start-waypoint diameter),
+/// current sector count, peak simultaneous offensive lines.
+static MAP_SPAN: AtomicI64 = AtomicI64::new(0);
+static MF_SECTORS: AtomicI64 = AtomicI64::new(1);
+static MF_PEAK: AtomicI64 = AtomicI64::new(0);
+static MF_EVALS: AtomicI64 = AtomicI64::new(0);
+static DUAL_MAIN_CELL: AtomicI64 = AtomicI64::new(0);
 static SW_REFUSED: AtomicI64 = AtomicI64::new(0);
 static SW_CHECK_FRAME: AtomicI64 = AtomicI64::new(-100000);
 static REBUILD_SLOT: AtomicI64 = AtomicI64::new(-1);
@@ -2499,6 +2506,7 @@ fn train() {
                     ld(&SIDE),
                     eff_air,
                     ld(&ENEMY_VEH),
+                    ld(&ENEMY_INF),
                     aa,
                     veh,
                     veh2,
@@ -2711,7 +2719,19 @@ fn strategy(yard_cell: Cell) {
             .num(ld(&BRIDGE_REPAIRS))
             .log();
         Line::new()
-            .text("ironmarshal: playtest2 ally_evals ")
+            .text("ironmarshal: playtest2 mf_peak ")
+            .num(ld(&MF_PEAK))
+            .text(" sectors ")
+            .num(ld(&MF_SECTORS))
+            .text(" span ")
+            .num(ld(&MAP_SPAN))
+            .text(" harass/dual/air ")
+            .num(ld(&HARASS_COUNT))
+            .text("/")
+            .num(ld(&DUAL_COUNT))
+            .text("/")
+            .num(ld(&AIR_COUNT))
+            .text(" ally_evals ")
             .num(ld(&ALLY_EVALS))
             .text(" ally_aids ")
             .num(ld(&ALLY_AIDS))
@@ -2987,6 +3007,12 @@ fn defend(yard_cell: Cell) {
         if is_retreating(unit, frame) || in_squad(&AMBUSH, unit) || is_hero_squad(unit) {
             continue;
         }
+        // Multi-front: side lines are not recalled by a routine
+        // defend order (that collapsed every second front); only a
+        // heavy threat (>=12 near) pulls them home.
+        if ld(&THREAT_NEAR) < 12 && (in_squad(&HARASS, unit) || in_squad(&DUAL, unit)) {
+            continue;
+        }
         if ld(&WEIJIU_SINCE) > 0
             && get(unit, Prop::Cell)
                 .map(Cell)
@@ -3045,31 +3071,62 @@ fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
     // M5e-2 dual-route: flank (<=35%) to the intel cell when gates
     // pass; otherwise the whole wave stays one deathball.
     let mut main_send = send;
-    let flank_target = Cell(ld(&INTEL_CELL));
+    // Flank target: fresh intel cell when it is a genuinely second
+    // axis; otherwise a perpendicular offset from the main target
+    // (feint sector). The intel-only version never fired in team
+    // games -- intel was stale or on top of the main target.
+    let intel_cell = Cell(ld(&INTEL_CELL));
+    let intel_fresh = ld(&INTEL_CELL) != 0
+        && frame - ld(&INTEL_FRAME) <= decision::INTEL_VALID_FRAMES * 2
+        && distance2(intel_cell, target) > 64;
+    let flank_target = if intel_fresh {
+        intel_cell
+    } else {
+        let side = if ld(&WAVES) % 2 == 0 { 1i64 } else { -1 };
+        Cell::at(
+            (i64::from(target.x()) + 12 * side).clamp(2, 249) as u16,
+            (i64::from(target.y()) - 12 * side).clamp(2, 249) as u16,
+        )
+    };
     if DUAL_ON
         && ld(&DUAL_START) <= 0
         && frame >= ld(&DUAL_UNTIL)
         && ld(&DUAL_COUNT) < decision::DUAL_MAX_PER_MATCH
-        && ld(&INTEL_CELL) != 0
-        && distance2(flank_target, target) > 225
+        && len >= 30
     {
-        let flank = (send as i64 * 30 / 100).min(16);
+        let flank = (send as i64 * 25 / 100).clamp(4, 12);
         let own_power = decision::unit_power(900, 100, 100) * send as i64;
         let flank_power = decision::unit_power(900, 100, 100) * flank;
         let eta_main = decision::eta_frames(isqrt(distance2(yard_cell, target)), 100)
             + ld(&BOTTLENECK_WAIT).max(0) * 15;
         let eta_flank = decision::eta_frames(isqrt(distance2(yard_cell, flank_target)), 100)
             + ld(&BOTTLENECK_WAIT).max(0) * 15;
-        if decision::dual_eligible(
-            len as i64,
-            flank,
-            own_power,
-            flank_power,
-            ld(&ENEMY_POWER_TOTAL),
-            eta_main,
-            eta_flank,
-            frame - ld(&INTEL_FRAME),
-        ) {
+        if front_slot_open(frame, len as i64)
+            && decision::occupation_ok(
+                len as i64,
+                harass_alive() + squad_alive(&AMBUSH),
+                flank,
+                tier().reserve_percent,
+            )
+            && decision::dual_eligible(
+                len as i64,
+                flank,
+                own_power,
+                flank_power,
+                if intel_fresh {
+                    decision::decayed_power(ld(&ENEMY_POWER_INTEL), frame - ld(&INTEL_FRAME))
+                } else {
+                    0
+                },
+                eta_main,
+                eta_flank,
+                if intel_fresh {
+                    frame - ld(&INTEL_FRAME)
+                } else {
+                    0
+                },
+            )
+        {
             let f = flank as usize;
             if me()
                 .order(&Order::attack_move(&army[send - f..send], flank_target))
@@ -3081,6 +3138,7 @@ fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
                 st(&DUAL_START, flank);
                 st(&DUAL_SINCE, frame);
                 st(&DUAL_CELL, flank_target.0);
+                st(&DUAL_MAIN_CELL, target.0);
                 st(&DUAL_COUNT, ld(&DUAL_COUNT) + 1);
                 main_send = send - f;
                 Line::new()
@@ -3090,6 +3148,14 @@ fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
                     .num(flank)
                     .text(" main ")
                     .num(main_send as i64)
+                    .text(" sector ")
+                    .num(decision::sector_of(
+                        i64::from(flank_target.x()) - i64::from(yard_cell.x()),
+                        i64::from(flank_target.y()) - i64::from(yard_cell.y()),
+                        ld(&MF_SECTORS),
+                    ))
+                    .text(" fronts ")
+                    .num(active_fronts(frame))
                     .log();
             }
         }
@@ -3527,10 +3593,71 @@ fn superweapon(yard_cell: Cell, frame: i64) {
     }
 }
 
+/// Map span from public start waypoints (diameter), cached.
+fn map_span() -> i64 {
+    let cached = ld(&MAP_SPAN);
+    if cached > 0 {
+        return cached;
+    }
+    let mut cells = [0i64; 8];
+    let mut n = 0usize;
+    for i in 0..8 {
+        if let Ok(cell) = get(Waypoint::number(i), Prop::Cell).map(Cell) {
+            cells[n] = cell.0;
+            n += 1;
+        }
+    }
+    let mut span = 0i64;
+    for i in 0..n {
+        for j in i + 1..n {
+            span = span.max(isqrt(distance2(Cell(cells[i]), Cell(cells[j]))));
+        }
+    }
+    if span <= 0 {
+        span = 120;
+    }
+    st(&MAP_SPAN, span);
+    span
+}
+
+fn sectors_now(army: i64) -> i64 {
+    let sectors = decision::sector_count(map_span(), army, count_standing(REFINERY));
+    st(&MF_SECTORS, sectors);
+    sectors
+}
+
+/// Simultaneous offensive lines: main wave (recent), harass, dual
+/// flank, air strike. Updates the peak counter for bench evidence.
+fn active_fronts(frame: i64) -> i64 {
+    let mut fronts = 0i64;
+    if ld(&WAVES) > 0 && frame - ld(&WAVE_FRAME) < 2700 {
+        fronts += 1;
+    }
+    if ld(&HARASS_START) > 0 {
+        fronts += 1;
+    }
+    if ld(&DUAL_START) > 0 {
+        fronts += 1;
+    }
+    if ld(&AIR_SINCE) > 0 {
+        fronts += 1;
+    }
+    if fronts > ld(&MF_PEAK) {
+        st(&MF_PEAK, fronts);
+    }
+    fronts
+}
+
+fn front_slot_open(frame: i64, army: i64) -> bool {
+    st(&MF_EVALS, ld(&MF_EVALS) + 1);
+    active_fronts(frame) < decision::front_cap(army, sectors_now(army))
+}
+
 fn playbook(yard_cell: Cell, frame: i64, current: Mode) {
     if !tier().playbook {
         return;
     }
+    let _ = active_fronts(frame);
     // Ops throttle: playbook groups rotate over three strategy
     // visits (90 frames); every squad exit/trigger check still
     // runs at least that often, and no visit pays for all eight
@@ -3740,7 +3867,13 @@ fn dual_exit_check(yard_cell: Cell, frame: i64) {
             }
         }
         if n > 0 {
-            let _ = me().order(&Order::move_to(&squad[..n], yard_cell));
+            // Intact flank converges on the main target (second
+            // prong closes); mauled flank retreats home.
+            if alive * 2 > ld(&DUAL_START) && ld(&DUAL_MAIN_CELL) != 0 {
+                let _ = me().order(&Order::attack_move(&squad[..n], Cell(ld(&DUAL_MAIN_CELL))));
+            } else {
+                let _ = me().order(&Order::move_to(&squad[..n], yard_cell));
+            }
         }
         st(&DUAL_START, 0);
         st(&DUAL_UNTIL, frame + decision::DUAL_COOLDOWN);
@@ -3873,7 +4006,7 @@ fn harass(yard_cell: Cell, frame: i64, current: Mode) {
         } else {
             0
         };
-        if current == Mode::Defend
+        if (current == Mode::Defend && ld(&THREAT_NEAR) >= 12)
             || decision::harass_should_exit(
                 frame - ld(&HARASS_SINCE),
                 ld(&HARASS_START),
@@ -3908,7 +4041,7 @@ fn harass(yard_cell: Cell, frame: i64, current: Mode) {
         return;
     }
     if current == Mode::Defend
-        || frame - ld(&WAVE_FRAME) > 1200
+        || (frame - ld(&WAVE_FRAME) > 2700 && ld(&DUAL_START) <= 0 && ld(&AIR_SINCE) <= 0)
         || frame < ld(&HARASS_UNTIL)
         || ld(&HARASS_COUNT) >= decision::HARASS_MAX_PER_MATCH
         || ld(&INTEL_CELL) == 0
@@ -3933,6 +4066,16 @@ fn harass(yard_cell: Cell, frame: i64, current: Mode) {
     ) {
         return;
     }
+    if !front_slot_open(frame, army)
+        || !decision::occupation_ok(
+            army,
+            squad_alive(&DUAL) + squad_alive(&AMBUSH) + squad_alive(&ESCORT),
+            squad_size,
+            tier().reserve_percent,
+        )
+    {
+        return;
+    }
     if IM_HARASS_ON {
         let squad_power = decision::unit_power(900, 100, 100) * squad_size;
         let influence = decision::decayed_power(ld(&ENEMY_POWER_INTEL), frame - ld(&INTEL_FRAME));
@@ -3942,16 +4085,47 @@ fn harass(yard_cell: Cell, frame: i64, current: Mode) {
     }
     let mut army_units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
     let len = collect(VEHICLE, &mut army_units, 0);
-    if (len as i64) < squad_size {
+    // Pick the vehicles nearest the yard (reserve side), never the
+    // wave front: stealing deathball units was a hidden cost of the
+    // old first-collected pick.
+    let mut picked = [Techno(NO_HANDLE); 6];
+    let mut picked_len = 0usize;
+    let mut used = [false; vera20k_sdk::ORDER_UNITS];
+    while (picked_len as i64) < squad_size {
+        let mut best: Option<usize> = None;
+        let mut best_d = i64::MAX;
+        for i in 0..len {
+            if used[i]
+                || in_squad(&DUAL, army_units[i])
+                || in_squad(&AMBUSH, army_units[i])
+                || is_hero_squad(army_units[i])
+            {
+                continue;
+            }
+            let d = get(army_units[i], Prop::Cell)
+                .map(Cell)
+                .map(|c| distance2(c, yard_cell))
+                .unwrap_or(i64::MAX);
+            if d < best_d {
+                best_d = d;
+                best = Some(i);
+            }
+        }
+        let Some(i) = best else { break };
+        used[i] = true;
+        picked[picked_len] = army_units[i];
+        picked_len += 1;
+    }
+    if (picked_len as i64) < squad_size {
         return;
     }
     let n = squad_size as usize;
     for (i, h) in HARASS.iter().enumerate() {
-        st(h, if i < n { army_units[i].0 } else { 0 });
+        st(h, if i < n { picked[i].0 } else { 0 });
     }
     let target = Cell(ld(&INTEL_CELL));
     if me()
-        .order(&Order::attack_move(&army_units[..n], target))
+        .order(&Order::attack_move(&picked[..n], target))
         .is_ok()
     {
         st(&HARASS_START, squad_size);
@@ -3966,6 +4140,14 @@ fn harass(yard_cell: Cell, frame: i64, current: Mode) {
             .num(i64::from(target.x()))
             .text(",")
             .num(i64::from(target.y()))
+            .text(" sector ")
+            .num(decision::sector_of(
+                i64::from(target.x()) - i64::from(yard_cell.x()),
+                i64::from(target.y()) - i64::from(yard_cell.y()),
+                ld(&MF_SECTORS),
+            ))
+            .text(" fronts ")
+            .num(active_fronts(frame))
             .log();
     } else {
         for h in HARASS.iter() {
@@ -3975,9 +4157,7 @@ fn harass(yard_cell: Cell, frame: i64, current: Mode) {
 }
 
 fn air_strike(yard_cell: Cell, frame: i64, current: Mode) {
-    if !SIDES[ld(&SIDE).max(0) as usize].fast_air {
-        return;
-    }
+    let fast_air = SIDES[ld(&SIDE).max(0) as usize].fast_air;
     let mut wing = [Techno(NO_HANDLE); 8];
     let len = collect(AIRCRAFT, &mut wing, 0);
     if len == 0 {
@@ -4016,6 +4196,10 @@ fn air_strike(yard_cell: Cell, frame: i64, current: Mode) {
         || ld(&AIR_COUNT) >= decision::AIR_MAX_PER_MATCH
         || ld(&INTEL_CELL) == 0
         || (len as i64) < 2
+        // Slow air (Kirov) only as a simultaneous line while the
+        // ground front pins the enemy AA -- alone it is a donation.
+        || (!fast_air && frame - ld(&WAVE_FRAME) > 2700 && ld(&DUAL_START) <= 0)
+        || !front_slot_open(frame, army_size())
     {
         return;
     }
@@ -4058,6 +4242,14 @@ fn air_strike(yard_cell: Cell, frame: i64, current: Mode) {
             .num(ld(&AIR_COUNT))
             .text(" wing ")
             .num(len as i64)
+            .text(" sector ")
+            .num(decision::sector_of(
+                i64::from(target.x()) - i64::from(yard_cell.x()),
+                i64::from(target.y()) - i64::from(yard_cell.y()),
+                ld(&MF_SECTORS),
+            ))
+            .text(" fronts ")
+            .num(active_fronts(frame))
             .log();
     }
 }
