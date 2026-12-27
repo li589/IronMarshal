@@ -2129,3 +2129,19 @@ audit zero, stopped=no. Money pile not fixed: every
 spend-side change ablated worse on 4v4 or seed1; root is
 relocation churn + production-bound spend, next lever is
 relocation frequency, not queues.
+
+## Bot module split (2026-12-27, pure refactor)
+
+lib.rs (6102 lines) split into state.rs 1158 / economy.rs
+1696 / opening.rs 489 / strategy.rs 759 / tactics.rs 1442 /
+crisis.rs 559, lib.rs 39 (module declarations, glob
+re-exports, SDK entry macros); decision.rs unchanged pure
+core. Code moved verbatim in original order, only
+pub(crate) visibility added. Acceptance (wasm 8e07591e):
+amazon normal,normal 40000 seed1 alive 14/57840 credits
+7149, seed7 23/80405, seed13 20/64862 -- item-identical
+to ops-money baseline; 4v4 Death1 vs Brutal all defeated
+45960 identical, ops_max 475260 (baseline 471593, wasm
+layout only), audit zero, stopped=no; default-off flat120
+crossing 84/4/112 final_hash cd280674714a981d,
+ironmarshal_sim=0. cargo check wasm32 passed.

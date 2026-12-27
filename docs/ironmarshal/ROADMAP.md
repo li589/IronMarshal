@@ -376,15 +376,9 @@ Release packaging should cover all of them:
   relocation churn + production-bound spend; rich-defense /
   deep-queue / rebuild-throttle / rotation-6 ablations all
   worse, reverted (BENCH). Next: relocation frequency.
-- Bot module split (Logan 2026-12-27, next round, pure
-  refactor, bench item-identical required): lib.rs 6102
-  lines -- state/sides/search/start/tick/deploy ~1130,
-  economy (build/place/harvester/expansion/bridge/ally/
-  congestion/naval/train) ~1700, opening ~480, strategy/
-  scan/defend/attack ~750, micro ~200, playbook/super/
-  fronts/tactics/air ~825, crisis ~600, hero/kite/lure
-  ~425. Split into state.rs / economy.rs / opening.rs /
-  strategy.rs / tactics.rs / crisis.rs (decision.rs stays
-  pure core); deferred this round because ops/money edits
-  touched the same file and behavior-identical verification
-  needs its own bench pass.
+- Bot module split done (2026-12-27, pure refactor): lib.rs
+  6102 -> state 1158 / economy 1696 / opening 489 /
+  strategy 759 / tactics 1442 / crisis 559 / lib 39,
+  decision.rs pure core unchanged. Bench item-identical:
+  amazon 14/57840, 23/80405, 20/64862; 4v4 Death1 45960;
+  flat120 hash cd280674714a981d (BENCH).
