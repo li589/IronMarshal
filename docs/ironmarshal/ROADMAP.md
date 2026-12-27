@@ -404,3 +404,12 @@ Release packaging should cover all of them:
   recovery/situation utility, wave local-force judgment + interior
   dive guard, ally aid speed grouping, power late-game variant,
   water connectivity, intel memory/inference.
+
+- 2026-12-28 stage2+3 (feature/defense-power): naval chain
+  actually triggers (late shipyard gate, open-water placement,
+  fleet cap), crisis rebuild single-deep queue fixes the
+  disadvantage-loop production switching, no-escort no-pack,
+  deploy scatter deadline, intel ore-penalty decay. Bridge
+  repair any-neutral kept after hut/tech-only ablations;
+  rescout and stable-intel variants reverted. Death1 49757,
+  amazon1/7 and BayOPigs survive with shipyard+sorties (BENCH).

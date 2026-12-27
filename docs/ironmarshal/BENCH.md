@@ -2204,3 +2204,69 @@ seed1 28 buildings spent 82124, seed7 25/78423 (was 7/20998 stall),
 seed13 19/75799, all survive 40000; audit zero, stopped=no,
 ops_max <= 433095; flat120 default-off 84/4/112 final_hash
 cd280674714a981d ironmarshal_sim=0. 4v4 vs brutal still not won.
+
+## Stage 2+3 shipyard/bridge/disadvantage/intel/scout (2026-12-28, feature/defense-power)
+
+Baseline trigger audit (stage1 wasm 3185b883): shipyard/naval
+sortie 0 on amazon, BayOPigs and Carville -- the money gates
+(shipyard 5000, naval 4000) never align because credits pin near
+zero once production runs. Bridge repair fired 5 (BayOPigs),
+5 (Carville), 12 (Death1 4v4). Opening scout orders/reached
+14/6 amazon and Death seats, 14/2 BayOPigs, 14/4 Carville.
+
+Kept, single-item ablated:
+- Naval chain late gate: shipyard frame>=28500 + money>=1000
+  (was money>=5000, no frame gate), naval money>=1500 (was
+  4000), capital >=2500, one naval queue per visit with fleet
+  cap counting capital ships (same-visit queue overshot to 6
+  destroyers). Early variants ablated worse: shipyard at ~13000
+  amazon 28->22 buildings, BayOPigs lost its expansion yard;
+  frame>=24000 Death1 43206 (naval diverted a crisis seat);
+  frame>=33000 Death1 49205 but BayOPigs sortie 0 by 40000.
+  At 28500: amazon1 shipyard+2 sorties (ships 3->4, from 73,56
+  toward intel), BayOPigs shipyard+1 sortie, Death1 49757.
+- Shipyard placement scores candidates by distance to far
+  float cells (>20 from yard), so the yard lands by open water
+  not a bridge pocket; no open-water proof (WATER_NEAR<8) means
+  no naval production. BayOPigs buildings 26->27 in that step.
+- Crisis rebuild single-deep (disadvantage-loop root): the
+  rebuild alternated power/refinery/barracks queue orders every
+  visit (same-slot throttle fell through to the next slot, rich
+  two-deep queue), switching/resetting building production --
+  Death1 seat3 logged 62 refinery + 52 barracks + 16 power
+  queue orders with ~9600 credits idle and pow/bar/ref/war all
+  0 for 3000+ frames. Now busy queue or same-slot throttle
+  waits; priority power -> refinery -> AA -> barracks -> war,
+  window 12000->18000 frames (deploy eats ~3000). Rebuild queue
+  logs 15 total on Death1; seat3 recovered to pow2/ref2/bar1/
+  war1 by 36015 in the isolated run.
+- No escort, no pack-up: army<8 and yard not doomed / HP>=50
+  does not relocate (MCV would die unescorted); doomed yard
+  still packs. Deploy deadline: escort scatter twice as often
+  past 12 deploy tries. Both neutral on Death1 (49757, no-pack
+  0 triggers -- guard for the playtest case).
+- Intel decay: harvester ore penalties (intel cell / enemy
+  peak) full for 9000 frames then linear to zero at 18000
+  (intel penalty previously never expired); naval sortie only
+  targets intel/peak younger than 18000; ENEMY_PEAK_FRAME
+  tracked. Neutral item-identical on amazon1/BayOPigs.
+
+Ablated and reverted: bridge-hut-only repair (BayOPigs repair
+5->0, spent 76634->68828, no sortie), tech-only repair
+(BayOPigs 24 buildings, expansion lost), refinery-preferred
+stable intel cell (amazon 26->21 buildings), fast intel decay
+10800 horizon and peak-age-keyed ore penalty (amazon 21
+buildings / 68600 spent), mid-game dog rescout on stale intel
+(triggered 1x per map but amazon sortie 2->0, BayOPigs
+shipyard 1->0, buildings_lost 5). Bridge repair therefore
+keeps capturing any neutral building: the early tech captures
+pay for the engineer, and repair trigger rate is healthy.
+
+Acceptance (wasm 760f60d6): amazon seed1 alive 26 buildings
+spent 78671 (stage1 28/82124), seed7 alive 23/78219 (25/78423),
+BayOPigs seed1 alive 28/78574 (baseline 28/78967) shipyard 1
+sortie 1 bridge repairs 5 scout 14/2; Death1 4v4 vs brutal
+49757 (stage1 49037), bridge repairs 12, scout orders 28,
+relocations 5, rebuild queues 15, audit zero, stopped=no,
+ops_max<=433158; flat120 default-off 84/4/112 final_hash
+cd280674714a981d ironmarshal_sim=0. Still no 4v4 win.

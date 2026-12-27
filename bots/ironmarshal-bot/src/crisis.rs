@@ -374,6 +374,22 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
             .num(ld(&ENEMY_HOUSES_NEAR))
             .log();
     }
+    // No escort, no pack-up: with almost no army left the MCV
+    // travels unescorted and dies on the road, while the standing
+    // yard at least keeps producing a defense (disadvantage loop:
+    // pack, lose MCV, no economy at all). A doomed yard or one
+    // under half HP still packs -- staying is certain death then.
+    if relocate && army < 8 && !doomed && yard_hp >= 50 {
+        if frame % 3000 < 45 {
+            Line::new()
+                .text("ironmarshal: crisis no-pack army ")
+                .num(army)
+                .text(" yard_hp ")
+                .num(yard_hp)
+                .log();
+        }
+        return false;
+    }
     // Relocation-quality cooldown: a second pack-up within 9000
     // frames of arriving at the new site churns the economy
     // before it recovers (4v4 Death1: every seat re-relocated

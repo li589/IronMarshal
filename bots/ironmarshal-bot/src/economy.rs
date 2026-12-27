@@ -94,11 +94,13 @@ pub(crate) fn build(yard_cell: Cell) {
         }
     }
     // Crisis-survival rebuild: for a while after a relocation
-    // arrival, the new site gets power -> refinery -> AA defense
+    // arrival (18000 frames: deploy itself can eat ~3000 of the
+    // window before the yard stands), the new site gets power ->
+    // refinery -> AA defense
     // -> barracks -> war factory by near-yard counts, ahead of the
     // normal order (old-site survivors otherwise satisfy every
     // target and the new yard stands naked under the next wave).
-    if ld(&RELOCATIONS) > 0 && i64::from(frame()) - ld(&RELOCATE_ARRIVED_FRAME) < 12000 {
+    if ld(&RELOCATIONS) > 0 && i64::from(frame()) - ld(&RELOCATE_ARRIVED_FRAME) < 18000 {
         let air_threat = i64::from(frame()) - ld(&AIR_INTEL_FRAME) < 12000;
         let rebuild: [(usize, i64); 5] = [
             (POWER, 1),
@@ -125,13 +127,22 @@ pub(crate) fn build(yard_cell: Cell) {
                 continue;
             }
             if ld(&REBUILD_SLOT) == slot as i64 && i64::from(frame()) - ld(&REBUILD_FRAME) < 900 {
-                continue;
+                // Wait for this slot, do not fall through to the
+                // next one: alternating power/refinery queue
+                // orders every visit switch the building queue
+                // and reset production progress, so nothing ever
+                // completes (Death1 seat3: 62 refinery + 52
+                // barracks + 16 power queue logs, money ~9600
+                // idle, pow/bar/ref/war all 0 for 3000+ frames --
+                // the disadvantage loop). One building at a time,
+                // in priority order: power, refinery, then troops.
+                break;
             }
-            // Team-play rebuild speed: queue two deep when rich
-            // (stop-loss refunds pile up; a single-deep queue left
-            // the new site naked for thousands of frames).
+            // Single-deep only, for the same reason: a second
+            // queue order while one building is in production
+            // switches/resets it instead of lining up behind it.
             let money = get(house, Prop::Money).unwrap_or(0);
-            if (busy == 0 || (busy < 2 && money >= 3000)) && money >= 600 {
+            if busy == 0 && money >= 600 {
                 st(&REBUILD_SLOT, slot as i64);
                 st(&REBUILD_FRAME, i64::from(frame()));
                 if house.order(&Order::queue_production(ty(slot))).is_ok() {
@@ -196,7 +207,16 @@ pub(crate) fn build(yard_cell: Cell) {
         && count_standing(SHIPYARD) == 0
         && get(house, Prop::Factory_Building_Queued).unwrap_or(0) == 0
         && count_standing(REFINERY) >= 3
-        && get(house, Prop::Money).unwrap_or(0) >= 5000
+        // Late enough not to starve expansion/lab: queuing at
+        // ~13000 (first money>=1000 alignment) cost amazon
+        // 28->22 buildings and BayOPigs its expansion yard.
+        && i64::from(frame()) >= 28500
+        // Money is pinned near zero once production runs (amazon /
+        // BayOPigs status lines: 0-1500 after radar+3 refineries),
+        // so the old 5000 gate made the shipyard dead code on every
+        // waterside map. 1000 matches the building's own cost scale;
+        // the queue pays over build time like other buildings.
+        && get(house, Prop::Money).unwrap_or(0) >= 1000
     {
         let frame = i64::from(frame());
         if frame - ld(&WATER_CHECK_FRAME) >= 1800 {
@@ -232,7 +252,10 @@ pub(crate) fn build(yard_cell: Cell) {
         }
         if ld(&WATER_NEAR) >= 8 {
             if house.order(&Order::queue_production(ty(SHIPYARD))).is_ok() {
-                Line::new().text("ironmarshal: shipyard queued").log();
+                Line::new()
+                    .text("ironmarshal: shipyard queued water ")
+                    .num(ld(&WATER_NEAR))
+                    .log();
                 return;
             }
         }
@@ -554,6 +577,37 @@ pub(crate) fn place(building: TypeRef, yard_cell: Cell) {
             }
         }
     }
+    // Shipyard placement: the queue gate proves open water exists
+    // near the yard, but ring scoring could still drop the yard
+    // in a bridge pocket on the other side. Collect far float
+    // cells (>20 from the yard) once and score candidates by
+    // distance to that open water, so the fleet can sail out.
+    let placing_shipyard = building.0 == ty(SHIPYARD).0 && !ty(SHIPYARD).is_none();
+    let mut far_water = [0i64; 32];
+    let mut far_water_len = 0usize;
+    if placing_shipyard {
+        let mut find = Find::cells()
+            .near(yard_cell, 28 * 256)
+            .seen_by(me())
+            .where_prop(Prop::Passable_Float, Op::Eq, 1);
+        let mut page = [NO_HANDLE; 32];
+        let mut after = 0;
+        for _ in 0..4 {
+            let Ok((count, next)) = find.page(&mut page, after) else {
+                break;
+            };
+            for &raw in &page[..count] {
+                if distance2(Cell(raw), yard_cell) > 400 && far_water_len < far_water.len() {
+                    far_water[far_water_len] = raw;
+                    far_water_len += 1;
+                }
+            }
+            if next == 0 {
+                break;
+            }
+            after = next;
+        }
+    }
     let placing_prod = building.0 == ty(BARRACKS).0
         || building.0 == ty(REFINERY).0
         || building.0 == ty(WAR_FACTORY).0;
@@ -577,7 +631,13 @@ pub(crate) fn place(building: TypeRef, yard_cell: Cell) {
         };
         for &raw in &cells[..count] {
             let cand = Cell(raw);
-            let mut score = if anchor.0 != yard_cell.0 {
+            let mut score = if placing_shipyard && far_water_len > 0 {
+                far_water[..far_water_len]
+                    .iter()
+                    .map(|&w| distance2(cand, Cell(w)))
+                    .min()
+                    .unwrap_or(i64::MAX / 4)
+            } else if anchor.0 != yard_cell.0 {
                 distance2(cand, anchor) + distance2(cand, yard_cell) / 4
             } else {
                 (distance2(cand, yard_cell) - target).abs()
@@ -659,15 +719,33 @@ pub(crate) fn nearest_ore_radius(from: Cell, radius: i32) -> Option<Cell> {
             let mut utility = decision::expansion_utility(1, distance2(cell, from), 0);
             // Never send harvesters to ore by the remembered enemy
             // base / enemy peak (Logan: miner digging at the enemy
-            // base). Intel memory, not just current visibility.
-            if ld(&INTEL_CELL) != 0 && distance2(cell, Cell(ld(&INTEL_CELL))) <= 900 {
-                utility -= 100_000;
+            // base). Intel memory, not just current visibility --
+            // but memory decays: the old intel penalty never
+            // expired (a stale cell vetoed its ore forever) and the
+            // peak penalty keyed off the unrelated intel timestamp.
+            // Full penalty for 9000 frames, then linear to zero at
+            // 18000: a faster 10800 horizon ablated worse on amazon
+            // (buildings 26->21, miners back to contested ore too
+            // early) though it helped BayOPigs spent. Truly stale
+            // intel still stops steering miners eventually.
+            let intel_age = i64::from(frame()) - ld(&INTEL_FRAME);
+            if ld(&INTEL_CELL) != 0
+                && intel_age < 18000
+                && distance2(cell, Cell(ld(&INTEL_CELL))) <= 900
+            {
+                utility -= 100_000 * (18000 - intel_age.max(9000)) / 9000;
             }
+            // Peak penalty keeps keying off intel freshness, not
+            // peak age: peak-age keying ablated worse on amazon
+            // (21 buildings) -- the peak cell is only refreshed
+            // with enemies within 30 of the yard, so its own age
+            // is stale exactly when miners need the warning.
+            let peak_age = intel_age;
             if ld(&ENEMY_PEAK_CELL) != 0
-                && i64::from(frame()) - ld(&INTEL_FRAME) < 9000
+                && peak_age < 18000
                 && distance2(cell, Cell(ld(&ENEMY_PEAK_CELL))) <= 625
             {
-                utility -= 50_000;
+                utility -= 50_000 * (18000 - peak_age.max(9000)) / 9000;
             }
             if utility > best_utility {
                 best_utility = utility;
@@ -1445,9 +1523,12 @@ pub(crate) fn naval_sortie(frame: i64) {
     if len < 3 {
         return;
     }
-    let target = if ld(&INTEL_CELL) != 0 {
+    // Decayed intel only: sailing to a cell last seen 20000
+    // frames ago bombards empty shore. Fresh intel first, then
+    // a fresh peak, else hold position.
+    let target = if ld(&INTEL_CELL) != 0 && frame - ld(&INTEL_FRAME) < 18000 {
         Cell(ld(&INTEL_CELL))
-    } else if ld(&ENEMY_PEAK_CELL) != 0 {
+    } else if ld(&ENEMY_PEAK_CELL) != 0 && frame - ld(&ENEMY_PEAK_FRAME) < 18000 {
         Cell(ld(&ENEMY_PEAK_CELL))
     } else {
         return;
@@ -1458,11 +1539,20 @@ pub(crate) fn naval_sortie(frame: i64) {
     {
         st(&NAVAL_SORTIE_FRAME, frame);
         st(&NAVAL_SORTIES, ld(&NAVAL_SORTIES) + 1);
+        let ship_cell = get(ships[0], Prop::Cell).map(Cell).unwrap_or(Cell(0));
         Line::new()
             .text("ironmarshal: naval sortie ships ")
             .num(len as i64)
             .text(" count ")
             .num(ld(&NAVAL_SORTIES))
+            .text(" from ")
+            .num(i64::from(ship_cell.x()))
+            .text(",")
+            .num(i64::from(ship_cell.y()))
+            .text(" to ")
+            .num(i64::from(target.x()))
+            .text(",")
+            .num(i64::from(target.y()))
             .log();
     }
 }
@@ -1826,13 +1916,21 @@ pub(crate) fn train() {
         }
     }
     // Navy (playtest): keep a small fleet when a shipyard stands.
-    if tier().playbook && !ty(NAVAL).is_none() && count_standing(SHIPYARD) > 0 {
+    if tier().playbook
+        && !ty(NAVAL).is_none()
+        && count_standing(SHIPYARD) > 0
+        && ld(&WATER_NEAR) >= 8
+    {
         if get(house, Prop::Factory_Naval_Ready).unwrap_or(0) != 0 {
             let _ = house.order(&Order::take_product(4));
         }
-        for _ in 0..3 {
+        // One queue per visit: Factory_Naval_Queued does not
+        // reflect same-visit orders, so the old 3-loop overshot
+        // the cap (6 destroyers seen). Fleet cap counts capital
+        // ships too.
+        for _ in 0..1 {
             let queued = get(house, Prop::Factory_Naval_Queued).unwrap_or(0);
-            if count_standing(NAVAL) + queued >= 4 || money < 4000 {
+            if count_standing(NAVAL) + count_standing(NAVAL2) + queued >= 4 || money < 1500 {
                 break;
             }
             // Capital ship (Dreadnought / Carrier) as the second
@@ -1842,7 +1940,7 @@ pub(crate) fn train() {
                 && ty(NAVAL2).0 != ty(NAVAL).0
                 && count_standing(NAVAL) >= 2
                 && count_standing(NAVAL2) < 2
-                && money >= 6000;
+                && money >= 2500;
             let slot = if capital { NAVAL2 } else { NAVAL };
             if house.order(&Order::queue_production(ty(slot))).is_err() {
                 break;

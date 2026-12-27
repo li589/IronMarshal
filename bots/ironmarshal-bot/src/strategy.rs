@@ -468,6 +468,7 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
     st(&ENEMY_POWER_INTEL, power_intel);
     if peak_cell != 0 {
         st(&ENEMY_PEAK_CELL, peak_cell);
+        st(&ENEMY_PEAK_FRAME, i64::from(frame()));
     }
     st(&ENEMY_AIR, air);
     if air > 0 {
@@ -476,6 +477,11 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
     }
     st(&ENEMY_INF, inf);
     st(&ENEMY_VEH, veh);
+    // Refinery-preferred stable intel ablated mixed (amazon
+    // buildings 26->21, BayOPigs spent +6902): the moving
+    // harvester proxy apparently steers waves/harass better than
+    // a fixed base anchor. Keep the original cell selection;
+    // decay downstream is the retained intel fix.
     if refinery_cell != 0 {
         st(&INTEL_CELL, refinery_cell);
         st(&INTEL_FRAME, i64::from(frame()));

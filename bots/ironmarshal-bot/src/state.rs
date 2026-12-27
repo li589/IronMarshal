@@ -108,6 +108,9 @@ pub(crate) static AIR_START_HP: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ENEMY_POWER_NEAR: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ENEMY_POWER_INTEL: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ENEMY_PEAK_CELL: AtomicI64 = AtomicI64::new(0);
+/// When ENEMY_PEAK_CELL was last seen (intel decay; the peak cell
+/// itself is never cleared, so age is the only expiry signal).
+pub(crate) static ENEMY_PEAK_FRAME: AtomicI64 = AtomicI64::new(-100000);
 pub(crate) static CRISIS_EVALS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static RELOCATIONS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static RELOCATE_CELL: AtomicI64 = AtomicI64::new(0);
@@ -1051,7 +1054,11 @@ pub(crate) fn deploy() {
         // stuck at 1 with 9521 credits unspent). Scatter the escort
         // to a 12-cell ring before deploying; AA stays in range of
         // the new yard without standing on it.
-        if tries % 6 == 4 {
+        // Deploy deadline: past a dozen tries the escort scatter
+        // runs twice as often -- a packed MCV that cannot deploy
+        // is the disadvantage loop's dead economy, so clearing
+        // the footprint outranks keeping the escort formed.
+        if tries % 6 == 4 || (tries >= 12 && tries % 3 == 1) {
             if let Ok(cell) = get(mcv, Prop::Cell).map(Cell) {
                 let mut army = [Techno(NO_HANDLE); 96];
                 let mut len = collect_army(&mut army);
