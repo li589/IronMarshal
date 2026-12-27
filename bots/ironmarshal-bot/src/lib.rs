@@ -264,7 +264,31 @@ static MAP_SPAN: AtomicI64 = AtomicI64::new(0);
 static MF_SECTORS: AtomicI64 = AtomicI64::new(1);
 static MF_PEAK: AtomicI64 = AtomicI64::new(0);
 static MF_EVALS: AtomicI64 = AtomicI64::new(0);
+/// Air-line probe counters (air-line round): production gate
+/// blocks, money peak once other gates pass, queue attempts,
+/// strike blocks, wing ammo peak. Diagnosis before tuning.
+static AIR_EVALS: AtomicI64 = AtomicI64::new(0);
+static AIR_BLOCK_MONEY: AtomicI64 = AtomicI64::new(0);
+static AIR_MONEY_MAX: AtomicI64 = AtomicI64::new(0);
+static AIR_QUEUED: AtomicI64 = AtomicI64::new(0);
+static AIR_ORDER_ERR: AtomicI64 = AtomicI64::new(0);
+static AIR_QUEUE_FRAME: AtomicI64 = AtomicI64::new(-100000);
+static AIR_AMMO_MAX: AtomicI64 = AtomicI64::new(0);
+static AIR_BLOCK_WING: AtomicI64 = AtomicI64::new(0);
+static AIR_BLOCK_AMMO: AtomicI64 = AtomicI64::new(0);
+static AIR_BLOCK_INTEL: AtomicI64 = AtomicI64::new(0);
+static AIR_BLOCK_FRONT: AtomicI64 = AtomicI64::new(0);
+static AIR_BLOCK_OTHER: AtomicI64 = AtomicI64::new(0);
+/// Own pipeline accounting: Factory_Aircraft_Queued reads 0 while
+/// an airframe is in production (same quirk as superweapon
+/// buildings), so standing+queued kept re-queueing every 900
+/// frames and eight Kirovs came down the pipe, starving armor
+/// (v1 probe seed7: air 8, main vehicles 3, waves stopped).
+static AIR_PIPELINE: AtomicI64 = AtomicI64::new(0);
+static AIR_STANDING_PREV: AtomicI64 = AtomicI64::new(0);
+static AIR_PIPELINE_SINCE: AtomicI64 = AtomicI64::new(-100000);
 static DUAL_MAIN_CELL: AtomicI64 = AtomicI64::new(0);
+static WAVE_TARGET_CELL: AtomicI64 = AtomicI64::new(0);
 static SW_REFUSED: AtomicI64 = AtomicI64::new(0);
 static SW_CHECK_FRAME: AtomicI64 = AtomicI64::new(-100000);
 static REBUILD_SLOT: AtomicI64 = AtomicI64::new(-1);
@@ -2551,29 +2575,75 @@ fn train() {
             }
         }
     }
-    // Fast aircraft for hit-and-run (M5e-1); slow air (Kirov) excluded
-    // by side flag. Only with radar/airforce standing and money spare,
-    // so air never starves the ground army.
+    // Aircraft line (M5e-1 + air-line round). Diagnosis: the old
+    // money gate (fast 2000 / slow 5000) never fired -- production
+    // cost is paid over build time and the ground/building queues
+    // pin credits near zero, so money >= gate and radar/lab
+    // standing never align (amazon seed7: money 5356 at frame
+    // 3015 before radar, <=401 at every status line after the lab
+    // stood; Allied seat peak sample 1274 < 2000). Lowering the
+    // gate queued three Kirovs at once and drained the building
+    // fund (multi-front v2: amazon7 buildings 24 -> 9, reverted).
+    // Fix, same shape as superweapon buildings: no money gate,
+    // ONE aircraft at a time, late-economy gate (refineries >= 3,
+    // army floor), attempts throttled. The aircraft factory is
+    // its own queue; a single 1200-2000 credit airframe paid over
+    // build time is absorbable, three at once was not.
     let fast_air = SIDES[ld(&SIDE).max(0) as usize].fast_air;
-    if AIR_ON
-        && tier().playbook
-        && (fast_air || count_standing(LAB) > 0)
-        && !ty(AIRCRAFT).is_none()
-        && count_standing(RADAR) > 0
-        && money >= if fast_air { tier().air_money } else { 5000 }
-        && army >= tier().air_army
-    {
-        if get(house, Prop::Factory_Aircraft_Ready).unwrap_or(0) != 0 {
-            let _ = house.order(&Order::take_product(KIND_AIRCRAFT));
+    if get(house, Prop::Factory_Aircraft_Ready).unwrap_or(0) != 0 {
+        let _ = house.order(&Order::take_product(KIND_AIRCRAFT));
+    }
+    if AIR_ON && tier().playbook && !ty(AIRCRAFT).is_none() && count_standing(RADAR) > 0 {
+        st(&AIR_EVALS, ld(&AIR_EVALS) + 1);
+        // Pipeline accounting (see AIR_PIPELINE): produced
+        // airframes decrement, deaths do not; a pipeline stuck
+        // 12000 frames with no delivery was refused async, reset.
+        let standing_air = count_standing(AIRCRAFT);
+        if standing_air > ld(&AIR_STANDING_PREV) {
+            let delivered = standing_air - ld(&AIR_STANDING_PREV);
+            st(&AIR_PIPELINE, (ld(&AIR_PIPELINE) - delivered).max(0));
+            st(&AIR_PIPELINE_SINCE, i64::from(frame()));
         }
-        for _ in 0..3 {
-            if count_standing(AIRCRAFT) + get(house, Prop::Factory_Aircraft_Queued).unwrap_or(0)
-                >= if fast_air { decision::AIR_MAX_UNITS } else { 3 }
-            {
-                break;
+        st(&AIR_STANDING_PREV, standing_air);
+        if ld(&AIR_PIPELINE) > 0 && i64::from(frame()) - ld(&AIR_PIPELINE_SINCE) > 12000 {
+            st(&AIR_PIPELINE, 0);
+        }
+        let wing_have = standing_air
+            + ld(&AIR_PIPELINE).max(get(house, Prop::Factory_Aircraft_Queued).unwrap_or(0));
+        let wing_target = if fast_air { 4 } else { 2 };
+        let frame = i64::from(frame());
+        if (fast_air || count_standing(LAB) > 0) && army >= tier().air_army {
+            if money > ld(&AIR_MONEY_MAX) {
+                st(&AIR_MONEY_MAX, money);
             }
-            if house.order(&Order::queue_production(ty(AIRCRAFT))).is_err() {
-                break;
+            if money < if fast_air { tier().air_money } else { 5000 } {
+                st(&AIR_BLOCK_MONEY, ld(&AIR_BLOCK_MONEY) + 1);
+            }
+        }
+        if (fast_air || count_standing(LAB) > 0)
+            && army >= tier().air_army
+            && count_standing(REFINERY) >= 3
+            && wing_have < wing_target
+            && frame - ld(&AIR_QUEUE_FRAME) >= 900
+            && mode() != Mode::Defend
+        {
+            st(&AIR_QUEUE_FRAME, frame);
+            if house.order(&Order::queue_production(ty(AIRCRAFT))).is_ok() {
+                st(&AIR_QUEUED, ld(&AIR_QUEUED) + 1);
+                if ld(&AIR_PIPELINE) == 0 {
+                    st(&AIR_PIPELINE_SINCE, frame);
+                }
+                st(&AIR_PIPELINE, ld(&AIR_PIPELINE) + 1);
+                Line::new()
+                    .text("ironmarshal: aircraft queued wing_have ")
+                    .num(wing_have)
+                    .text(" money ")
+                    .num(money)
+                    .text(" count ")
+                    .num(ld(&AIR_QUEUED))
+                    .log();
+            } else {
+                st(&AIR_ORDER_ERR, ld(&AIR_ORDER_ERR) + 1);
             }
         }
     }
@@ -2809,6 +2879,30 @@ fn strategy(yard_cell: Cell) {
             .text("/")
             .num(ld(&RELOCATIONS))
             .log();
+        Line::new()
+            .text("ironmarshal: airline evals ")
+            .num(ld(&AIR_EVALS))
+            .text(" block_money ")
+            .num(ld(&AIR_BLOCK_MONEY))
+            .text(" money_max ")
+            .num(ld(&AIR_MONEY_MAX))
+            .text(" queued ")
+            .num(ld(&AIR_QUEUED))
+            .text(" order_err ")
+            .num(ld(&AIR_ORDER_ERR))
+            .text(" ammo_max ")
+            .num(ld(&AIR_AMMO_MAX))
+            .text(" strike_block wing/intel/other/front/ammo ")
+            .num(ld(&AIR_BLOCK_WING))
+            .text("/")
+            .num(ld(&AIR_BLOCK_INTEL))
+            .text("/")
+            .num(ld(&AIR_BLOCK_OTHER))
+            .text("/")
+            .num(ld(&AIR_BLOCK_FRONT))
+            .text("/")
+            .num(ld(&AIR_BLOCK_AMMO))
+            .log();
     }
     match next {
         Mode::Defend => {
@@ -2828,7 +2922,7 @@ fn strategy(yard_cell: Cell) {
             let main_vehicles =
                 count_standing(VEHICLE) + count_standing(VEHICLE2) + count_standing(SUPPORT);
             if tier().should_attack(next, army, since_wave, threshold)
-                && decision::wave_composition_ready(main_vehicles, army)
+                && decision::wave_ready_with_air(main_vehicles, army, count_standing(AIRCRAFT))
                 && count_standing(REFINERY) > 0
                 && count_standing(WAR_FACTORY) > 0
             {
@@ -3193,6 +3287,7 @@ fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
         .is_ok()
     {
         st(&WAVE_FRAME, frame);
+        st(&WAVE_TARGET_CELL, target.0);
         st(&WAVES, ld(&WAVES) + 1);
         if let Some(building) = focus_building {
             st(&FOCUS, building.0);
@@ -4165,10 +4260,17 @@ fn air_strike(yard_cell: Cell, frame: i64, current: Mode) {
     }
     let active = ld(&AIR_SINCE) > 0;
     if active {
-        let ammo: i64 = wing[..len]
-            .iter()
-            .map(|u| get(*u, Prop::Ammo).unwrap_or(0))
-            .sum();
+        // Slow air (Kirov) carries unlimited bombs: Ammo reads 0
+        // forever (v1 probe ammo_max 0 with 8 Kirovs standing),
+        // which would abort every sortie on the first check.
+        let ammo: i64 = if fast_air {
+            wing[..len]
+                .iter()
+                .map(|u| get(*u, Prop::Ammo).unwrap_or(0))
+                .sum()
+        } else {
+            1
+        };
         let hp: i64 = wing[..len]
             .iter()
             .map(|u| get(*u, Prop::HealthPercent).unwrap_or(0))
@@ -4177,7 +4279,11 @@ fn air_strike(yard_cell: Cell, frame: i64, current: Mode) {
         let hp_loss = (start_hp - hp).max(0) * 100 / start_hp;
         let target_alive = ld(&AIR_TARGET) == 0
             || get(Techno(ld(&AIR_TARGET)), Prop::HealthPercent).unwrap_or(0) > 0;
-        if frame - ld(&AIR_SINCE) >= 900 || decision::air_should_return(ammo, hp_loss, target_alive)
+        // Slow air needs a longer sortie window to reach the
+        // target at all; fast air keeps hit-and-run 900.
+        let sortie_limit = if fast_air { 900 } else { 2700 };
+        if frame - ld(&AIR_SINCE) >= sortie_limit
+            || decision::air_should_return(ammo, hp_loss, target_alive)
         {
             let _ = me().order(&Order::move_to(&wing[..len], yard_cell));
             st(&AIR_SINCE, 0);
@@ -4191,38 +4297,70 @@ fn air_strike(yard_cell: Cell, frame: i64, current: Mode) {
         }
         return;
     }
-    if current == Mode::Defend
-        || frame < ld(&AIR_UNTIL)
-        || ld(&AIR_COUNT) >= decision::AIR_MAX_PER_MATCH
-        || ld(&INTEL_CELL) == 0
-        || (len as i64) < 2
-        // Slow air (Kirov) only as a simultaneous line while the
-        // ground front pins the enemy AA -- alone it is a donation.
-        || (!fast_air && frame - ld(&WAVE_FRAME) > 2700 && ld(&DUAL_START) <= 0)
-        || !front_slot_open(frame, army_size())
-    {
-        return;
-    }
-    // Only launch with ammo aboard (reloaded at the airfield).
-    let ammo: i64 = wing[..len]
+    // Probe counters: which gate actually blocks the strike.
+    let ammo_now: i64 = wing[..len]
         .iter()
         .map(|u| get(*u, Prop::Ammo).unwrap_or(0))
         .sum();
-    if ammo <= 0 {
+    if ammo_now > ld(&AIR_AMMO_MAX) {
+        st(&AIR_AMMO_MAX, ammo_now);
+    }
+    if (len as i64) < 2 {
+        st(&AIR_BLOCK_WING, ld(&AIR_BLOCK_WING) + 1);
+        return;
+    }
+    // Air targets a refinery cell (static), so intel twice the
+    // harass validity still points at a real building. Stale
+    // intel falls back to the current wave target: striking the
+    // same base the ground front pins is the combined-arms
+    // timing, and it keeps the launch from waiting on a fresh
+    // harvester sighting that may not come inside the window.
+    let intel_ok =
+        ld(&INTEL_CELL) != 0 && frame - ld(&INTEL_FRAME) <= decision::INTEL_VALID_FRAMES * 2;
+    let wave_ok = ld(&WAVE_TARGET_CELL) != 0 && frame - ld(&WAVE_FRAME) <= 2700;
+    if !intel_ok && !wave_ok {
+        st(&AIR_BLOCK_INTEL, ld(&AIR_BLOCK_INTEL) + 1);
+        return;
+    }
+    if current == Mode::Defend
+        || frame < ld(&AIR_UNTIL)
+        || ld(&AIR_COUNT) >= decision::AIR_MAX_PER_MATCH
+        // Slow air (Kirov) only as a simultaneous line while the
+        // ground front pins the enemy AA -- alone it is a donation.
+        || (!fast_air
+            && frame - ld(&WAVE_FRAME) > 2700
+            && ld(&DUAL_START) <= 0
+            && ld(&HARASS_START) <= 0)
+    {
+        st(&AIR_BLOCK_OTHER, ld(&AIR_BLOCK_OTHER) + 1);
+        return;
+    }
+    if !front_slot_open(frame, army_size()) {
+        st(&AIR_BLOCK_FRONT, ld(&AIR_BLOCK_FRONT) + 1);
+        return;
+    }
+    // Only launch with ammo aboard (reloaded at the airfield).
+    let ammo = ammo_now;
+    if fast_air && ammo <= 0 {
+        st(&AIR_BLOCK_AMMO, ld(&AIR_BLOCK_AMMO) + 1);
         return;
     }
     let wing_cost = len as i64 * 1200;
     let target_value = ld(&INTEL_HARVESTERS).max(1) * 1400 + 1000;
     if !decision::air_eligible(
         len as i64,
-        frame - ld(&INTEL_FRAME),
+        (frame - ld(&INTEL_FRAME)).min(decision::INTEL_VALID_FRAMES),
         target_value,
         wing_cost,
         10,
     ) {
         return;
     }
-    let target = Cell(ld(&INTEL_CELL));
+    let target = if intel_ok {
+        Cell(ld(&INTEL_CELL))
+    } else {
+        Cell(ld(&WAVE_TARGET_CELL))
+    };
     if me()
         .order(&Order::attack_move(&wing[..len], target))
         .is_ok()
