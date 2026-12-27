@@ -331,3 +331,16 @@ Release packaging should cover all of them:
   (air does not queue in crushed 4v4 economy; mixed loss is
   not multi-front drain). Next: 4v4 economy throughput /
   early survival for the Brutal win, para-drop line.
+- 2026-12-27 4v4 early survival: diagnosis -- all seats
+  crisis-relocate by ~14600, Allied seat deploy-stalled
+  14686->29986+ (fixed +-6/8 retry offsets), credits pile /
+  low spent pattern on PowdrKeg/Roulette, Yuri Slave Miner
+  queue blocks vehicles (harvesters read 0, veh 3 at 15000).
+  Kept only deploy retry radius escalation 6->42: Death7
+  30477->31507, PowdrKeg identical, Roulette ~identical,
+  Death1 40340->30313 (baseline outlier; all production
+  parameter ablations -- Yuri want 0/2, war2-before-radar,
+  queue6, attack24, reserve40, both_jobs -- worse or mixed,
+  recorded in BENCH). amazon/1v1 Brutal item-identical,
+  audit zero. Next: crisis relocation churn/destination
+  quality within ops budget.

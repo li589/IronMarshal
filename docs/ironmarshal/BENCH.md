@@ -1927,3 +1927,50 @@ multi-front drain in that cell (bot seats die early spent
 ops_max <=407033 (4v4) / <=264576 amazon. Default-off flat120
 crossing 84/4/112 final_hash cd280674714a981d,
 ironmarshal_sim=0. No 4v4 win yet.
+
+## 4v4 early survival + economy throughput (2026-12-27)
+
+Diagnosis (Death seed1 baseline reproduced: all defeated 40340,
+spent/seat 26-66k vs Brutal 106-127k): every seat crisis-
+relocates by frame ~14600 (9316/12916/13006/14626), second
+relocations follow; the Allied seat arrived 14686 and was still
+undeployed at 29986+ (deploy retry offsets fixed +-6/8 orbiting
+a refusing cell, spent frozen 26k, credits 5706 idle) -- a whole
+seat lost to deploy stall, the same credits-pile/low-spent
+pattern on PowdrKeg (seat spent 15424, credits 15432) and
+Roulette. Yuri seat: harvesters read 0 through frame 15000
+(deployed Slave Miner not in standing count) with 5 refineries,
+veh 3 -- vehicle queue head blocked by Slave Miner queueing.
+Baselines: Death7 all defeated 30477, PowdrKeg1 24174,
+Roulette1 19188.
+
+Ablations (all Death1 unless noted, honest): Yuri harvester
+want 0 -> 27858 (veh 3/5 by 6015/9015 but refineries stuck 1,
+seat spent 16366); Yuri want 2 + armor-first + war2-before-
+radar + queue6 -> 32203; minus war2 -> 24710; minus Yuri ->
+29885; minus queue6 (deploy escalation only) -> 30313.
+Attack threshold 18->24: Death1 36687, Death7 28106,
+PowdrKeg ~20042, Roulette 21095 (mixed, reverted). Reserve
+32->40: 30276 (reverted). Normal both_jobs: 32771, ops_max
+494212 near the 500k hard cap (reverted). Crisis-dest
+deployable() 5x5 passable/height filter: ops blowout, two
+seats stopped over budget at 19801/24016 (reverted; dest
+126,127 was deployable terrain -- escort blocking, not ground).
+Scatter ring 18 + deploy delay 60: 32047 (reverted).
+
+Kept (wasm 5d7ff0cb): deploy retry search radius escalates
+6 -> 42 cells every six retry moves (8 directions). Death1
+30313 vs baseline 40340 (worse, honest -- baseline cell is a
+lucky outlier; every variant landed 24-37k), Death7 31507 vs
+30477 (better), PowdrKeg 24174 item-identical, Roulette 18929
+vs 19188. Allied seat now deploys and re-relocates instead of
+stalling 15000 frames. amazon seed1/7/13 item-identical to
+air-line baseline (27/81366, 25/74400, 23/77817); 1v1 Brutal
+alive 40000 buildings8 spent49926 item-identical; audit zero,
+stopped=no, ops_max <=436863 (4v4) / <=302960 (amazon/1v1);
+default-off flat120 crossing 84/4/112 final_hash
+cd280674714a981d, ironmarshal_sim=0. No 4v4 win yet: early
+relocation churn + Brutal income remain the measured gap;
+next lever is crisis-relocation frequency/destination quality
+without ops blowout, not production parameters (all ablated
+worse or mixed).
