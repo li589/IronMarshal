@@ -251,6 +251,15 @@ static CRISIS_SOLD: AtomicI64 = AtomicI64::new(0);
 /// that separates a doomed yard from one staging army).
 static ENEMY_HOUSES_NEAR: AtomicI64 = AtomicI64::new(0);
 static RELOCATE_YARD_SOLD: AtomicI64 = AtomicI64::new(0);
+/// Superweapon state: launches fired, ready sightings, last launch
+/// frame (double-fire guard), chrono two-stage stamp.
+static SW_LAUNCHES: AtomicI64 = AtomicI64::new(0);
+static SW_READY_SEEN: AtomicI64 = AtomicI64::new(0);
+static SW_LAST_FRAME: AtomicI64 = AtomicI64::new(-100000);
+static SW_CHRONO_SINCE: AtomicI64 = AtomicI64::new(-100000);
+static SW_QUEUE_FRAME: AtomicI64 = AtomicI64::new(-100000);
+static SW_REFUSED: AtomicI64 = AtomicI64::new(0);
+static SW_CHECK_FRAME: AtomicI64 = AtomicI64::new(-100000);
 static REBUILD_SLOT: AtomicI64 = AtomicI64::new(-1);
 static REBUILD_FRAME: AtomicI64 = AtomicI64::new(-100000);
 
@@ -297,6 +306,16 @@ struct Side {
     naval2: &'static str,
     aa_defense: &'static str,
     depot: &'static str,
+    /// Superweapon buildings + their [SuperWeaponTypes] section names.
+    /// The engine/SDK surface already exists end to end (host
+    /// `find` scope 8 `SuperWeapons` with Ready/ChargePercent props,
+    /// order kind 19, SDK `Find::super_weapons` /
+    /// `TypeRef::super_weapon` / `Order::launch_super_weapon`); the
+    /// bot simply never built or fired one.
+    super1: &'static str,
+    super1_sw: &'static str,
+    super2: &'static str,
+    super2_sw: &'static str,
     fast_air: bool,
 }
 
@@ -326,6 +345,10 @@ const SIDES: [Side; 3] = [
         naval2: "DRED",
         aa_defense: "NAFLAK",
         depot: "NADEPT",
+        super1: "NAMISL",
+        super1_sw: "NukeSpecial",
+        super2: "NAIRON",
+        super2_sw: "IronCurtainSpecial",
         fast_air: false,
     },
     Side {
@@ -353,6 +376,10 @@ const SIDES: [Side; 3] = [
         naval2: "CARRIER",
         aa_defense: "GAPILL",
         depot: "GADEPT",
+        super1: "GAWEAT",
+        super1_sw: "LightningStormSpecial",
+        super2: "GACSPH",
+        super2_sw: "ChronoSphereSpecial",
         fast_air: true,
     },
     Side {
@@ -380,6 +407,13 @@ const SIDES: [Side; 3] = [
         naval2: "BOOMER",
         aa_defense: "YAGGUN",
         depot: "YADEPT",
+        super1: "YAPPET",
+        super1_sw: "PsychicDominatorSpecial",
+        // Genetic Mutator has no dedicated building in stock YR
+        // rules; it is granted alongside the dominator/lab chain.
+        // Empty building name = fire-only slot.
+        super2: "",
+        super2_sw: "GeneticMutatorSpecial",
         fast_air: true,
     },
 ];
@@ -408,7 +442,11 @@ const INFANTRY2: usize = 20;
 const NAVAL2: usize = 21;
 const AA_DEFENSE: usize = 22;
 const DEPOT: usize = 23;
-const SLOTS: usize = 24;
+const SUPER1: usize = 24;
+const SUPER2: usize = 25;
+const SLOTS: usize = 26;
+/// Resolved [SuperWeaponTypes] refs per side (super1, super2, chrono warp).
+static SW_TYPES: [[AtomicI64; 3]; 3] = [const { [const { AtomicI64::new(0) }; 3] }; 3];
 
 /// Build order: (slot, standing target). The second refinery is the
 /// M5a expansion step; deeper expansion is M5b.
@@ -622,10 +660,22 @@ fn start() {
             names.naval2,
             names.aa_defense,
             names.depot,
+            names.super1,
+            names.super2,
         ];
         for (slot, name) in all.iter().enumerate() {
             if let Ok(found) = TypeRef::techno_type(name) {
                 st(&TYPES[side][slot], found.0);
+            }
+        }
+    }
+    for (side, names) in SIDES.iter().enumerate() {
+        for (slot, name) in [names.super1_sw, names.super2_sw, "ChronoWarpSpecial"]
+            .iter()
+            .enumerate()
+        {
+            if let Ok(found) = TypeRef::super_weapon(name) {
+                st(&SW_TYPES[side][slot], found.0);
             }
         }
     }
@@ -697,6 +747,9 @@ fn on_refused(r: &EventRecord) {
     }
     if r.house == ld(&ME) && r.value == 9 {
         st(&QUEUE_REFUSED, ld(&QUEUE_REFUSED) + 1);
+    }
+    if r.house == ld(&ME) && r.value == Command::LaunchSuperWeapon as i64 {
+        st(&SW_REFUSED, ld(&SW_REFUSED) + 1);
     }
     if r.house == ld(&ME)
         && r.value == Command::PlaceReadyBuilding as i64
@@ -1066,6 +1119,52 @@ fn build(yard_cell: Cell) {
             if house.order(&Order::queue_production(ty(SHIPYARD))).is_ok() {
                 Line::new().text("ironmarshal: shipyard queued").log();
                 return;
+            }
+        }
+    }
+    // Superweapon buildings after the lab, economy established
+    // (refineries >= 3), money gate low: production cost is paid over build time and
+    // the bot pins credits near zero, so a rich gate never fires
+    // (90k amazon probe: money < 2000 at every status line).
+    // Playbook tiers only: the easy tier neither builds nor fires.
+    // Late-game gate: queuing a 2500-credit super building at
+    // lab time stalls the building queue for tens of thousands
+    // of frames (amazon seed13 defeated, seed1 spent 76820 ->
+    // 52649). Superweapons are a late-game lever; start them
+    // once the economy/army can absorb the queue time. Expert
+    // tier starts earlier (15000): its whole point is the full
+    // playbook, and a normal-tier 33000 start never finished
+    // paying for the building in the 90k amazon probe (queued
+    // 52651, money pinned at 0, super1/2 stayed 0/0). No money/
+    // army gate on retries: a single queued attempt can be
+    // refused asynchronously, and money>=800/army>=18 rarely
+    // re-align for the retry (expert 90k probe: one attempt at
+    // 16771, never landed). Frame+lab+refinery is the gate.
+    if tier().playbook
+        && i64::from(frame()) >= if ld(&TIER) >= 2 { 15000 } else { 33000 }
+        && count_standing(LAB) > 0
+        && count_standing(REFINERY) >= 3
+        && get(house, Prop::Factory_Building_Queued).unwrap_or(0) == 0
+    {
+        // Throttle attempts: Factory_Building_Queued reads 0 while
+        // the super building itself is in production, so an
+        // unthrottled check re-queues it every visit and spams
+        // async QUEUE_FULL refusals (90k probe).
+        if i64::from(frame()) - ld(&SW_QUEUE_FRAME) < 1800 {
+            // fall through to the normal build order
+        } else {
+            for slot in [SUPER1, SUPER2] {
+                if !ty(slot).is_none() && count_standing(slot) == 0 {
+                    st(&SW_QUEUE_FRAME, i64::from(frame()));
+                    if house.order(&Order::queue_production(ty(slot))).is_ok() {
+                        Line::new()
+                            .text("ironmarshal: superweapon building queued slot ")
+                            .num(slot as i64)
+                            .log();
+                        return;
+                    }
+                    break;
+                }
             }
         }
     }
@@ -2535,6 +2634,9 @@ fn strategy(yard_cell: Cell) {
         congestion_adjust(yard_cell, frame, next);
         naval_sortie(frame);
     }
+    if tier().playbook && budget_left() > 250_000 {
+        superweapon(yard_cell, frame);
+    }
     playbook(yard_cell, frame, next);
     if next != mode() {
         st(&MODE, next.code());
@@ -2617,6 +2719,16 @@ fn strategy(yard_cell: Cell) {
             .num(ld(&ALLY_SEEN_MAX))
             .text(" ally_threat_max ")
             .num(ld(&ALLY_THREAT_MAX))
+            .text(" sw_launches ")
+            .num(ld(&SW_LAUNCHES))
+            .text(" sw_refused ")
+            .num(ld(&SW_REFUSED))
+            .text(" sw_ready ")
+            .num(ld(&SW_READY_SEEN))
+            .text(" super1/2 ")
+            .num(count_standing(SUPER1))
+            .text("/")
+            .num(count_standing(SUPER2))
             .text(" ally_reloc ")
             .num(ld(&ALLY_RELOC))
             .text(" congestion_detect ")
@@ -3315,6 +3427,104 @@ fn squad_alive<const N: usize>(squad: &[AtomicI64; N]) -> i64 {
                 && get(Techno(ld(h)), Prop::HealthPercent).unwrap_or(0) > 0
         })
         .count() as i64
+}
+
+/// Superweapon firing: query own granted supers (Ready prop),
+/// pick a target by kind, launch through order kind 19.
+/// Offensive supers go to the freshest enemy intel / far influence
+/// peak, never within 30 cells of the own yard (Visible-derived
+/// intel only). Iron Curtain covers the yard under threat.
+/// Chronosphere is two-stage: sphere on the own yard/army cell,
+/// warp to enemy intel on a later visit.
+fn superweapon(yard_cell: Cell, frame: i64) {
+    // Throttle the granted-supers scan to every 900 frames: run
+    // every strategy visit it eats the ops budget playbook jobs
+    // gate on and shifts amazon outcomes (seed1 spent 76820 ->
+    // 57946 with an unthrottled scan, no launches involved).
+    if frame - ld(&SW_CHECK_FRAME) < 900 || frame - ld(&SW_LAST_FRAME) < 900 {
+        return;
+    }
+    st(&SW_CHECK_FRAME, frame);
+    let side = ld(&SIDE).max(0) as usize;
+    let intel = Cell(ld(&INTEL_CELL));
+    let intel_fresh = ld(&INTEL_CELL) != 0 && frame - ld(&INTEL_FRAME) < 12000;
+    let offensive = if intel_fresh {
+        intel
+    } else if ld(&ENEMY_PEAK_FAR_CELL) != 0 {
+        Cell(ld(&ENEMY_PEAK_FAR_CELL))
+    } else {
+        Cell(0)
+    };
+    // Chrono stage 2 first: a pending warp outranks a fresh launch.
+    if frame - ld(&SW_CHRONO_SINCE) < 2700 && offensive.0 != 0 {
+        let warp = TypeRef(ld(&SW_TYPES[side][2]));
+        if !warp.is_none()
+            && me()
+                .order(&Order::launch_super_weapon(warp, offensive))
+                .is_ok()
+        {
+            st(&SW_CHRONO_SINCE, -100000);
+            st(&SW_LAST_FRAME, frame);
+            st(&SW_LAUNCHES, ld(&SW_LAUNCHES) + 1);
+            Line::new()
+                .text("ironmarshal: superweapon chrono warp to ")
+                .num(i64::from(offensive.x()))
+                .text(",")
+                .num(i64::from(offensive.y()))
+                .log();
+            return;
+        }
+    }
+    let mut find = Find::super_weapons().owned_by(me());
+    let mut page = [NO_HANDLE; 16];
+    let Ok((count, _)) = find.page(&mut page, 0) else {
+        return;
+    };
+    for &raw in &page[..count] {
+        let sw = Techno(raw);
+        if get(sw, Prop::Ready).unwrap_or(0) == 0 {
+            continue;
+        }
+        let ty_ref = TypeRef(get(sw, Prop::Type).unwrap_or(0));
+        let slot = (0..2).find(|&i| ld(&SW_TYPES[side][i]) == ty_ref.0);
+        let Some(slot) = slot else { continue };
+        st(&SW_READY_SEEN, ld(&SW_READY_SEEN) + 1);
+        // slot 1 of Soviet/Allied is the support super (iron
+        // curtain / chronosphere); Yuri slot 1 is offensive.
+        let support = slot == 1 && side != 2;
+        let target = if support {
+            if ld(&THREAT_NEAR) < 3 && side == 0 {
+                continue; // iron curtain: hold until threatened
+            }
+            yard_cell
+        } else {
+            if offensive.0 == 0 || distance2(offensive, yard_cell) <= 900 {
+                continue; // no safe offensive target yet
+            }
+            offensive
+        };
+        if me()
+            .order(&Order::launch_super_weapon(ty_ref, target))
+            .is_ok()
+        {
+            st(&SW_LAST_FRAME, frame);
+            st(&SW_LAUNCHES, ld(&SW_LAUNCHES) + 1);
+            if support && side == 1 {
+                st(&SW_CHRONO_SINCE, frame);
+            }
+            Line::new()
+                .text("ironmarshal: superweapon launch slot ")
+                .num(slot as i64)
+                .text(" charge ")
+                .num(get(sw, Prop::ChargePercent).unwrap_or(-1))
+                .text(" target ")
+                .num(i64::from(target.x()))
+                .text(",")
+                .num(i64::from(target.y()))
+                .log();
+            return;
+        }
+    }
 }
 
 fn playbook(yard_cell: Cell, frame: i64, current: Mode) {

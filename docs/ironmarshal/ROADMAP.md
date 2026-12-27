@@ -293,3 +293,13 @@ Release packaging should cover all of them:
   model) -- frontal feint + flank harass + air/para home raid
   simultaneously, sector division, dual-route + harass gates
   open together in team games; superweapon SDK surface.
+- 2026-12-27 superweapon SDK surface: interface already existed
+  host+SDK end to end (find scope 8, Ready/ChargePercent, order
+  kind 19); audit assumption corrected, no engine change, no
+  compat bump. Bot builds super buildings (expert frame>=15000,
+  standard >=33000, lab+ref3) and fires: offensive to fresh
+  intel/far peak >30 cells from yard, Iron Curtain on yard
+  under threat, Chronosphere two-stage warp. Trigger proven
+  amazon hard 90k (Iron Curtain 80206, nuke 84706, no refusal);
+  amazon normal mixed vs baseline, 4v4 Brutal 38255 identical.
+  Next: multi-front special.
