@@ -1974,3 +1974,33 @@ relocation churn + Brutal income remain the measured gap;
 next lever is crisis-relocation frequency/destination quality
 without ops blowout, not production parameters (all ablated
 worse or mixed).
+
+## Crisis relocation quality (2026-12-27)
+
+Diagnosis (Death seed1 4v4 vs Brutal, wasm 5d7ff0cb, all
+defeated 30313): every seat relocated by 14626 and again
+4500-6000 frames later (cap 2 exhausted by ~20k, economy
+churn); air gate hypersensitive (seat3 packed at air 34 vs
+AA 16 with ground defense 115; Roulette all four seats packed
+~9.5k on air 48). Credits piled 12k at death.
+
+Kept (wasm b3d68485): air-crisis gate air_power >= 52 and
+1.5x AA (was 32 / 1.2x); second-relocation cooldown 9000
+frames after arrival unless doomed gate / yard HP < 50.
+Ablations: ground ratio 1.2->1.5 hurt (Death1 33114 vs
+43761 at 1.2, reverted); air 48: Death1 43761 / Death7
+41459 / PowdrKeg 27386 / Roulette 16884; air 64: Roulette
+34025 but Death1 33910 with a seat stopped over ops; air 56:
+Death1 44459 but seat stopped; air 52 kept.
+
+Acceptance (4v4 vs Brutal, all defeated, no win yet):
+Death1 30313 -> 45391, Death7 31507 -> 42588, PowdrKeg1
+24174 -> 26818, Roulette1 18929 -> 34025. amazon
+normal,normal 40000: seed1 20/58043 item-identical to base,
+seed7 11/55785 (base 10/55895), seed13 4/60306 (base
+5/55992). 1v1 amazon hard,hard: base defeated spent 20200,
+kept alive buildings 14 spent 58239. audit zero,
+stopped=no in kept cells; ops_max <= 460155 (Death1, over
+the 450k soft cap, under 500k hard; longer-lived seats).
+Default-off flat120 crossing 84/4/112 final_hash
+cd280674714a981d, ironmarshal_sim=0.
