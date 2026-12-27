@@ -222,3 +222,9 @@ Potomac 窄桥到达 20→**61**、死亡 6→**0**、最终卡死 74→39、换
   Americans AMRADR radar + Allied order/GGI/threshold,
   ops_max 312k-411k -> 175k-350k. See BENCH.md bot-hardening
   section.
+- Crisis survival (2026-12-27): far early-warning rings (ground
+  45 / air 70 cells), farther scored destination, 300-frame escort
+  guard + pursuit intercept, escort scatter unblocks MCV deploy,
+  air-only stop-loss sell, post-move rebuild priority. seed13
+  buildings 0 -> 14 alive; seed1/7/4-bot item-identical; 1v3 hard
+  still loses MCV. See BENCH.md crisis-survival section.

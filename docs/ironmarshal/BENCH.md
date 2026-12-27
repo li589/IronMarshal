@@ -1470,3 +1470,54 @@ Allied seed1 ends with 2 buildings; expansion yards>=2 proven on
 seed1 only in this set (MCVs en route in seed3/5/11/ally7).
 Default-off flat120 crossing: arrived/dead/stuck 84/4/112,
 final_hash cd280674714a981d, ironmarshal_sim=0.
+
+## Crisis survival (2026-12-27)
+
+Trigger was proven in bot-hardening; survival was not (seed13 air
+crisis: MCV arrived 31711, buildings 0 at end; 1v3 hard ground:
+MCV lost, defeated 11797). Fixes, all in the bot adapter:
+
+1. Early warning rings: ground power tracked to 45 cells and air
+   power to 70 (near rings were 30/45), so relocation starts while
+   the MCV still has a head start. seed13 triggered 27016 (was
+   27196) and arrived 28516 (was 31711).
+2. Destination farther/safer: seen ore 35-60 cells from the yard
+   and 45+ from the enemy peak, scored peak-distance first;
+   opposite-peak fallback 40 cells (was 20/24).
+3. Escort follows: guard reissued every 300 frames (was 900),
+   pursuit intercept attack-moves onto the MCV cell when enemies
+   are already on it.
+4. Deploy unblocked: the whole-army escort surrounding the MCV
+   blocked the deploy footprint -- seed13 arrived 28516 and deploy
+   refused for 11000 frames (buildings 1, 9521 credits idle).
+   Escort now scatters to a 12-cell ring before deploying.
+5. Stop-loss sell (air crisis only): economy/production buildings
+   around the doomed yard sold for rebuild funds; AA/defense stay
+   to cover the exit. Ground crisis keeps its buildings -- selling
+   them in 1v3 removed the fire buffer and the house died 54
+   frames after relocating (ablated, reverted to air-only).
+6. Post-move rebuild priority: near-yard counts drive power ->
+   refinery -> AA defense (radar-gated, attempt-throttled; the
+   un-gated version spammed refused AA queues and blocked war
+   factory rebuild) -> barracks -> war factory ahead of the
+   normal order for 12000 frames after arrival.
+
+Acceptance (amazon, computers=2, normal,normal, 40000 ticks,
+wasm sha256 f85572f0...; baseline = bot-hardening):
+
+| cell | result | buildings | spent | units lost | ops_max |
+|---|---|---|---|---|---|
+| seed1 | alive, item-identical | 21 | 57064 | 30 | 271291 |
+| seed7 | alive, item-identical | 21 | 75583 | 56 | 178357 |
+| seed13 | alive, relocated+rebuilt (was buildings 0) | 14 | 66038 | 40 | 328698 |
+| Allied seed13 | defeated 34918 (unchanged) | 0 | 52628 | 68 | 240360 |
+| 1v3 hard seed7 | defeated 11753, MCV lost (was 11797) | 0 | 20764 | 47 | 164862 |
+| 4-bot seed1 20000 | all alive, item-identical | 11/14/10/13 | 34075/38089/37424/33350 | 12/15/19/30 | <=278880 |
+
+All bot_audit zero, stopped=no, ops_max < 400k. Default-off
+flat120 crossing 84/4/112, final_hash cd280674714a981d,
+ironmarshal_sim=0. Honest leftovers: 1v3 hard ground crisis still
+loses the MCV (defense collapses 27 vs 58 before the far ring can
+help); Allied seed13 unchanged; seed13 credits still pile
+(13229) after rebuild -- train-side spend after relocation is
+the next lever.
