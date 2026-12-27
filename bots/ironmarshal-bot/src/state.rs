@@ -1051,7 +1051,7 @@ pub(crate) fn deploy() {
         // stuck at 1 with 9521 credits unspent). Scatter the escort
         // to a 12-cell ring before deploying; AA stays in range of
         // the new yard without standing on it.
-        if tries % 6 == 1 {
+        if tries % 6 == 4 {
             if let Ok(cell) = get(mcv, Prop::Cell).map(Cell) {
                 let mut army = [Techno(NO_HANDLE); 96];
                 let mut len = collect_army(&mut army);
@@ -1083,7 +1083,7 @@ pub(crate) fn deploy() {
                 // to a bad destination). Widen the ring every six
                 // retry moves, up to 42 cells, so the MCV walks
                 // out of ore/cliff/water-edge pockets.
-                let radius = (6 + (tries / 18) * 6).min(42);
+                let radius = (6 + (tries / 9) * 6).min(42);
                 let offsets = [
                     (radius, 0i64),
                     (-radius, 0),
@@ -1100,7 +1100,7 @@ pub(crate) fn deploy() {
                     (i64::from(cell.y()) + dy).clamp(2, 249) as u16,
                 );
                 let _ = me().order(&Order::move_to(&[mcv], dest));
-                st(&DEPLOY_FRAME, frame + radius * 50);
+                st(&DEPLOY_FRAME, frame + radius * 30);
                 Line::new()
                     .text("ironmarshal: deploy retry move tries ")
                     .num(tries)

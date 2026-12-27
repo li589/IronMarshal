@@ -396,3 +396,11 @@ Release packaging should cover all of them:
 - [x] 中文调试日志（阵营/模式/钱/兵力/建造场/转移/展开重试/波次/威胁，每3000帧）。
 - [ ] 后期经济吞吐（credits 仍堆）、多兵种支援臂协调、4v4 赢冷酷。
 - [ ] trainer、诊断叠层、品牌美术、Linux/Android 验证、存档回放与 LAN 双开实测。
+
+- 2026-12-28 defense/playtest round (feature/defense-power):
+  reserve vehicles, expansion anchor, shipyard open-water, bridge
+  repair, harvester intel ore, idle engage, MCV deploy speed, scout
+  extension, no-refinery stall breaker, micro ops gate. Next:
+  recovery/situation utility, wave local-force judgment + interior
+  dive guard, ally aid speed grouping, power late-game variant,
+  water connectivity, intel memory/inference.

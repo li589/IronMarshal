@@ -48,7 +48,7 @@ pub(crate) fn opening(yard_cell: Cell, frame: i64, current: Mode) {
     // --- Scout legs (frame < 9000): midpoint toward nearest start,
     // perpendicular midpoint, then home. Avoid conflict: visible
     // enemies beside a scout send it home early.
-    if OPEN_SCOUT_ON && frame < 9000 && current != Mode::Defend && ld(&OPEN_SCOUT_LEG) < 3 {
+    if OPEN_SCOUT_ON && frame < 18000 && current != Mode::Defend && ld(&OPEN_SCOUT_LEG) < 6 {
         // Assign: produced dog/brute first, one starting infantry.
         let mut cands = [Techno(NO_HANDLE); 8];
         let mut clen = collect(SCOUT_UNIT, &mut cands, 0);
@@ -56,7 +56,7 @@ pub(crate) fn opening(yard_cell: Cell, frame: i64, current: Mode) {
             clen = collect(INFANTRY2, &mut cands, clen);
         }
         clen = collect(INFANTRY, &mut cands, clen);
-        for slot in OPEN_SCOUT[..1].iter() {
+        for slot in OPEN_SCOUT.iter() {
             let cur = ld(slot);
             let alive = cur != 0
                 && get(Techno(cur), Prop::Cell).is_ok()
@@ -105,7 +105,7 @@ pub(crate) fn opening(yard_cell: Cell, frame: i64, current: Mode) {
             }
             let (yx, yy) = (i64::from(yard_cell.x()), i64::from(yard_cell.y()));
             let (sx, sy) = (i64::from(start_cell.x()), i64::from(start_cell.y()));
-            let target = match next_leg {
+            let target = match next_leg % 3 {
                 0 => Cell::at(
                     (yx + (sx - yx) * 55 / 100).clamp(2, 249) as u16,
                     (yy + (sy - yy) * 55 / 100).clamp(2, 249) as u16,

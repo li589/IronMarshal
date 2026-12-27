@@ -21,6 +21,40 @@ pub(crate) fn build(yard_cell: Cell) {
         place(product, yard_cell);
         return;
     }
+    // Disadvantage-loop breaker (amazon seed7: refineries lost,
+    // money 2, a queued building stalls paying forever and blocks
+    // the refinery rebuild -- economy dead for 30000 frames).
+    // Sell a surplus war factory to fund the refinery.
+    if count_standing(REFINERY) == 0
+        && count_standing(YARD) == 1
+        && ld(&THREAT_NEAR) < 6
+        && i64::from(frame()) > 6000
+        && get(house, Prop::Money).unwrap_or(0) < 1000
+        && (count_standing(WAR_FACTORY) >= 2
+            || count_standing(RADAR) >= 1
+            || count_standing(BARRACKS) >= 1
+            || count_standing(POWER) >= 2)
+    {
+        // The stalled queue eats each refund, so keep selling
+        // non-essentials until the refinery can be queued.
+        let slot = if count_standing(WAR_FACTORY) >= 2 {
+            WAR_FACTORY
+        } else if count_standing(RADAR) >= 1 {
+            RADAR
+        } else if count_standing(BARRACKS) >= 1 {
+            BARRACKS
+        } else {
+            POWER
+        };
+        let mut factories = [Techno(NO_HANDLE); 4];
+        let flen = collect(slot, &mut factories, 0);
+        if flen >= 1 && house.order(&Order::sell(&[factories[flen - 1]])).is_ok() {
+            Line::new()
+                .text("ironmarshal: sell surplus war factory to rebuild refinery")
+                .log();
+            return;
+        }
+    }
     // Low power jumps the build order.
     if get(house, Prop::LowPower).unwrap_or(0) != 0
         && count_standing(POWER) < 6
@@ -111,6 +145,49 @@ pub(crate) fn build(yard_cell: Cell) {
             break;
         }
     }
+    // Expansion follow-up anchor: a second yard used to stand
+    // naked -- global counts were satisfied at home, so no power
+    // or defense was queued for it and place() anchored to the
+    // home yard. Queue its own power + 2 defenses.
+    if count_standing(YARD) >= 2 {
+        let mut yards = [Techno(NO_HANDLE); 4];
+        let ylen = collect(YARD, &mut yards, 0);
+        let mut expansion = yard_cell;
+        let mut best_d2 = 0i64;
+        for &yard in &yards[..ylen] {
+            if let Ok(cell) = get(yard, Prop::Cell).map(Cell) {
+                let d2 = distance2(cell, yard_cell);
+                if d2 > best_d2 {
+                    best_d2 = d2;
+                    expansion = cell;
+                }
+            }
+        }
+        if best_d2 > 400 {
+            let money = get(house, Prop::Money).unwrap_or(0);
+            if count_near(POWER, expansion) < 1
+                && get(house, Prop::Factory_Building_Queued).unwrap_or(0) == 0
+                && money >= 600
+                && house.order(&Order::queue_production(ty(POWER))).is_ok()
+            {
+                Line::new()
+                    .text("ironmarshal: expansion anchor power queued")
+                    .log();
+                return;
+            }
+            if count_near(DEFENSE, expansion) < 2
+                && (ld(&SIDE) == 2 || count_standing(RADAR) > 0)
+                && get(house, Prop::Factory_Defense_Queued).unwrap_or(0) == 0
+                && money >= 1000
+                && house.order(&Order::queue_production(ty(DEFENSE))).is_ok()
+            {
+                Line::new()
+                    .text("ironmarshal: expansion anchor defense queued")
+                    .log();
+                return;
+            }
+        }
+    }
     // Playtest navy: waterside maps get a shipyard after radar.
     // Water = seen cells passable to float movement near the yard.
     if tier().playbook
@@ -128,9 +205,30 @@ pub(crate) fn build(yard_cell: Cell) {
                 .near(yard_cell, 28 * 256)
                 .seen_by(me())
                 .where_prop(Prop::Passable_Float, Op::Eq, 1);
+            // Connectivity proxy (Logan: shipyard inside a bridge
+            // pocket, ships could not leave): a trapped pond has
+            // few float cells and none far away. Require many
+            // float cells including a far ring, i.e. open water
+            // the fleet can actually sail out into.
             let mut page = [NO_HANDLE; 32];
-            let water = find.page(&mut page, 0).map_or(0, |(c, _)| c as i64);
-            st(&WATER_NEAR, water);
+            let mut after = 0;
+            let (mut water, mut far) = (0i64, 0i64);
+            for _ in 0..4 {
+                let Ok((count, next)) = find.page(&mut page, after) else {
+                    break;
+                };
+                for &raw in &page[..count] {
+                    water += 1;
+                    if distance2(Cell(raw), yard_cell) > 400 {
+                        far += 1;
+                    }
+                }
+                if next == 0 {
+                    break;
+                }
+                after = next;
+            }
+            st(&WATER_NEAR, if water >= 24 && far >= 8 { water } else { 0 });
         }
         if ld(&WATER_NEAR) >= 8 {
             if house.order(&Order::queue_production(ty(SHIPYARD))).is_ok() {
@@ -394,6 +492,32 @@ pub(crate) fn place(building: TypeRef, yard_cell: Cell) {
     };
     let anchor = if building.0 == ty(REFINERY).0 {
         nearest_ore(refinery_anchor_yard).unwrap_or(refinery_anchor_yard)
+    } else if (building.0 == ty(DEFENSE).0
+        || building.0 == ty(AA_DEFENSE).0
+        || building.0 == ty(POWER).0)
+        && count_standing(YARD) >= 2
+    {
+        let slot = if building.0 == ty(POWER).0 {
+            POWER
+        } else if building.0 == ty(AA_DEFENSE).0 {
+            AA_DEFENSE
+        } else {
+            DEFENSE
+        };
+        let mut yards = [Techno(NO_HANDLE); 4];
+        let ylen = collect(YARD, &mut yards, 0);
+        let mut best_yard = yard_cell;
+        let mut best_near = i64::MAX;
+        for &yard in &yards[..ylen] {
+            if let Ok(cell) = get(yard, Prop::Cell).map(Cell) {
+                let near = count_near(slot, cell);
+                if near < best_near {
+                    best_near = near;
+                    best_yard = cell;
+                }
+            }
+        }
+        best_yard
     } else {
         yard_cell
     };
@@ -532,7 +656,19 @@ pub(crate) fn nearest_ore_radius(from: Cell, radius: i32) -> Option<Cell> {
         };
         for &raw in &page[..count] {
             let cell = Cell(raw);
-            let utility = decision::expansion_utility(1, distance2(cell, from), 0);
+            let mut utility = decision::expansion_utility(1, distance2(cell, from), 0);
+            // Never send harvesters to ore by the remembered enemy
+            // base / enemy peak (Logan: miner digging at the enemy
+            // base). Intel memory, not just current visibility.
+            if ld(&INTEL_CELL) != 0 && distance2(cell, Cell(ld(&INTEL_CELL))) <= 900 {
+                utility -= 100_000;
+            }
+            if ld(&ENEMY_PEAK_CELL) != 0
+                && i64::from(frame()) - ld(&INTEL_FRAME) < 9000
+                && distance2(cell, Cell(ld(&ENEMY_PEAK_CELL))) <= 625
+            {
+                utility -= 50_000;
+            }
             if utility > best_utility {
                 best_utility = utility;
                 best = Some(cell);
@@ -966,10 +1102,14 @@ pub(crate) fn bridge_doctrine(yard_cell: Cell, frame: i64, current: Mode) {
         }
     }
     // Repair: engineer captures a visible neutral building (bridge
-    // hut) -- only when not losing and lockout expired.
-    if frame - ld(&BRIDGE_REPAIR_FRAME) < 2700
-        || !decision::repair_bridge_wanted(current == Mode::Defend, frame - ld(&BRIDGE_BLOW_FRAME))
-    {
+    // hut). Logan: repair was too timid -- when no enemy is on the
+    // deck and the near threat is small, repairing is low-risk
+    // even in Defend mode; only a real rush or a just-blown bridge
+    // with enemies still crossing blocks it.
+    let repair_risky = enemy_deck >= 3
+        || (current == Mode::Defend && ld(&THREAT_NEAR) >= 6)
+        || frame - ld(&BRIDGE_BLOW_FRAME) < 1800;
+    if frame - ld(&BRIDGE_REPAIR_FRAME) < 1350 || repair_risky {
         return;
     }
     let engineer = owned(me(), ty(ENGINEER));
@@ -982,11 +1122,15 @@ pub(crate) fn bridge_doctrine(yard_cell: Cell, frame: i64, current: Mode) {
         .where_prop(Prop::Relation, Op::Eq, Relation::Neutral as i64)
         .where_prop(Prop::Category, Op::Eq, Category::Building as i64);
     let mut page = [NO_HANDLE; 16];
-    if let Ok((count, _)) = find.page(&mut page, 0) {
+    let mut after = 0;
+    for _ in 0..4 {
+        let Ok((count, next)) = find.page(&mut page, after) else {
+            break;
+        };
         for &raw in &page[..count] {
             let hut = Techno(raw);
             if let Ok(cell) = get(hut, Prop::Cell).map(Cell) {
-                if distance2(cell, yard_cell) <= 1600
+                if distance2(cell, yard_cell) <= 3600
                     && me()
                         .order(&Order::capture_building(&[engineer], hut))
                         .is_ok()
@@ -1001,6 +1145,10 @@ pub(crate) fn bridge_doctrine(yard_cell: Cell, frame: i64, current: Mode) {
                 }
             }
         }
+        if next == 0 {
+            break;
+        }
+        after = next;
     }
 }
 

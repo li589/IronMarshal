@@ -2167,3 +2167,40 @@ ironmarshal_sim=0. cargo check wasm32 passed.
 - 中文调试日志：状态行每 3000 帧输出中文（阵营/模式/钱/兵力/建造场/转移次数/展开重试/波次），节流不刷屏，ops 仅复用已有计数。
 
 恢复收口复验（2026-12-28，提交 d9d8bbed22 已推，wasm sha256 1cf91bca）：amazon seed1 watchers=1 normal,normal 40000 存活 buildings=19 spent=59825 audit全零 ops_max=278436；4v4 Death seed1 watchers=1 全灭 46451（基线45960）audit全零 ops_max=373771；flat120 crossing 默认关 arrived84 dead4 final_stuck112 final_hash=cd280674714a981d ironmarshal_sim=0。实际保留=fix8（缓冲96+32分批、idle集结、队列随重工、建造场上限、展开等待/散开、中文日志）；电力余量/reserve均匀/援军集结/分基地锚点全包变差未保留，记遗留。
+
+## Defense/power/aid + playtest round 2026-12-28 (feature/defense-power)
+
+Diagnosis: wave reserve was the collect-order tail (infantry), every
+tank was sent; expansion yard got no power/defense (global counts +
+home anchor); shipyard water check counted 8 float cells (bridge
+pocket trapped the fleet); bridge repair blocked by Defend mode,
+4500 lockout, 40-cell radius, one 16-object page; harvesters sent
+to ore by the remembered enemy base; idle regroup every 900 frames;
+MCV deploy scatter delayed first attempts; scout stopped at 9000
+frames / 3 legs / 1 unit; amazon seed7 refineries lost, money 2, a
+queued building stalled paying and blocked the refinery rebuild for
+30000 frames (disadvantage loop).
+
+Kept: reserve partition (vehicles stay home), expansion anchor
+power+2 defenses placed at neediest yard, shipyard open-water proxy
+(>=24 float cells, >=8 beyond 20 cells), bridge repair low-risk
+gate (enemy deck <3, threat <6, blow lockout 1800, radius 60, 4
+pages), harvester ore enemy-intel penalty, idle engage cadence 300
+(rally still 900) radius 45, MCV deploy scatter later + faster ring
+escalation, scout 18000 frames / 6 legs / 2 units, sell
+non-essentials to break the no-refinery money stall, micro ops gate
+(budget_left <= 350k skips micro; a seat stopped at 24031 on ops
+before this).
+
+Ablated and reverted (Death1): defense-aware power margin +
+dispersion (37685 alone), early home response (39124 alone), ally
+aid staging rally (arrived 0/N, 35196), proximity aid selection
+(37545), full package (42098). Reserve alone 44014/38121 vs
+baseline 46451/34874.
+
+Acceptance (wasm 3185b883): Death1 4v4 vs brutal 49037 (baseline
+46451), Death7 28462 (baseline 34874, worse, recorded), amazon
+seed1 28 buildings spent 82124, seed7 25/78423 (was 7/20998 stall),
+seed13 19/75799, all survive 40000; audit zero, stopped=no,
+ops_max <= 433095; flat120 default-off 84/4/112 final_hash
+cd280674714a981d ironmarshal_sim=0. 4v4 vs brutal still not won.

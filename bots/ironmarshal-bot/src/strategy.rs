@@ -40,7 +40,7 @@ pub(crate) fn strategy(yard_cell: Cell) {
         expansion_move(yard_cell, frame);
     }
     sell_blocker(frame);
-    if frame > 6000 && frame % 900 < 45 && budget_left() > 400_000 {
+    if frame > 6000 && frame % 300 < 45 && budget_left() > 400_000 {
         idle_regroup(yard_cell, frame);
     }
     if budget_left() > 300_000 {
@@ -56,7 +56,7 @@ pub(crate) fn strategy(yard_cell: Cell) {
     // (long-lived 4v4 seats, Death1 ops_max 460155) skip this
     // visit's rotation instead of stacking toward the hard cap.
     // Squad exit checks run again next strategy visit.
-    if budget_left() > 280_000 {
+    if budget_left() > 350_000 {
         playbook(yard_cell, frame, next);
     }
     if next != mode() {
@@ -313,7 +313,7 @@ pub(crate) fn strategy(yard_cell: Cell) {
             // must not veto the recall while a wave is out.
             if threat >= 8 || ld(&ENEMY_POWER_NEAR) >= 64 {
                 defend(yard_cell);
-            } else if !micro(yard_cell, frame, next) {
+            } else if budget_left() <= 350_000 || !micro(yard_cell, frame, next) {
                 defend(yard_cell);
             }
         }
@@ -493,7 +493,7 @@ pub(crate) fn collect_army(army: &mut [Techno; 96]) -> usize {
     let mut len = collect(INFANTRY2, army, len);
     // Opening scouts stay on their fog-probe legs instead of being
     // recalled by defend/wave orders (frame < 9000 only).
-    if i64::from(frame()) < 9000 || ld(&OPEN_CRATE_UNIT) != 0 {
+    if i64::from(frame()) < 18000 || ld(&OPEN_CRATE_UNIT) != 0 {
         let mut write = 0;
         for read in 0..len {
             if !is_open_scout(army[read]) && army[read].0 != ld(&OPEN_CRATE_UNIT) {
@@ -565,13 +565,13 @@ pub(crate) fn idle_regroup(yard_cell: Cell, frame: i64) {
         let Ok(cell) = get(unit, Prop::Cell).map(Cell) else {
             continue;
         };
-        if distance2(cell, yard_cell) > 1225 {
+        if distance2(cell, yard_cell) > 2025 {
             continue; // front-line idle is the wave's business
         }
         if get(unit, Prop::NearbyEnemyCount).unwrap_or(0) > 0 {
             let _ = me().order(&Order::attack_move(&[unit], cell));
             engaged += 1;
-        } else if distance2(cell, rally) > 225 {
+        } else if frame % 900 < 45 && distance2(cell, rally) > 225 {
             let _ = me().order(&Order::attack_move(&[unit], rally));
             moved += 1;
         }
@@ -641,9 +641,28 @@ pub(crate) fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
             wave_len += 1;
         }
     }
-    let (army, len) = (wave, wave_len);
+    let (mut army, len) = (wave, wave_len);
     if (len as i64) < threshold {
         return;
+    }
+    // Reserve composition: collect_army returns vehicles first and
+    // infantry last, so the old tail reserve kept infantry home
+    // and sent every tank (Logan: no tanks defending). Partition
+    // infantry to the front so the tail reserve is vehicles.
+    {
+        let mut ordered = [Techno(NO_HANDLE); 96];
+        let mut olen = 0usize;
+        for pass in 0..2 {
+            for &unit in &army[..len] {
+                let t = get(unit, Prop::Type).unwrap_or(0);
+                let infantry = t == ty(INFANTRY).0 || t == ty(INFANTRY2).0;
+                if (pass == 0) == infantry {
+                    ordered[olen] = unit;
+                    olen += 1;
+                }
+            }
+        }
+        army = ordered;
     }
     let reserve = tier().reserve_count(Mode::Attack, len as i64) as usize;
     let send = len - reserve.min(len);
