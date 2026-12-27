@@ -344,3 +344,5 @@ Release packaging should cover all of them:
   recorded in BENCH). amazon/1v1 Brutal item-identical,
   audit zero. Next: crisis relocation churn/destination
   quality within ops budget.
+
+- Crisis relocation quality (2026-12-27): air gate 52/1.5x AA + 9000-frame second-relocation cooldown; 4v4 Brutal survival Death1 45391 / Death7 42588 / PowdrKeg 26818 / Roulette 34025, still no 4v4 win; ops_max 460155 soft-cap overage noted.

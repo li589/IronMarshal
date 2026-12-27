@@ -4757,6 +4757,19 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
             .num(ld(&ENEMY_HOUSES_NEAR))
             .log();
     }
+    // Relocation-quality cooldown: a second pack-up within 9000
+    // frames of arriving at the new site churns the economy
+    // before it recovers (4v4 Death1: every seat re-relocated
+    // 4500-6000 frames after the first, cap exhausted by ~20k).
+    // A truly doomed yard (doomed gate / yard under half HP)
+    // still escapes immediately.
+    if ld(&RELOCATIONS) >= 1
+        && frame - ld(&RELOCATE_ARRIVED_FRAME) < 9000
+        && !doomed
+        && yard_hp >= 50
+    {
+        return false;
+    }
     if !relocate || dest.is_none() || ld(&RELOCATIONS) >= 2 {
         return false;
     }
