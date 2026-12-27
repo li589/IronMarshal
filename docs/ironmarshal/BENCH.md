@@ -2091,3 +2091,41 @@ captured 2056, Carville/Death captures 1-2 per seat.
 (seat1 near 500k hard cap -- watch). Default-off flat120
 crossing 84/4/112 final_hash cd280674714a981d,
 ironmarshal_sim=0. No 4v4 win yet.
+
+## Ops throttle + seed1 money pile (2026-12-27)
+
+Baseline reproduced exactly (wasm 206dadb8): amazon
+normal,normal no watchers seed1 alive 14/57840 credits 7149,
+seed7 23/80405, seed13 20/64862; 4v4 Death1 vs Brutal
+(watchers 1, bot normal x4 / Brutal hard x4) all defeated
+45960, ops_max 489388 seat1, audit zero.
+
+Diagnosis seed1 money: late relocation churn (relocate at
+30871, arrived 35386), army 9 / money 9471 at 36015,
+crisis-rebuild queue attempts alternate war-factory/AA
+every build visit (same-slot throttle never fires,
+Factory_*_Queued reads 0 in production), normal build
+starved behind rebuild. Spend rate is production-bound;
+credits pile is an end-state, not a queue-depth problem.
+
+Ablations (all worse, reverted): rich parallel defense +
+deep vehicle queue + neutral-scan 450 cadence + ally budget
+gate: 4v4 29838-31209; money-only 42382; rebuild global
+450 throttle alone 43054, seed1 credits 7699; late rich
+defense (frame>30000, money>=8000) never fired behind
+crisis rebuild, moved ahead: seed1 buildings 13 credits
+8376; playbook rotation 3->6: seed1 23/71173 credits 4
+but seed7 defeated, 4v4 36598 ops_max 475298; playbook
+budget gate 300k/340k: 4v4 39956 ops_max 401980.
+
+Kept: budget gates only -- bridge/congestion/naval and
+superweapon 250k->300k remaining, playbook 200k->280k.
+Acceptance (wasm fdad122c): amazon seed1/7/13 item-
+identical to baseline (14/57840 credits 7149, 23/80405,
+20/64862), 4v4 Death1 45960 item-identical survival,
+ops_max 489388 -> 471593 (still over 450k soft cap,
+under 500k hard; gate 300k crosses the cliff to 39956),
+audit zero, stopped=no. Money pile not fixed: every
+spend-side change ablated worse on 4v4 or seed1; root is
+relocation churn + production-bound spend, next lever is
+relocation frequency, not queues.

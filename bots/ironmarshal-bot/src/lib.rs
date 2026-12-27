@@ -3339,12 +3339,12 @@ fn strategy(yard_cell: Cell) {
         expansion_move(yard_cell, frame);
     }
     sell_blocker(frame);
-    if budget_left() > 250_000 {
+    if budget_left() > 300_000 {
         bridge_doctrine(yard_cell, frame, next);
         congestion_adjust(yard_cell, frame, next);
         naval_sortie(frame);
     }
-    if tier().playbook && budget_left() > 250_000 {
+    if tier().playbook && budget_left() > 300_000 {
         superweapon(yard_cell, frame);
     }
     // Ops throttle: playbook scans are the last big spender in
@@ -3352,7 +3352,7 @@ fn strategy(yard_cell: Cell) {
     // (long-lived 4v4 seats, Death1 ops_max 460155) skip this
     // visit's rotation instead of stacking toward the hard cap.
     // Squad exit checks run again next strategy visit.
-    if budget_left() > 200_000 {
+    if budget_left() > 280_000 {
         playbook(yard_cell, frame, next);
     }
     if next != mode() {
