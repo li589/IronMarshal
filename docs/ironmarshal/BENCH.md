@@ -1581,3 +1581,52 @@ ironmarshal_sim=0. Honest leftovers: 1v3 hard still loses (MCV
 repack under fire is the blocker, trigger now early); seed13
 credits 6805 still highish; 4-bot seat5 ground crisis also hit
 MCV-missing abort (house survived on remaining buildings).
+
+## Repack fix (2026-12-27)
+
+Root cause, three layers, all probed:
+
+1. **Sell is not pack-up.** The bot packed its yard with
+   `Order::sell` (SellBuilding). A bare sell of a construction
+   yard is the player's sell cursor: refund + crew, no MCV
+   (`qualifying_undeploy` needs an ArchiveTarget or the explicit
+   undeploy route; engine test
+   `a_modules_cell_click_undeploy_packs_up_a_claimed_yard`).
+   Logan saw exactly this live: the yard was simply sold. The
+   seed13 "relocation" MCV was the expansion MCV, not a repack.
+   Fix: `Order::new(Command::UndeployBuilding, ...)` (SDK has the
+   command kind, no constructor), which takes the
+   delegated-redeploy route and converts. Refusal (MCVRedeploy
+   off) or a yard still standing 1800 frames after the order
+   aborts the relocation instead of freezing every job.
+2. **Pack-delay jobs recalled the army onto the footprint.**
+   During the 450-frame scatter delay train/build/strategy kept
+   running and strategy defended the yard (own_near 8 at pack
+   time). Fix: during the delay, re-scatter footprint blockers
+   every 90 frames, defend from an 8-cell ring, skip jobs.
+3. **Escort guard blocked the MCV exit.** Engine probe proved
+   the MCV unlimboes (SMCV at yard+1,+1, hp 100, qualifying
+   true); bot probe showed it alive but never moving, then
+   dead: the whole army guarding the MCV clustered on its cell.
+   Fix: escort attack-moves to the destination ahead of the MCV;
+   pursuit intercept unchanged. Ablated: 150-frame pack delay
+   (own_near 12, MCV died), guard-the-yard (own_near 9),
+   40-cell convergence trigger (no earlier trigger).
+
+Acceptance (amazon, wasm sha256 f99652fe...; baseline =
+bot-hardening 2):
+
+| cell | result | buildings | spent | units lost | ops_max |
+|---|---|---|---|---|---|
+| 1v3 hard seed7, teams 1,2,2,2, 20000 | **alive** (was defeated 11882), 2 relocations arrived | 8 | 26447 | 26 | 172007 |
+| seed1 | alive, item-identical | 21 | 57064 | 30 | 278813 |
+| seed7 | alive, item-identical | 21 | 75583 | 56 | 178819 |
+| seed13 | alive, relocated+rebuilt | 13 | 70323 | 43 | 308474 |
+| Allied seed13 | alive, item-identical | 24 | 86370 | 15 | 287158 |
+| 4-bot seed1 20000 | all alive; seat5 relocation arrived | 13/14/10/11 | 34075/38093/37185/31501 | 10/15/29/30 | <=288958 |
+
+All bot_audit zero, stopped=no, ops_max < 400k. No engine
+change (probes reverted); default-off flat120 hash unchanged
+(see below). Honest leftovers: 1v3 second relocation redeploys
+near the old site and buildings stay low (8); seed13 buildings
+13 vs 14 baseline.
