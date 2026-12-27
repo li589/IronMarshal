@@ -394,16 +394,27 @@ pub fn pick_vehicle(
     // Support arm (V3 / Mirage / Magnetron): ~1 per 6 main-line
     // vehicles once radar stands, so sieges and mind-control screens
     // are not answered by main tanks alone.
-    if money >= 1200 && own_main >= 8 && own_support * 6 < own_main {
+    // Allied Mirage screen denser (1 per 4): Grizzly loses the open
+    // trade to Rhino, Mirage/GGI/Prism are the equalizers.
+    let support_div = if side == 1 { 4 } else { 6 };
+    if money >= 1200 && own_main >= 8 && own_support * support_div < own_main {
         return VehiclePick::Support;
     }
     // Allied advanced (Prism) is fragile and dear: 1 per 3 main
-    // instead of 1 per 2, money stays in Grizzly mass.
+    // instead of 1 per 2, money stays in Grizzly mass. But the
+    // 2000 money gate meant Prism never queued at all (ally seed13:
+    // money pinned under 1100, veh2 0 all match after the lab) --
+    // Allied gate is 700 so the lab actually changes the army.
     let adv_div = if side == 1 { 3 } else { 2 };
-    if lab && money >= tier.advanced_money_gate && own_advanced * adv_div < own_main.max(4) {
+    let adv_gate = if side == 1 {
+        700
+    } else {
+        tier.advanced_money_gate
+    };
+    if lab && money >= adv_gate && own_advanced * adv_div < own_main.max(4) {
         return VehiclePick::Advanced;
     }
-    if enemy_vehicles >= 8 && lab && money >= tier.advanced_money_gate && own_advanced < own_main {
+    if enemy_vehicles >= 8 && lab && money >= adv_gate && own_advanced < own_main {
         return VehiclePick::Advanced;
     }
     VehiclePick::Main
@@ -574,16 +585,29 @@ pub fn crisis_relocate(
     safe_destination: bool,
     frame: i64,
     already_relocated: i64,
+    overwhelmed_home: bool,
+    doomed_convergence: bool,
 ) -> bool {
     frame > 4500
         && already_relocated < 2
         && safe_destination
         && enemy_power_near >= 32
-        && enemy_power_near * 5 > own_defense_power * 6
+        // Three-plus enemy houses already on the yard is a doomed
+        // convergence whatever the current ratio reads (1v3 hard
+        // frame 9015: enemy 34 vs defense 59, three houses, peak
+        // 8 cells out -- defense collapsed to 21 within 1200
+        // frames and the repack cell was occupied by then).
+        && (doomed_convergence || enemy_power_near * 5 > own_defense_power * 6)
         // No reserve en route (reserve_eta == 0, whole army home but
         // overwhelmed) must not veto relocation; a 2x overmatch
-        // relocates regardless of ETA arithmetic.
-        && (enemy_eta < reserve_eta || enemy_power_near > own_defense_power * 2)
+        // relocates regardless of ETA arithmetic. Army home and
+        // 1.5x overwhelmed relocates while the escort is intact
+        // (1v3 hard: waiting for 2x meant triggering at defense 27
+        // with the enemy already on the yard, MCV caught leaving).
+        && (doomed_convergence
+            || enemy_eta < reserve_eta
+            || enemy_power_near > own_defense_power * 2
+            || (overwhelmed_home && enemy_power_near * 2 > own_defense_power * 3))
         && expected_loss > relocate_cost
 }
 

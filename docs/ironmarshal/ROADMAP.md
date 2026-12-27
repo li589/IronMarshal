@@ -228,3 +228,12 @@ Potomac 窄桥到达 20→**61**、死亡 6→**0**、最终卡死 74→39、换
   air-only stop-loss sell, post-move rebuild priority. seed13
   buildings 0 -> 14 alive; seed1/7/4-bot item-identical; 1v3 hard
   still loses MCV. See BENCH.md crisis-survival section.
+- Bot hardening 2 (2026-12-27): Allied advanced-vehicle money
+  gate 2000 -> 700 + Mirage 1:4 (seed13 defeat -> alive buildings
+  24, seed1 buildings 2 -> 17); rich-spend drains post-rebuild
+  credit pile (13229 -> 6805); cost-based defense power,
+  enemy-house convergence + doomed-convergence trigger, two-phase
+  pack-up, crisis-insurance MCV (1v3 trigger 10606 -> 8866 but
+  MCV still never unlimboes under fire, defeated 11882);
+  invalid -1 type-ref guard stops bot-stop. See BENCH.md
+  bot-hardening-2 section.

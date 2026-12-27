@@ -243,6 +243,11 @@ static ENEMY_AIR_FAR: AtomicI64 = AtomicI64::new(0);
 static ENEMY_PEAK_FAR_CELL: AtomicI64 = AtomicI64::new(0);
 static RELOCATE_ARRIVED_FRAME: AtomicI64 = AtomicI64::new(-100000);
 static CRISIS_SOLD: AtomicI64 = AtomicI64::new(0);
+/// Distinct enemy houses with combat units within 45 cells
+/// (bot-hardening2: multi-house convergence is the 1v3 signature
+/// that separates a doomed yard from one staging army).
+static ENEMY_HOUSES_NEAR: AtomicI64 = AtomicI64::new(0);
+static RELOCATE_YARD_SOLD: AtomicI64 = AtomicI64::new(0);
 static REBUILD_SLOT: AtomicI64 = AtomicI64::new(-1);
 static REBUILD_FRAME: AtomicI64 = AtomicI64::new(-100000);
 
@@ -415,7 +420,9 @@ const BUILD_ORDER: [(usize, i64); 19] = [
     (LAB, 1),
     // Service depot unlocks MCV production (MCV prerequisite is
     // war factory + depot, not the lab): without it expansion
-    // MCV queue orders are refused forever.
+    // MCV queue orders are refused forever. Moving it before
+    // radar ablated bot-hardening2 (1v3 spent 20764 -> 13322,
+    // infantry-heavy army, insurance MCV still never queued).
     (DEPOT, 1),
     (DEFENSE, 2),
     (REFINERY, 3),
@@ -731,6 +738,17 @@ fn tick() {
     let Ok(yard_cell) = get(yard, Prop::Cell).map(Cell) else {
         return;
     };
+    // Crisis two-phase pack, phase 2: escort scattered 450 frames
+    // ago, now sell the yard so the MCV unlimbo cell is clear.
+    if ld(&RELOCATE_CELL) != 0 && i64::from(frame()) - ld(&RELOCATE_SINCE) >= 450 {
+        // Sell once: re-issuing every tick restarts the selling
+        // mission and the MCV never unlimboes.
+        if ld(&RELOCATE_YARD_SOLD) == 0 {
+            st(&RELOCATE_YARD_SOLD, 1);
+            let _ = house.order(&Order::sell(&[yard]));
+        }
+        return;
+    }
     let visit = ld(&VISITS);
     st(&VISITS, visit + 1);
     // Train every visit so production queues never idle between jobs;
@@ -2018,7 +2036,23 @@ fn train() {
             mode() == Mode::Defend,
             count_standing(DEPOT) > 0 || (ld(&SIDE) == 2 && count_standing(LAB) > 0),
         );
-    let queue_cap = if saving { 2 } else { tier().queue_cap };
+    // Money-pile spend (seed13 post-relocation: 13229 credits idle
+    // with army 45 -- sell-returned infantry inflated the army past
+    // the hoard cap, so may_train_combat stopped all vehicle
+    // production while the vehicle core was 5 tanks). Rich houses
+    // keep queueing armor until the vehicle core is real again.
+    let vehicle_core = count_standing(VEHICLE)
+        + count_standing(VEHICLE2)
+        + count_standing(ANTI_AIR)
+        + count_standing(SUPPORT);
+    let rich_spend = money >= 6000 && vehicle_core < 20;
+    let queue_cap = if saving {
+        2
+    } else if money >= 8000 {
+        tier().queue_cap + 3
+    } else {
+        tier().queue_cap
+    };
     // Barracks: infantry to the composition cap, queue kept deep so the
     // barracks never idles while money lasts.
     if count_standing(BARRACKS) > 0 {
@@ -2029,6 +2063,10 @@ fn train() {
         // one cap (cap + 2). The old split let inf 11-14 + inf2
         // 5-9 inflate the army count, launch infantry waves and
         // drain tank money; AA/AT infantry target is 4.
+        // Allied GGI cap/target raise ablated bot-hardening2: army
+        // count inflated, wave launched early and died, yard fell
+        // to the counterattack (ally7 defeated 30992, ally1
+        // buildings 0). Shared cap stays.
         let cap = tier().infantry_cap(ld(&ENEMY_INF), ld(&ENEMY_VEH)) + 2;
         let mut infantry = count_standing(INFANTRY);
         let mut infantry2 = count_standing(INFANTRY2);
@@ -2124,18 +2162,32 @@ fn train() {
             }
             // Playtest: expand like VERA AI -- a second MCV takes a
             // remote ore field once economy+army can afford it.
-            let expand = tier().playbook
-                && i64::from(frame()) - ld(&EXPAND_QUEUED_FRAME) >= 2700
-                && decision::expansion_mcv_wanted(
-                    i64::from(frame()),
-                    money,
-                    refineries,
-                    army,
-                    count_standing(YARD),
-                    count_standing(MCV),
-                    mode() == Mode::Defend,
-                    count_standing(DEPOT) > 0 || (ld(&SIDE) == 2 && count_standing(LAB) > 0),
-                );
+            // Crisis insurance: two-plus enemy houses converging
+            // queue an escape MCV early; expansion_move drives it
+            // to remote ore and deploys a second yard, so losing
+            // the main yard (or its repack failing) is not death.
+            let insurance = tier().playbook
+                && ld(&ENEMY_HOUSES_NEAR) >= 2
+                && i64::from(frame()) > 6000
+                && money >= 1500
+                && refineries >= 1
+                && army >= 12
+                && count_standing(YARD) < 2
+                && count_standing(MCV) == 0
+                && count_standing(DEPOT) > 0;
+            let expand = insurance
+                || tier().playbook
+                    && i64::from(frame()) - ld(&EXPAND_QUEUED_FRAME) >= 2700
+                    && decision::expansion_mcv_wanted(
+                        i64::from(frame()),
+                        money,
+                        refineries,
+                        army,
+                        count_standing(YARD),
+                        count_standing(MCV),
+                        mode() == Mode::Defend,
+                        count_standing(DEPOT) > 0 || (ld(&SIDE) == 2 && count_standing(LAB) > 0),
+                    );
             let slot = if expand {
                 st(&EXPAND_QUEUED_FRAME, i64::from(frame()));
                 Line::new().text("ironmarshal: expansion mcv queued").log();
@@ -2145,7 +2197,7 @@ fn train() {
                 // harvesters+vqueued<want test starved harvesters
                 // whenever combat filled the queue.
                 HARVESTER
-            } else if tier().may_train_combat(army + vqueued) {
+            } else if tier().may_train_combat(army + vqueued) || rich_spend {
                 // Playtest: AA was barely built. Remember enemy air
                 // for a long window and keep a standing AA floor
                 // once radar/airforce stands, not only reactively.
@@ -2480,6 +2532,8 @@ fn scan_enemy_composition(yard_cell: Cell) {
     let (mut power_far, mut air_power_far, mut air_far) = (0i64, 0i64, 0i64);
     let (mut peak_far_cell, mut peak_far_power) = (0i64, 0i64);
     let mut threat = 0i64;
+    let mut enemy_owners = [0i64; 8];
+    let mut enemy_owner_count = 0usize;
     let intel = Cell(ld(&INTEL_CELL));
     for _ in 0..4 {
         let Ok((count, next)) = find.page(&mut page, after) else {
@@ -2513,7 +2567,11 @@ fn scan_enemy_composition(yard_cell: Cell) {
                 || category == Category::Vehicle as i64
                 || category == Category::Aircraft as i64
             {
-                let cost = get(Techno(unit_type), Prop::Cost).unwrap_or(700);
+                let cost = if unit_type > 0 {
+                    get(Techno(unit_type), Prop::Cost).unwrap_or(700)
+                } else {
+                    700
+                };
                 let hp = get(unit, Prop::HealthPercent).unwrap_or(100);
                 let power = decision::unit_power(cost, hp, 100);
                 power_total += power;
@@ -2522,17 +2580,26 @@ fn scan_enemy_composition(yard_cell: Cell) {
                         air_power_near += power;
                         air_near += 1;
                     }
-                    // Crisis-survival early warning: air groups are
-                    // tracked out to 70 cells and ground power to 45,
-                    // so relocation starts while the MCV still has a
-                    // head start (seed13: Kirovs seen at 45 cells left
-                    // no time to pack, travel and redeploy).
+                    // Crisis early warning: air groups tracked to 70
+                    // cells, ground power to 45. Ground at 70 ablated
+                    // bot-hardening2: staging armies counted as a
+                    // crisis and seed1/13/ally1/7 relocated into
+                    // death (MCV lost, buildings 5/0/0).
                     if category == Category::Aircraft as i64 && distance2(cell, yard_cell) <= 4900 {
                         air_power_far += power;
                         air_far += 1;
                     }
                     if distance2(cell, yard_cell) <= 2025 {
                         power_far += power;
+                        if let Ok(owner) = get(unit, Prop::Owner) {
+                            if owner > 0
+                                && !enemy_owners[..enemy_owner_count].contains(&owner)
+                                && enemy_owner_count < enemy_owners.len()
+                            {
+                                enemy_owners[enemy_owner_count] = owner;
+                                enemy_owner_count += 1;
+                            }
+                        }
                         if power > peak_far_power {
                             peak_far_power = power;
                             peak_far_cell = cell.0;
@@ -2566,6 +2633,7 @@ fn scan_enemy_composition(yard_cell: Cell) {
         after = next;
     }
     st(&THREAT_NEAR, threat);
+    st(&ENEMY_HOUSES_NEAR, enemy_owner_count as i64);
     st(&ENEMY_POWER_NEAR, power_near);
     st(&ENEMY_AIR_POWER_NEAR, air_power_near);
     st(&ENEMY_AIR_NEAR, air_near);
@@ -3631,6 +3699,11 @@ fn count_near(slot: usize, cell: Cell) -> i64 {
 /// M5d crisis evaluation: influence-map threat vs local defense.
 /// Returns true when relocation was ordered (strategy stops here).
 fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
+    if ld(&RELOCATE_CELL) != 0 {
+        // Already relocating (two-phase pack delay): do not
+        // re-trigger, reset the destination, or scatter again.
+        return true;
+    }
     st(&CRISIS_EVALS, ld(&CRISIS_EVALS) + 1);
     // Engine bottleneck read (read-only named props; -1 = absent).
     if let Ok(prop) = Prop::named("IronMarshalContested") {
@@ -3682,7 +3755,20 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
         if let Ok(cell) = get(unit, Prop::Cell).map(Cell) {
             let d2 = distance2(cell, yard_cell);
             if d2 <= 900 {
-                defense_power += decision::unit_power(900, 100, 100);
+                // Cost-based like the enemy scan: the old flat
+                // 9/unit counted 11 conscripts as a tank company
+                // (1v3 hard: defense read 153 vs enemy 34 at frame
+                // 9015, then collapsed to 27 by the 10606 trigger).
+                let unit_type = get(unit, Prop::Type).unwrap_or(0);
+                // -1 type refs are invalid calls that stop the bot
+                // (seed13 stop_tick 31291); guard before deref.
+                let cost = if unit_type > 0 {
+                    get(Techno(unit_type), Prop::Cost).unwrap_or(700)
+                } else {
+                    700
+                };
+                let hp = get(unit, Prop::HealthPercent).unwrap_or(100);
+                defense_power += decision::unit_power(cost, hp, 100);
             } else {
                 reserve_dist = reserve_dist.max(isqrt(d2));
             }
@@ -3747,6 +3833,17 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
     let aa_defense = aa_near + count_standing(AA_DEFENSE) * 10 + count_standing(DEFENSE) * 4;
     let air_crisis =
         decision::air_crisis_relocate(air_near, air_power, aa_defense, frame, ld(&RELOCATIONS));
+    // Army home and overwhelmed, either enemy on the yard (peak
+    // within 25, yard taking fire) or two-plus enemy houses
+    // converging within 55: recall cannot save the yard, so pack
+    // while the escort is intact and the repack cell is still
+    // clear (1v3 hard: baseline trigger at 10606 with defense
+    // already 27 and enemy on the footprint, MCV never unlimboed).
+    // One staging army farther out must not trigger this
+    // (bot-hardening2 ablation above).
+    let overwhelmed_home = reserve_dist <= 35
+        && ((enemy_dist <= 25 && yard_hp < 90)
+            || (ld(&ENEMY_HOUSES_NEAR) >= 2 && enemy_dist <= 55));
     let relocate = air_crisis
         || decision::crisis_relocate(
             enemy_power,
@@ -3758,6 +3855,8 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
             dest.is_some(),
             frame,
             ld(&RELOCATIONS),
+            overwhelmed_home,
+            ld(&ENEMY_HOUSES_NEAR) >= 3 && enemy_dist <= 25,
         );
     if frame % 3000 < 45 {
         Line::new()
@@ -3789,6 +3888,12 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
             .num(ld(&CRISIS_AIR_EVALS))
             .text(" ground_evals ")
             .num(ld(&CRISIS_GROUND_EVALS))
+            .text(" enemy_dist ")
+            .num(enemy_dist)
+            .text(" reserve_dist ")
+            .num(reserve_dist)
+            .text(" enemy_houses ")
+            .num(ld(&ENEMY_HOUSES_NEAR))
             .log();
     }
     if !relocate || dest.is_none() || ld(&RELOCATIONS) >= 2 {
@@ -3805,6 +3910,9 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
     // an air group makes the old site unsalvageable on a timer.
     let mut sell_list = [Techno(NO_HANDLE); 24];
     let mut sell_len = 0usize;
+    // Ground crisis keeps its buildings as the fire buffer
+    // (selling the economy shell ablated bot-hardening2: defeated
+    // 10825 vs 11882, MCV still never unlimboed).
     for slot in if air_crisis {
         [POWER, BARRACKS, REFINERY, WAR_FACTORY, RADAR, LAB, DEPOT].as_slice()
     } else {
@@ -3833,15 +3941,27 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
             .num(ld(&CRISIS_SOLD))
             .log();
     }
-    let yard = owned(me(), ty(YARD));
-    let _ = me().order(&Order::sell(&[yard]));
+    // Two-phase pack: scatter the escort off the yard footprint
+    // first, sell the yard 450 frames later (tick). Selling with
+    // units standing on the repack cell (yard +1,+1) fails the
+    // MCV unlimbo and the MCV never appears (1v3 hard probe:
+    // yards 0, mcv 0 for the whole 900-frame wait, house died).
+    // Air crisis seed13 packed clean only because the escort was
+    // not standing on the footprint that day.
+    for (i, &unit) in units[..len].iter().enumerate() {
+        let offsets = [(16i64, 0i64), (-16, 0), (0, 16), (0, -16)];
+        let (dx, dy) = offsets[i % 4];
+        let ring = Cell::at(
+            (i64::from(yard_cell.x()) + dx).clamp(2, 249) as u16,
+            (i64::from(yard_cell.y()) + dy).clamp(2, 249) as u16,
+        );
+        let _ = me().order(&Order::move_to(&[unit], ring));
+    }
     st(&RELOCATE_CELL, dest.0);
+    st(&RELOCATE_YARD_SOLD, 0);
     st(&RELOCATE_SINCE, frame);
     st(&RELOCATIONS, ld(&RELOCATIONS) + 1);
-    // Escort: whole army covers the move.
-    if len > 0 {
-        let _ = me().order(&Order::attack_move(&units[..len], dest));
-    }
+    // Escort re-forms on the MCV in relocate_move once it exists.
     Line::new()
         .text("ironmarshal: crisis relocate count ")
         .num(ld(&RELOCATIONS))
@@ -3971,12 +4091,15 @@ fn is_hero_squad(unit: Techno) -> bool {
 /// Type range/speed reads (adapter values; 0 = unreadable).
 fn type_range(unit: Techno) -> i64 {
     let ty = get(unit, Prop::Type).unwrap_or(0);
+    if ty <= 0 {
+        return 0;
+    }
     let direct = get(Techno(ty), Prop::Range).unwrap_or(0);
     if direct > 0 {
         return direct;
     }
     let weapon = get(unit, Prop::PrimaryWeapon).unwrap_or(0);
-    if weapon != 0 {
+    if weapon > 0 {
         return get(Techno(weapon), Prop::Range).unwrap_or(0);
     }
     0
@@ -3984,6 +4107,9 @@ fn type_range(unit: Techno) -> i64 {
 
 fn type_speed(unit: Techno) -> i64 {
     let ty = get(unit, Prop::Type).unwrap_or(0);
+    if ty <= 0 {
+        return 0;
+    }
     get(Techno(ty), Prop::Speed).unwrap_or(0)
 }
 
