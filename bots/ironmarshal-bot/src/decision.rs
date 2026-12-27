@@ -702,6 +702,18 @@ pub fn wave_composition_ready(main_vehicles: i64, army: i64) -> bool {
     main_vehicles >= 14 && main_vehicles * 3 >= army
 }
 
+/// Combined-arms wave: a ready air wing (>= 2) substitutes for
+/// part of the armor core -- the wave pins enemy AA while the
+/// wing strikes, which is the multi-front timing the air line
+/// exists for. Without this the Kirov drain delays armor
+/// recovery, wave 3 slips past the bench horizon, and the slow
+/// air front gate (ground front must be active) never opens:
+/// a circular block (air-line v2 probe, amazon seed7).
+pub fn wave_ready_with_air(main_vehicles: i64, army: i64, wing: i64) -> bool {
+    wave_composition_ready(main_vehicles, army)
+        || (wing >= 2 && main_vehicles >= 10 && main_vehicles * 3 >= army - 6)
+}
+
 // ---------------------------------------------------- Playbook (M5e-2)
 // Spec: TACTICS-RESEARCH 2.4/2.5/2.7 + guardrails. Squad-level task
 // scheduling only; squads keep attack-move cohesion, the deathball

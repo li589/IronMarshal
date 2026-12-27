@@ -315,3 +315,19 @@ Release packaging should cover all of them:
   Air line still 0 (production money gates), 3 simultaneous
   lines unproven. Next: air production/para line, dual army gate
   in 4v4, economy throughput for the 4v4 Brutal win.
+- 2026-12-27 air line + three fronts: probe counters found
+  three stacked blocks -- production money gate never aligns
+  (credits pinned near zero, same root as superweapons),
+  Factory_Aircraft_Queued reads 0 in production (eight-Kirov
+  pipeline starved armor), Kirov Ammo reads 0 forever. Fix:
+  no money gate, one airframe at a time with own pipeline
+  accounting + watchdog, late-economy gate, slow-air ammo
+  exempt + 2700 sortie, wave-target intel fallback,
+  combined-arms wave (wing>=2 lowers armor core to 10).
+  amazon all seeds better than multi-front baseline, air
+  strikes fire, mf_peak 3 proven seed7 (wave+dual+air);
+  Allied seat defeated -> alive, air x6, mf_peak 3. 1v1
+  Brutal and 4v4 Brutal 40340 / mixed 43133 item-identical
+  (air does not queue in crushed 4v4 economy; mixed loss is
+  not multi-front drain). Next: 4v4 economy throughput /
+  early survival for the Brutal win, para-drop line.

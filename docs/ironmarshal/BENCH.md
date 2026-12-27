@@ -1874,3 +1874,56 @@ under 500k hard). Air line still 0 triggers (aircraft production
 money gates); peak simultaneous lines 2, not yet 3 -- dual needs
 army>=30 which 4v4 waves rarely reach, harass+dual+air together
 unproven. No 4v4 win yet.
+
+## Air line + three simultaneous fronts (2026-12-27)
+
+Logan direction: fix the zero-trigger air line and prove three
+simultaneous fronts, without hurting the economy. Probe counters
+first (airline status line: evals/block_money/money_max/queued/
+order_err/ammo_max/strike blocks).
+
+Diagnosis, three stacked blocks:
+1. Production money gate never aligned: cost is paid over build
+   time and ground/building queues pin credits near zero.
+   amazon seed7 money 5356 at frame 3015 (before radar), <=401
+   at every status line after the lab stood; Allied seat peak
+   sample 1274 < 2000 gate. Same root as superweapon buildings.
+2. Factory_Aircraft_Queued reads 0 while an airframe is in
+   production (same quirk as superweapon buildings): v1
+   no-money-gate + 900-frame requeue put eight Kirovs down the
+   pipe, main vehicles fell to 3, waves stopped. This is also
+   why multi-front v2 lowering the gate hurt amazon7 buildings
+   24 -> 9.
+3. Kirov Ammo reads 0 forever (unlimited bombs, ammo_max 0 with
+   8 standing): the ammo gate would abort every slow-air sortie.
+   And the Kirov drain delays armor recovery, wave 3 slips,
+   the slow-air ground-front gate never opens -- circular.
+
+Fix (bot only): no money gate, ONE aircraft at a time with own
+pipeline accounting (delivered decrements, deaths do not, 12000
+-frame stuck-pipeline watchdog), late-economy gate (radar +
+lab for slow air, refineries >= 3, army floor, not defending),
+wing target 2 slow / 4 fast. Slow air: ammo gate exempt,
+sortie window 2700 (fast keeps 900 hit-and-run), intel window
+2x validity with wave-target fallback. Combined-arms wave:
+ready wing >= 2 substitutes for armor core (main >= 10 instead
+of 14) so wave+dual+air can open together.
+
+Acceptance (wasm 4c6323a4): amazon normal,normal 40000 seed1
+alive 27/81366 air1 mf_peak2, seed7 alive 25/74400 air1
+**mf_peak 3** (wave3+dual2 at 36195, air strike 36286 wing2,
+returned hp_loss 0), seed13 alive 23/77817 air1 mf_peak2 --
+all better than multi-front baseline (24/79563, 24/72922,
+20/67475). Allied seat amazon seed7: was defeated, now alive
+19/72670, air strikes 6, mf_peak 3 (fast air works). 1v1
+Brutal alive 40000 buildings8 spent49926 item-identical.
+4v4 Death vs Brutal all defeated 40340 item-identical to
+multi-front baseline (air never queues there: only one seat
+reached radar evals, economy crushed early -- air is a
+late-game lever like superweapons); mixed team lost 43133
+item-identical, so the mixed turn-negative is not air or
+multi-front drain in that cell (bot seats die early spent
+11k/29k vs VERA allies 115k/67k). audit zero, stopped=no,
+ops_max <=407033 (4v4) / <=264576 amazon. Default-off flat120
+crossing 84/4/112 final_hash cd280674714a981d,
+ironmarshal_sim=0. No 4v4 win yet.
