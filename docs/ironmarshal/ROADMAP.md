@@ -356,3 +356,14 @@ Release packaging should cover all of them:
   capture oil/hospital, garrison probe, close-start
   bunker/rush/engineer-steal/wall branch) -- gap assessment
   in AI-DESIGN.
+
+- Opening playbook (2026-12-27): scout dog/brute 3-leg
+  route, crate pickup (host NAME_OVERLAY name lookup),
+  neutral capture oil/machine/hospital/airport (on-map
+  engineer, army>=22 gate), close-start infantry+one
+  defense, garrison Enter probe (0 candidates on 4 maps),
+  engineer-steal probe 0 triggers, wall deferred.
+  amazon seed7/13 much better than all-off, seed1
+  buildings worse; 4v4 Death1 45960 vs 45391 baseline,
+  still no win, ops_max 489388 watch. Next: garrison
+  city-map trigger, steal/wall, ops trim.
