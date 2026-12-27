@@ -1656,3 +1656,34 @@ near the old site and buildings stay low (8); seed13 buildings
   buildings 15 spent 64629 relocations 2. Hard 1v2 (computers=3,
   teams 1,2,2, 20000) alive buildings 9. audit all zero,
   stopped=no, ops_max <= 263863.
+## AI audit + 4v4 (2026-12-27)
+
+Full audit: docs/ironmarshal/AI-AUDIT-2026-12-27.md. 4v4 setup:
+sim-bench skirmish --watchers 1 --computers 8 --teams
+1,1,1,1,2,2,2,2 (8-start retail maps: Death/PowdrKeg/Roulette).
+Handicaps stated: Brutal = 50k start + 2x ore income; VERA AI =
+1.25x ore income + fog-seeing commander + up to 7 war factories;
+IronMarshal = player economy, Visible-only, audit zero.
+
+Baseline (wasm f99652fe) vs upgraded (49a91f20), Death seed1:
+4v4 Brutal all bot defeated 43425 -> 39677 (spent/seat 27-31k ->
+27-32k); 4v4 VERA defeated 17741 -> 17741 item-identical (spent
+23-28k vs VERA 56-71k); mixed 2bot+2VERA vs 2Brutal+2VERA lost
+32683 identical. Other maps (upgraded): PowdrKeg vs VERA defeated
+27138 (spent 34-43k vs 60-73k), Roulette vs Brutal defeated 32028,
+Death seed7 vs VERA defeated 16138. No 4v4 win; early rush +
+economy throughput are the measured gaps, not late-game tactics.
+
+Upgrade (economy throughput, middle of ablation curve): hoard cap
+40->46, wave cooldown 2100->1950, reserve 35->32%, harvester cap
+12->18, surplus 4500->3500 targets ref/war/def 6/6/10, build
+tails ref5/war5/def8, hard hoard 36->48 harvester 14->18.
+Rejected: aggressive (hoard52/queue6/cooldown1800/reserve30:
+amazon7 defeated, Brutal survival 27252), early-defense build
+order (VERA survival 19291->17397), conservative cooldown/reserve
+restore (amazon1 defeated).
+
+Acceptance amazon computers=2 normal,normal 40000: seed1 alive
+buildings14 spent57140 (sync baseline 12/53694), seed7 alive
+19/65974, seed13 alive 16/58603 (baseline 15/64629). audit zero,
+stopped=no, ops_max <=383734 across 4v4 seats.

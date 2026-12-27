@@ -269,3 +269,8 @@ Release packaging should cover all of them:
 - 2026-12-27 upstream sync: 108 commits to c3308ed8b3 merged on
   chore/upstream-sync-2026-12-27; default-off hashes unchanged;
   merge save-layout writer 0x8CAE_1FA1; bot smoke alive, audit zero.
+- 2026-12-27 AI audit + 4v4: docs/ironmarshal/AI-AUDIT-2026-12-27.md;
+  economy-throughput upgrade ablated (hoard46/cooldown1950/reserve32/
+  harvester18/surplus3500); 4v4 vs Brutal/VERA still lost (handicaps
+  documented), amazon seeds alive. Next: early-rush survival,
+  superweapon SDK surface, team-game playbook gates.
