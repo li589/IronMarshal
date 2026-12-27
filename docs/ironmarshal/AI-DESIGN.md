@@ -273,3 +273,12 @@ engineer-steal probe (0 triggers). Deferred: wall
 branch (no wall slot/playbook), garrison city trigger
 validation, steal rush timing. Numbers in BENCH
 "Opening playbook".
+
+## 2026-12-27 试玩原则（Logan）
+
+- 建造场数量有上限且与战略目标/地图大小挂钩：中小图最多 2 个建造场，大图（MAP_SPAN>=180）最多 3 个。造基地花钱最多 3-4 个封顶，省下的钱多造兵；不为占地而占地。
+- 扩张 MCV 展开后必须跟进建造：分基地要有自己的电、防、产（POWER 1 / DEFENSE 2 / WAR_FACTORY 1 / BARRACKS 1 起步），裸基地等于送。place() 锚点随分基地缺口切换。
+- 两基地不能挨在一起：扩张目的地与既有建造场保持距离（当前扩张带 24-50 格；危机转移目的地与分基地距离待补检）。
+- 打仗成波次、不添油：兵线很长、单兵作战弊端大。波次出发前 idle 集结到 rally，reserve 均匀抽取留家（车辆也要留），盟友援军集结到最小规模（>=6）再上，骚扰/双路是成建制分队不是添油。
+- 防守是体系不是塔数：电力余量要扛得住掉一两个电厂（margin cap 300、电厂分散放置），家里留坦克，援军集结再上，分基地有防，打进来 idle 单位立即索敌回防。
+- 造兵目的遏制敌方抢地盘；分基地占位置是对的，但占了要守得住、用得上。

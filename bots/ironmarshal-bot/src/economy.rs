@@ -436,7 +436,7 @@ pub(crate) fn place(building: TypeRef, yard_cell: Cell) {
     let target = 36 + 12 * ld(&PLACE_FAILS).min(8);
     let mut find = Find::cells()
         .near(
-            yard_cell,
+            anchor,
             ((24 + ld(&PLACE_NOCAND).min(16) + ld(&PLACE_FAILS).min(8)) * 256) as i32,
         )
         .of_type(building)
@@ -626,7 +626,7 @@ pub(crate) fn harvester_care(yard_cell: Cell, frame: i64) {
     if let Some(victim) = threatened {
         if frame - ld(&GUARD_FRAME) >= 600 {
             st(&GUARD_FRAME, frame);
-            let mut army = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+            let mut army = [Techno(NO_HANDLE); 96];
             let army_len = collect_army(&mut army);
             let guards = army_len.min(4);
             if guards > 0 {
@@ -755,7 +755,7 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
     // MCV is a free kill for a roaming squad).
     if frame - ld(&EXPAND_ESCORT_FRAME) >= 1800 {
         st(&EXPAND_ESCORT_FRAME, frame);
-        let mut army = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+        let mut army = [Techno(NO_HANDLE); 96];
         let len = collect_army(&mut army);
         let mut guards = [Techno(NO_HANDLE); 4];
         let mut glen = 0usize;
@@ -810,6 +810,7 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
                 (i64::from(dest.y()) + dy).clamp(2, 249) as u16,
             );
             let _ = me().order(&Order::move_to(&[mcv], cell));
+            st(&EXPAND_DEPLOY_FRAME, frame + 600);
             Line::new()
                 .text("ironmarshal: expansion deploy retry move tries ")
                 .num(tries)
@@ -923,7 +924,7 @@ pub(crate) fn bridge_doctrine(yard_cell: Cell, frame: i64, current: Mode) {
         }
         after = next;
     }
-    let mut army = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let mut army = [Techno(NO_HANDLE); 96];
     let len = collect_army(&mut army);
     let own_deck = army[..len]
         .iter()
@@ -1116,7 +1117,7 @@ pub(crate) fn ally_aid(frame: i64, current: Mode) {
     if !decision::ally_aid_wanted(worst_threat, army, aid, defending, tier().reserve_percent) {
         return;
     }
-    let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let mut units = [Techno(NO_HANDLE); 96];
     let len = collect_army(&mut units);
     let send = (aid as usize).min(len);
     if send == 0 {
@@ -1151,7 +1152,7 @@ pub(crate) fn congestion_adjust(yard_cell: Cell, frame: i64, current: Mode) {
     if ld(&REGROUP_FRAME) > 0 && frame - ld(&REGROUP_FRAME) >= 600 {
         st(&REGROUP_FRAME, -1);
         if current == Mode::Attack && ld(&REGROUP_CELL) != 0 {
-            let mut army = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+            let mut army = [Techno(NO_HANDLE); 96];
             let len = collect_army(&mut army);
             let near: [Techno; 24] = [Techno(NO_HANDLE); 24];
             let mut near = near;
@@ -1178,7 +1179,7 @@ pub(crate) fn congestion_adjust(yard_cell: Cell, frame: i64, current: Mode) {
     if frame - ld(&CONGESTION_FRAME) < 900 || frame % 300 >= 45 {
         return;
     }
-    let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let mut units = [Techno(NO_HANDLE); 96];
     let mut len = collect_army(&mut units);
     len = collect(HARVESTER, &mut units, len);
     // Stuck = same cell >= 300 frames while on a move/harvest mission.
@@ -1348,14 +1349,18 @@ pub(crate) fn train() {
         + count_standing(VEHICLE2)
         + count_standing(ANTI_AIR)
         + count_standing(SUPPORT);
-    let rich_spend = money >= 6000 && vehicle_core < 20;
+    let rich_spend = money >= 6000 && (vehicle_core < 20 || (money >= 8000 && army < 64));
+    // Queue depth scales with standing war factories: multiple
+    // factories speed the same house queue, but a fixed cap of 5
+    // left extra factories with nothing to build (playtest: many
+    // war factories, few units coming out late game).
     let queue_cap = if saving {
         2
     } else if money >= 8000 {
         tier().queue_cap + 3
     } else {
         tier().queue_cap
-    };
+    } + (count_standing(WAR_FACTORY) - 1).clamp(0, 3) * 2;
     // Barracks: infantry to the composition cap, queue kept deep so the
     // barracks never idles while money lasts.
     if count_standing(BARRACKS) > 0 {
@@ -1514,19 +1519,22 @@ pub(crate) fn train() {
                 && count_standing(YARD) < 2
                 && count_standing(MCV) == 0
                 && count_standing(DEPOT) > 0;
-            let expand = insurance
-                || tier().playbook
-                    && i64::from(frame()) - ld(&EXPAND_QUEUED_FRAME) >= 2700
-                    && decision::expansion_mcv_wanted(
-                        i64::from(frame()),
-                        money,
-                        refineries,
-                        army,
-                        count_standing(YARD),
-                        count_standing(MCV),
-                        mode() == Mode::Defend,
-                        count_standing(DEPOT) > 0 || (ld(&SIDE) == 2 && count_standing(LAB) > 0),
-                    );
+            let yard_cap = if ld(&MAP_SPAN) >= 180 { 3 } else { 2 };
+            let expand = count_standing(YARD) < yard_cap
+                && (insurance
+                    || tier().playbook
+                        && i64::from(frame()) - ld(&EXPAND_QUEUED_FRAME) >= 2700
+                        && decision::expansion_mcv_wanted(
+                            i64::from(frame()),
+                            money,
+                            refineries,
+                            army,
+                            count_standing(YARD),
+                            count_standing(MCV),
+                            mode() == Mode::Defend,
+                            count_standing(DEPOT) > 0
+                                || (ld(&SIDE) == 2 && count_standing(LAB) > 0),
+                        ));
             let slot = if expand {
                 st(&EXPAND_QUEUED_FRAME, i64::from(frame()));
                 Line::new().text("ironmarshal: expansion mcv queued").log();

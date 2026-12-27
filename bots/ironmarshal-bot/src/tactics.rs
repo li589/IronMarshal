@@ -66,13 +66,13 @@ pub(crate) fn clear_retreating(unit: Techno) {
 /// micro won earlier with a better exchange. Returns true when an
 /// order was issued (defend fallback skipped). Fair play: `Visible`.
 pub(crate) fn micro(yard_cell: Cell, frame: i64, _current: Mode) -> bool {
-    let mut army = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let mut army = [Techno(NO_HANDLE); 96];
     let len = collect_army(&mut army);
     if len == 0 {
         return false;
     }
     // 1. Low-health break-off (vehicles; infantry trades cheaply).
-    let mut healthy = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let mut healthy = [Techno(NO_HANDLE); 96];
     let mut healthy_len = 0usize;
     let mut broke_off = false;
     for &unit in &army[..len] {
@@ -174,7 +174,7 @@ pub(crate) fn micro(yard_cell: Cell, frame: i64, _current: Mode) -> bool {
     let focus_worth = !focus_is_building && focus_hp < 60;
     if let Some((target, target_cell)) = focus.filter(|_| focus_worth) {
         if target.0 != ld(&FOCUS) || frame - ld(&FOCUS_FRAME) >= 450 {
-            let mut shooters = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+            let mut shooters = [Techno(NO_HANDLE); 96];
             let mut shooters_len = 0usize;
             for &unit in &healthy[..healthy_len] {
                 let near = get(unit, Prop::Cell)
@@ -524,7 +524,7 @@ pub(crate) fn ambush(yard_cell: Cell, frame: i64, current: Mode) {
     ) {
         return;
     }
-    let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let mut units = [Techno(NO_HANDLE); 96];
     let len = collect(VEHICLE, &mut units, 0);
     let mut squad = [Techno(NO_HANDLE); 12];
     let mut n = 0usize;
@@ -646,7 +646,7 @@ pub(crate) fn weijiu(yard_cell: Cell, frame: i64, current: Mode) {
         return;
     }
     // Wave units far from yard = exchange force; near units = reserve.
-    let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let mut units = [Techno(NO_HANDLE); 96];
     let len = collect_army(&mut units);
     let mut far = 0i64;
     for &unit in &units[..len] {
@@ -807,14 +807,14 @@ pub(crate) fn harass(yard_cell: Cell, frame: i64, current: Mode) {
             return;
         }
     }
-    let mut army_units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let mut army_units = [Techno(NO_HANDLE); 96];
     let len = collect(VEHICLE, &mut army_units, 0);
     // Pick the vehicles nearest the yard (reserve side), never the
     // wave front: stealing deathball units was a hidden cost of the
     // old first-collected pick.
     let mut picked = [Techno(NO_HANDLE); 6];
     let mut picked_len = 0usize;
-    let mut used = [false; vera20k_sdk::ORDER_UNITS];
+    let mut used = [false; 128];
     while (picked_len as i64) < squad_size {
         let mut best: Option<usize> = None;
         let mut best_d = i64::MAX;
@@ -1073,7 +1073,11 @@ pub(crate) fn next_start(own: Cell) -> Option<Cell> {
 pub(crate) fn hero_unit() -> Techno {
     let mut units = [Techno(NO_HANDLE); 4];
     let len = collect(HERO, &mut units, 0);
-    if len > 0 { units[0] } else { Techno(NO_HANDLE) }
+    if len > 0 {
+        units[0]
+    } else {
+        Techno(NO_HANDLE)
+    }
 }
 
 pub(crate) fn is_hero_squad(unit: Techno) -> bool {
@@ -1194,7 +1198,7 @@ pub(crate) fn hero(yard_cell: Cell, frame: i64, current: Mode) {
     ) {
         return;
     }
-    let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let mut units = [Techno(NO_HANDLE); 96];
     let len = collect(VEHICLE, &mut units, 0);
     let mut squad = [Techno(NO_HANDLE); 7];
     squad[0] = hero;
@@ -1292,7 +1296,7 @@ pub(crate) fn kite(yard_cell: Cell, frame: i64, current: Mode) {
         return;
     }
     let (er, es) = (type_range(enemy), type_speed(enemy));
-    let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let mut units = [Techno(NO_HANDLE); 96];
     let len = collect(VEHICLE2, &mut units, 0);
     let len = collect(ANTI_AIR, &mut units, len);
     let adv_len = len;
@@ -1393,7 +1397,7 @@ pub(crate) fn lure(yard_cell: Cell, frame: i64, current: Mode) {
     {
         return;
     }
-    let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let mut units = [Techno(NO_HANDLE); 96];
     let len = collect(VEHICLE, &mut units, 0);
     let len = collect(VEHICLE2, &mut units, len);
     for &unit in &units[..len] {
