@@ -1016,8 +1016,25 @@ fn deploy() {
         }
         if tries % 3 == 0 {
             if let Ok(cell) = get(mcv, Prop::Cell).map(Cell) {
-                let offsets = [(6i64, 0i64), (-6, 0), (0, 6), (0, -6), (8, 8), (-8, -8)];
-                let (dx, dy) = offsets[(tries / 3 % 6) as usize];
+                // Escalating search radius: fixed +-6/8 offsets can
+                // orbit a deploy-refusing cell forever (4v4 Death:
+                // Allied seat arrived 14686, still undeployed at
+                // 29986+, spent frozen at 26k -- a whole seat lost
+                // to a bad destination). Widen the ring every six
+                // retry moves, up to 42 cells, so the MCV walks
+                // out of ore/cliff/water-edge pockets.
+                let radius = (6 + (tries / 18) * 6).min(42);
+                let offsets = [
+                    (radius, 0i64),
+                    (-radius, 0),
+                    (0, radius),
+                    (0, -radius),
+                    (radius, radius),
+                    (-radius, -radius),
+                    (radius, -radius),
+                    (-radius, radius),
+                ];
+                let (dx, dy) = offsets[(tries / 3 % 8) as usize];
                 let dest = Cell::at(
                     (i64::from(cell.x()) + dx).clamp(2, 249) as u16,
                     (i64::from(cell.y()) + dy).clamp(2, 249) as u16,
