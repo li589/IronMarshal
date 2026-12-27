@@ -999,7 +999,7 @@ pub fn ally_aid_wanted(
     // with army ~12. Aid earlier with a smaller detachment; the
     // reserve stays home either way.
     !defending
-        && ally_threat >= 3
+        && ally_threat >= 4
         && aid >= 3
         && army - aid >= army * reserve_percent / 100
         && army >= 12

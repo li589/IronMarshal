@@ -198,6 +198,9 @@ static ALLY_EVALS: AtomicI64 = AtomicI64::new(0);
 static ALLY_AIDS: AtomicI64 = AtomicI64::new(0);
 static ALLY_AID_FRAME: AtomicI64 = AtomicI64::new(-100000);
 static ALLY_COORD: AtomicI64 = AtomicI64::new(0);
+static ALLY_SEEN_MAX: AtomicI64 = AtomicI64::new(0);
+static ALLY_THREAT_MAX: AtomicI64 = AtomicI64::new(0);
+static ALLY_RELOC: AtomicI64 = AtomicI64::new(0);
 /// Own-congestion self-adjustment (Logan screenshot: own army +
 /// harvesters jammed on a bridge -- single-side jam is fixable by
 /// strategy alone).
@@ -995,10 +998,10 @@ fn build(yard_cell: Cell) {
         let air_threat = i64::from(frame()) - ld(&AIR_INTEL_FRAME) < 12000;
         let rebuild: [(usize, i64); 5] = [
             (POWER, 1),
-            (REFINERY, 1),
+            (REFINERY, 2),
             (AA_DEFENSE, if air_threat { 2 } else { 0 }),
             (BARRACKS, 1),
-            (WAR_FACTORY, 1),
+            (WAR_FACTORY, 2),
         ];
         for (slot, target) in rebuild {
             if target == 0 || ty(slot).is_none() || count_near(slot, yard_cell) >= target {
@@ -1020,7 +1023,11 @@ fn build(yard_cell: Cell) {
             if ld(&REBUILD_SLOT) == slot as i64 && i64::from(frame()) - ld(&REBUILD_FRAME) < 900 {
                 continue;
             }
-            if busy == 0 && get(house, Prop::Money).unwrap_or(0) >= 600 {
+            // Team-play rebuild speed: queue two deep when rich
+            // (stop-loss refunds pile up; a single-deep queue left
+            // the new site naked for thousands of frames).
+            let money = get(house, Prop::Money).unwrap_or(0);
+            if (busy == 0 || (busy < 2 && money >= 3000)) && money >= 600 {
                 st(&REBUILD_SLOT, slot as i64);
                 st(&REBUILD_FRAME, i64::from(frame()));
                 if house.order(&Order::queue_production(ty(slot))).is_ok() {
@@ -1885,51 +1892,112 @@ fn bridge_doctrine(yard_cell: Cell, frame: i64, current: Mode) {
 /// attack coordination is logged when ally units are already
 /// engaging near our wave target (same target, same timing window).
 fn ally_aid(frame: i64, current: Mode) {
-    if frame % 900 >= 45 {
+    // Team-play root cause (probe 2026-12-27): ally buildings ARE
+    // visible (shared vision, seen 8-33) but NearbyEnemyCount only
+    // counts enemies inside the building's own Sight= radius, so
+    // worst_threat never exceeded 1 in a whole 4v4 and the >=3
+    // gate never fired. Count visible enemy units within 12 cells
+    // of any ally building instead, and evaluate every 300 frames
+    // (a rush is decided long before the old 900-frame cadence).
+    if frame % 300 >= 45 {
         return;
     }
     st(&ALLY_EVALS, ld(&ALLY_EVALS) + 1);
-    if frame - ld(&ALLY_AID_FRAME) < 1800 {
+    if frame - ld(&ALLY_AID_FRAME) < 1350 {
         return;
     }
-    let mut find = Find::objects()
-        .seen_by(me())
-        .where_prop(Prop::Visible, Op::Eq, 1)
-        .where_prop(Prop::Relation, Op::Eq, Relation::Ally as i64)
-        .where_prop(Prop::Category, Op::Eq, Category::Building as i64);
-    let mut page = [NO_HANDLE; 32];
-    let mut after = 0;
-    let mut worst: Option<Cell> = None;
-    let mut worst_threat = 0i64;
-    for _ in 0..4 {
-        let Ok((count, next)) = find.page(&mut page, after) else {
-            break;
-        };
-        for &raw in &page[..count] {
-            let building = Techno(raw);
-            let threat = get(building, Prop::NearbyEnemyCount).unwrap_or(0);
-            if threat > worst_threat {
-                if let Ok(cell) = get(building, Prop::Cell).map(Cell) {
-                    worst_threat = threat;
-                    worst = Some(cell);
+    let mut ally_cells = [0i64; 96];
+    let mut ally_len = 0usize;
+    {
+        let mut find = Find::objects()
+            .seen_by(me())
+            .where_prop(Prop::Visible, Op::Eq, 1)
+            .where_prop(Prop::Relation, Op::Eq, Relation::Ally as i64)
+            .where_prop(Prop::Category, Op::Eq, Category::Building as i64);
+        let mut page = [NO_HANDLE; 32];
+        let mut after = 0;
+        for _ in 0..4 {
+            let Ok((count, next)) = find.page(&mut page, after) else {
+                break;
+            };
+            for &raw in &page[..count] {
+                if ally_len < ally_cells.len() {
+                    if let Ok(cell) = get(Techno(raw), Prop::Cell).map(Cell) {
+                        ally_cells[ally_len] = cell.0;
+                        ally_len += 1;
+                    }
                 }
             }
+            if next == 0 {
+                break;
+            }
+            after = next;
         }
-        if next == 0 {
-            break;
+    }
+    if (ally_len as i64) > ld(&ALLY_SEEN_MAX) {
+        st(&ALLY_SEEN_MAX, ally_len as i64);
+    }
+    if ally_len == 0 {
+        return;
+    }
+    // Visible enemy combat units near ally buildings: per-building
+    // count, worst building is the aid destination.
+    let mut counts = [0i64; 96];
+    {
+        let mut find = Find::objects()
+            .seen_by(me())
+            .where_prop(Prop::Visible, Op::Eq, 1)
+            .where_prop(Prop::Relation, Op::Eq, Relation::Enemy as i64);
+        let mut page = [NO_HANDLE; 32];
+        let mut after = 0;
+        for _ in 0..4 {
+            let Ok((count, next)) = find.page(&mut page, after) else {
+                break;
+            };
+            for &raw in &page[..count] {
+                let unit = Techno(raw);
+                if get(unit, Prop::Category).unwrap_or(-1) == Category::Building as i64 {
+                    continue;
+                }
+                let Ok(cell) = get(unit, Prop::Cell).map(Cell) else {
+                    continue;
+                };
+                for i in 0..ally_len {
+                    if distance2(cell, Cell(ally_cells[i])) <= 144 {
+                        counts[i] += 1;
+                    }
+                }
+            }
+            if next == 0 {
+                break;
+            }
+            after = next;
         }
-        after = next;
+    }
+    let mut worst: Option<Cell> = None;
+    let mut worst_threat = 0i64;
+    for i in 0..ally_len {
+        if counts[i] > worst_threat {
+            worst_threat = counts[i];
+            worst = Some(Cell(ally_cells[i]));
+        }
+    }
+    if worst_threat > ld(&ALLY_THREAT_MAX) {
+        st(&ALLY_THREAT_MAX, worst_threat);
     }
     let Some(cell) = worst else { return };
     let army = army_size();
-    let aid = (army / 3).clamp(0, 12);
-    if !decision::ally_aid_wanted(
-        worst_threat,
-        army,
-        aid,
-        current == Mode::Defend,
-        tier().reserve_percent,
-    ) {
+    // Do not strip home defense while our own yard is threatened
+    // (VERA 4v4 ablation: unconditional aid pulled the army out
+    // and survival fell 20921 -> 17359).
+    if ld(&THREAT_NEAR) > 2 && worst_threat < 12 {
+        return;
+    }
+    let aid = (army / 3).clamp(0, 8);
+    // A big ally rush overrides our own defend mode: the team
+    // loses the seat either way, and our reserve stays home.
+    let defending = current == Mode::Defend && worst_threat < 10;
+    if !decision::ally_aid_wanted(worst_threat, army, aid, defending, tier().reserve_percent) {
         return;
     }
     let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
@@ -2545,6 +2613,12 @@ fn strategy(yard_cell: Cell) {
             .num(ld(&ALLY_EVALS))
             .text(" ally_aids ")
             .num(ld(&ALLY_AIDS))
+            .text(" ally_seen_max ")
+            .num(ld(&ALLY_SEEN_MAX))
+            .text(" ally_threat_max ")
+            .num(ld(&ALLY_THREAT_MAX))
+            .text(" ally_reloc ")
+            .num(ld(&ALLY_RELOC))
             .text(" congestion_detect ")
             .num(ld(&CONGESTION_DETECT))
             .text(" congestion_adjust ")
@@ -2966,6 +3040,31 @@ fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
 /// Best visible enemy building by utility (nearer/weaker first).
 /// Fair play: `Visible` for the bot's own viewpoint only.
 fn visible_enemy_building(from: Cell) -> Option<(Techno, Cell)> {
+    // Team-play joint timing: enemy buildings already near ally
+    // combat units get a utility bonus, so independent bot seats
+    // converge on the same target in the same window instead of
+    // four separate waves hitting four bases.
+    let mut ally_cells = [0i64; 32];
+    let mut ally_len = 0usize;
+    {
+        let mut find = Find::objects()
+            .seen_by(me())
+            .where_prop(Prop::Visible, Op::Eq, 1)
+            .where_prop(Prop::Relation, Op::Eq, Relation::Ally as i64);
+        let mut page = [NO_HANDLE; 32];
+        if let Ok((count, _)) = find.page(&mut page, 0) {
+            for &raw in &page[..count] {
+                if ally_len < ally_cells.len()
+                    && get(Techno(raw), Prop::Category).unwrap_or(-1) != Category::Building as i64
+                {
+                    if let Ok(cell) = get(Techno(raw), Prop::Cell).map(Cell) {
+                        ally_cells[ally_len] = cell.0;
+                        ally_len += 1;
+                    }
+                }
+            }
+        }
+    }
     let mut find = Find::objects()
         .seen_by(me())
         .where_prop(Prop::Visible, Op::Eq, 1)
@@ -2985,7 +3084,11 @@ fn visible_enemy_building(from: Cell) -> Option<(Techno, Cell)> {
                 continue;
             };
             let health = get(building, Prop::HealthPercent).unwrap_or(100);
-            let utility = decision::target_utility(distance2(cell, from), health, 0);
+            let joint = ally_cells[..ally_len]
+                .iter()
+                .any(|&c| distance2(cell, Cell(c)) <= 400);
+            let utility = decision::target_utility(distance2(cell, from), health, 0)
+                + if joint { 4000 } else { 0 };
             if utility > best_utility {
                 best_utility = utility;
                 best = Some((building, cell));
@@ -3754,14 +3857,65 @@ fn air_strike(yard_cell: Cell, frame: i64, current: Mode) {
 /// then yard distance (head start), capped so the MCV does not
 /// cross the whole map. The old nearest-ore pick landed 20 cells
 /// out, still inside the Kirov group's next leg.
-fn crisis_dest(yard_cell: Cell, peak: Cell) -> Option<Cell> {
+fn crisis_dest(yard_cell: Cell, peak: Cell) -> Option<(Cell, bool)> {
+    // Team-play: relocate toward the ally building cluster when
+    // one is visible -- the ally's standing defense covers the
+    // rebuild, and the team keeps a contiguous front instead of
+    // four isolated yards picked off one by one.
+    let ally_anchor = {
+        let mut find = Find::objects()
+            .seen_by(me())
+            .where_prop(Prop::Visible, Op::Eq, 1)
+            .where_prop(Prop::Relation, Op::Eq, Relation::Ally as i64)
+            .where_prop(Prop::Category, Op::Eq, Category::Building as i64);
+        let mut page = [NO_HANDLE; 32];
+        let mut after = 0;
+        // Densest ally building as anchor (centroid of three
+        // separate bases is empty ground between them).
+        let mut cells = [0i64; 96];
+        let mut n = 0usize;
+        for _ in 0..4 {
+            let Ok((count, next)) = find.page(&mut page, after) else {
+                break;
+            };
+            for &raw in &page[..count] {
+                if n < cells.len() {
+                    if let Ok(cell) = get(Techno(raw), Prop::Cell).map(Cell) {
+                        cells[n] = cell.0;
+                        n += 1;
+                    }
+                }
+            }
+            if next == 0 {
+                break;
+            }
+            after = next;
+        }
+        if n >= 4 {
+            let mut best = cells[0];
+            let mut best_n = 0i64;
+            for i in 0..n {
+                let near = cells[..n]
+                    .iter()
+                    .filter(|&&c| distance2(Cell(cells[i]), Cell(c)) <= 625)
+                    .count() as i64;
+                if near > best_n {
+                    best_n = near;
+                    best = cells[i];
+                }
+            }
+            Some(Cell(best))
+        } else {
+            None
+        }
+    };
     let mut find = Find::cells()
         .near(yard_cell, 80 * 256)
         .seen_by(me())
         .where_prop(Prop::Ore, Op::Gt, 0);
     let mut page = [NO_HANDLE; 32];
     let mut after = 0;
-    let mut best: Option<Cell> = None;
+    let mut best: Option<(Cell, bool)> = None;
     let mut best_score = i64::MIN;
     for _ in 0..4 {
         let Ok((count, next)) = find.page(&mut page, after) else {
@@ -3785,10 +3939,23 @@ fn crisis_dest(yard_cell: Cell, peak: Cell) -> Option<Cell> {
             if peak_d2 < 2025 {
                 continue;
             }
-            let score = peak_d2.min(6400) * 2 + yard_d2;
+            let ally_bonus = match ally_anchor {
+                Some(anchor) => {
+                    let ad2 = distance2(dest, anchor);
+                    if (225..=2025).contains(&ad2) {
+                        9000
+                    } else if ad2 <= 3600 {
+                        2000
+                    } else {
+                        0
+                    }
+                }
+                None => 0,
+            };
+            let score = peak_d2.min(6400) * 2 + yard_d2 + ally_bonus;
             if score > best_score {
                 best_score = score;
-                best = Some(dest);
+                best = Some((dest, ally_bonus > 0));
             }
         }
         if next == 0 {
@@ -3919,9 +4086,12 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
         let dx = i64::from(yard_cell.x()) - i64::from(peak.x());
         let dy = i64::from(yard_cell.y()) - i64::from(peak.y());
         let len = isqrt(dx * dx + dy * dy).max(1);
-        Some(Cell::at(
-            (i64::from(yard_cell.x()) + dx * 40 / len).clamp(2, 249) as u16,
-            (i64::from(yard_cell.y()) + dy * 40 / len).clamp(2, 249) as u16,
+        Some((
+            Cell::at(
+                (i64::from(yard_cell.x()) + dx * 40 / len).clamp(2, 249) as u16,
+                (i64::from(yard_cell.y()) + dy * 40 / len).clamp(2, 249) as u16,
+            ),
+            false,
         ))
     });
     if dest.is_none() {
@@ -4033,7 +4203,10 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
     if !relocate || dest.is_none() || ld(&RELOCATIONS) >= 2 {
         return false;
     }
-    let dest = dest.unwrap();
+    let (dest, ally_dest) = dest.unwrap();
+    if ally_dest {
+        st(&ALLY_RELOC, ld(&ALLY_RELOC) + 1);
+    }
     // Sell stop-loss: economy/production buildings around the doomed
     // yard are sold for rebuild funds (and so their standing counts
     // stop satisfying the build order at the new site); AA/defense
