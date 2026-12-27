@@ -2310,3 +2310,48 @@ spent 78671, seed7 alive 23/77484 (stage3 23/78219); Death1
 4v4 vs brutal 53815 (stage3 49757, +4058), wave held 9x,
 audit zero, stopped=no, ops_max <= 431173; flat120 default-off
 final_hash cd280674714a981d ironmarshal_sim=0. Still no 4v4 win.
+
+## Stage 6 patrol hold exemption (2026-12-28, feature/defense-power)
+
+Patrol stop-twist-resume root cause: a long player Move/Patrol is
+inside the interface batch hold's scope (preset trip 48, gate 0), so
+in the yielding phase its advancing step is refused while lateral /
+backward steps stay legal -- the tank stops, twists, then continues
+at the phase flip, even with no opposing column to batch against.
+
+Fix (player intent outranks traffic batching, same semantics as
+convoy owner-order cancellation): the per-house congestion view of
+an active human player's house (`owner_is_human` and not
+multiplay-passive) is marked `interface_hold_exempt`;
+`interface_hold_blocks` and `interface_hold_waiting` both stand
+down for that view. Computer/bot houses keep the hold, so AI mass
+columns still batch. Bench crossing/march houses are passive
+harness houses, so they keep the hold and the matrix is unchanged
+by construction. Trade-off recorded: human-vs-human mass crossings
+lose batching (upstream behaviour) -- accepted, humans manage
+their own columns. AI held-column lateral shuffle is unchanged
+(small-column re-path shuffle measured helpful; not touched).
+
+Opt-in semantics changed, so the compatibility fingerprint version
+bumped `ironmarshal-sim-v2` -> `ironmarshal-sim-v3`; preset
+fingerprint now `5ec4f0697d0bbcd9`. Default-off identity stays 0.
+
+Matrix spot check (3600 tick, seed 0x5EED0001, arrivals/dead/stuck
+and waiting item-identical to VALIDATION-2026-12-26-FINAL; opt-in
+final_hash differs only via the v3 fingerprint fold):
+
+| cell | result | waiting |
+|---|---|---|
+| flat120 off | 84/4/112, hash `cd280674714a981d`, sim=0 | 8874 |
+| flat120 adaptive | 135/11/54 | 8910 |
+| flat120 adaptive+faction | 106/6/88 | 7935 |
+| Potomac allied adaptive+faction | 74/0/26 | 1764 |
+| BayOPigs allied adaptive+faction | 99/0/1 | 5757 |
+| Death march400 adaptive+faction | - | 10987 |
+| Death march2000 adaptive+faction | - | 318122 |
+
+Unit tests: `player_house_view_is_exempt_from_interface_hold`
+(blocks+waiting stand down, rebuild marks only the exempt house,
+global field never exempts) plus ironmarshal fingerprint/preset
+and owner-order tests, 6 passed (`--lib` scope; doctest step hits
+the known rustdoc symlink WinError 448 in the SSH session).

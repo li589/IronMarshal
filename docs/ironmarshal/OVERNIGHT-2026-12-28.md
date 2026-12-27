@@ -179,7 +179,19 @@ audit 全零。单独分支 commit+push，不合并 main。
     hash `cd280674714a981d` 不变。详见 BENCH.md stage2+3 条目。
 - [x] 阶段 4 进攻判断 + 矿车避敌 + 旁边兵索敌
 - [x] 阶段 5 苏军构成/多兵种/后期吞吐
-- [ ] 阶段 6 巡线算法（默认关 hash 不变）
+- [x] 阶段 6 巡线算法（默认关 hash 不变）
+  - 阶段6结果（同分支）：活跃 human 玩家势力 per-house 视图豁免
+    interface hold（blocks+waiting 双站下，玩家显式巡线/移动不再
+    停-扭-继续）；电脑/bot 势力保留分批，bench 被动势力保留 hold
+    故矩阵逐项不变（flat120 off 84/4/112 hash cd280674714a981d
+    sim=0；adaptive 135/11/54；adaptive+faction 106/6/88；
+    Potomac 友军 74/0/26；BayOPigs 友军 99/0/1；Death march400
+    请求 10987、march2000 318122，均与 96 格验证基线一致）。
+    opt-in 语义变化，指纹版本 v2->v3，preset 指纹
+    5ec4f0697d0bbcd9。取舍：人对人对穿失去分批（回上游行为）；
+    AI 被 hold 纵队横向 shuffle 未动（小纵队重寻路 shuffle 实测
+    有益）。单测 player_house_view_is_exempt_from_interface_hold
+    等 6 过。详见 BENCH.md stage6 条目。
 - [ ] 阶段 7 终测 + 部署冒烟
 
   - 阶段4+5结果（同分支）：波次局部战力评估（目标25格内可见敌军+防御建筑x2

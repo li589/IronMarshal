@@ -748,7 +748,25 @@ impl Simulation {
                     crate::sim::intern::InternedId::from_index(a),
                 ))
         };
-        state.rebuild(tick, width, height, units.into_iter(), &allied);
+        // Stage 6: an active human player's house is exempt
+        // from the interface batch hold (explicit move/patrol
+        // orders outrank traffic batching); computer houses
+        // and passive harness/civilian houses keep it.
+        let session = &self.session;
+        let houses = &self.houses;
+        let hold_exempt = |house: u32| {
+            let id = crate::sim::intern::InternedId::from_index(house);
+            crate::sim::world::sim_house_ownership::owner_is_human(session, houses, id)
+                && houses.get(&id).is_some_and(|h| !h.multiplay_passive())
+        };
+        state.rebuild(
+            tick,
+            width,
+            height,
+            units.into_iter(),
+            &allied,
+            &hold_exempt,
+        );
         if let Some(lock) = &self.bridge_lock {
             for field in state.all_fields_mut() {
                 lock.stamp_clear_flow(field);
