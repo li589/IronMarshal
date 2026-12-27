@@ -1767,3 +1767,62 @@ crossing 84/4/112 final_hash cd280674714a981d, ironmarshal_sim=0.
 ally_reloc fired in the gate-16 ablation (1) but 0 in the kept
 configuration's cells -- destination bonus is in, trigger not
 yet exercised there.
+
+## Superweapon SDK surface (2026-12-27)
+
+Audit correction: the host+SDK superweapon interface already
+exists end to end; no engine change, no ABI extension, compat
+fingerprint not bumped (command surface use does not change sim
+rules). Host: ext_modules/supers.rs find scope 8 SuperWeapons
+(granted only, owner/type filter), props Type/Owner/Ready/
+ChargePercent; orders.rs kind 19 LaunchSuperWeapon, target
+Cell, value SuperWeapon type ref, same command receiver as the
+player. SDK rev 6cba7d8: TypeRef::super_weapon,
+Find::super_weapons, Order::launch_super_weapon, Prop::Ready
+148, Prop::ChargePercent 149. The real gap was the bot never
+building or firing supers.
+
+Bot (lib.rs only): side table Soviet NAMISL/NukeSpecial +
+NAIRON/IronCurtainSpecial, Allied GAWEAT/LightningStormSpecial
++ GACSPH/ChronoSphereSpecial (+ChronoWarpSpecial stage 2),
+Yuri YAPPET/PsychicDominatorSpecial + GeneticMutatorSpecial
+(no dedicated building in stock YR rules found; fire-only,
+unverified). Build: playbook tiers only (easy neither builds
+nor fires), lab standing, refineries>=3, building queue empty,
+frame gate expert>=15000 / standard>=33000, attempts throttled
+1800 frames (Factory_Building_Queued reads 0 during super
+production; unthrottled retries spam QUEUE_FULL). Fire: scan
+own granted supers every 900 frames, Ready + type match only
+(paradrop/spy-plane grants excluded), 900-frame double-fire
+guard. Offensive (nuke/storm/dominator/mutator): freshest
+Visible-derived enemy intel (<12000 frames) else far influence
+peak, never within 30 cells of own yard. Iron Curtain: yard
+cell only under threat>=3. Chronosphere: yard cell, warp to
+offensive target within 2700 frames. Counters sw_launches/
+sw_refused (cmd 19)/sw_ready/super1/2 in playtest2 status.
+
+Gate ablations (amazon): lab-time queue (money>=800, no frame
+gate) seed13 defeated, seed1 spent 76820->52649 -- a
+2500-credit building stalls the queue for tens of thousands of
+frames. Frame>=36000+money>=1500+army>=24 never queued in 90k.
+Frame>=33000+money>=800+army>=18 queued once at 52651, never
+landed (money pinned 0, retries never re-aligned). Kept:
+frame+lab+refinery only, expert earlier. Unthrottled ready
+scan also shifted amazon (ops budget starvation); 900-frame
+throttle kept.
+
+Acceptance (wasm 0f3ee67f): trigger amazon seed1 hard,normal
+90000 -- super buildings queued from 15001 (slot24) / 30181
+(slot25), Iron Curtain launch tick 80206 target 114,96, nuke
+launch tick 84706 target 119,63, both charge 100, no cmd 19
+refusal; bot alive buildings17 spent106045, audit zero,
+ops_max 374719. amazon normal,normal 40000: seed1 alive
+20/57946 (baseline 25/76820, worse spent/buildings, losses
+28), seed7 alive 23/71022 (baseline 25/69631), seed13 alive
+18/64524 (baseline 14/53925) -- mixed, no defeats, audit zero,
+ops_max <=286789. 4v4 Death vs Brutal: all defeated 38255,
+item-identical to team-play baseline, audit zero, ops_max
+<=390030. Default-off flat120 crossing 84/4/112 final_hash
+cd280674714a981d, ironmarshal_sim=0. Charge time means
+40000-frame cells almost never see a launch; superweapons are
+a late-game lever, expert tier reaches them first.
