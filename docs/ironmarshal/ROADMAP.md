@@ -245,3 +245,23 @@ Potomac 窄桥到达 20→**61**、死亡 6→**0**、最终卡死 74→39、换
   1v3 hard defeated 11882 -> alive at 20000, two relocations
   arrived; seed1/7/Allied item-identical. See BENCH.md
   repack-fix section.
+
+## Platform checklist (approved 2026-12-27)
+
+Upstream already ships four platforms; IronMarshal changes are
+cross-platform Rust (pathfinding presets, Wasm bot, tier UI).
+Release packaging should cover all of them:
+
+- [ ] Windows: current dev/playtest platform (fast build, Bots/
+      wasm deployment, in-game pathfinding toggle verified).
+- [ ] Linux build verification: cargo build + AppImage
+      packaging; bot wasm deployment path (Bots/ next to the
+      binary / AppImage working dir); IronMarshal pathfinding
+      toggle + compatibility fingerprint check in a skirmish.
+- [ ] Android build verification: NDK / cargo-ndk build; bot
+      wasm deployment path on device storage; touch UI
+      adaptation assessment (skirmish setup rows, bot tier
+      dropdown, pathfinding toggle reachability).
+- [ ] macOS: upstream-supported; verify at release time.
+- [ ] Release: multi-platform packages from one tag, bot wasm
+      bundled in each, GPL-3.0 + LEGAL.md notices included.
