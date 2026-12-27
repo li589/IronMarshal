@@ -1729,3 +1729,41 @@ all seats; mixed team lost 28910, bots died 19055/21067 first.
 No 4v4 win yet. audit zero, stopped=no, ops_max <=318523.
 Default-off flat120 crossing final_hash cd280674714a981d,
 ironmarshal_sim=0, unchanged.
+
+## Team play (2026-12-27)
+
+Ally-aid root cause (probe): ally buildings ARE visible (shared
+vision, seen 8-33/seat) but `NearbyEnemyCount` only counts enemies
+inside the building's own Sight= radius -- worst_threat never
+exceeded 1 in a whole 4v4, so the >=3 gate never fired (aids 0).
+Fix: count visible enemy units within 12 cells of any ally
+building, evaluate every 300 frames (was 900), cooldown 1350,
+aid cap 8, no aid while own yard threatened (threat>2) unless
+ally threat >=12, defend mode overridden only at ally threat
+>=10. Relocation destination scores an ally-cluster bonus
+(densest ally building anchor, +9000 within 15-45 cells);
+rebuild queues two deep when money>=3000, refinery/war targets
+2/2; wave target utility +4000 for enemy buildings near ally
+units (joint timing). Counters: ally_seen_max/ally_threat_max/
+ally_reloc in the playtest2 status line.
+
+Ablation (Death seed1 4v4 survival): aid army gate 12 ->
+Brutal 38255 / VERA 17568 / mixed team win 43133; gate 16 ->
+33321 / 18131 / team win 43133; gate 20 -> 30301 / 19332 /
+mixed lost 29508. Kept 12 (Logan benchmark is beating Brutal;
+VERA cell worse than early-rush 20921, honest).
+
+Acceptance (wasm f8a5a5b7): 4v4 Brutal all defeated 38255
+(baseline 30877, aids up to 5/seat, threat_max 10, spent/seat
+26-59k); 4v4 VERA defeated 17568 (baseline 20921 -- worse);
+mixed 2bot+2VERA vs 2Brutal+2VERA team WIN 43133 (baseline
+lost 28910, bots died first; bots still died, VERA allies
+finished); 1v1 Brutal alive 40000 buildings8 spent49926;
+amazon seed1/7/13 alive 25/76820, 25/69631, 14/53925 --
+item-identical to early-rush baseline. audit zero, stopped=no,
+ops_max <=387332 Brutal / 405711 VERA / 450042 mixed (two cells
+over the 400k soft cap, under 500k hard). Default-off flat120
+crossing 84/4/112 final_hash cd280674714a981d, ironmarshal_sim=0.
+ally_reloc fired in the gate-16 ablation (1) but 0 in the kept
+configuration's cells -- destination bonus is in, trigger not
+yet exercised there.

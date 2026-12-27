@@ -280,3 +280,16 @@ Release packaging should cover all of them:
   alive 40000 (was defeated 36560); 1v2 Brutal 27480; 4v4 VERA
   survival 17741->20921, 4v4 Brutal 30877 (worse than audit
   39677, no win yet -- target remains 4v4 vs Brutal won).
+- 2026-12-27 team play: ally-aid root cause was NearbyEnemyCount
+  Sight= radius (worst_threat <=1 all match); detection now
+  counts visible enemies within 12 cells of ally buildings,
+  300-frame cadence, aid cap 8, own-threat guard. Relocation
+  ally-cluster destination bonus, rebuild queue depth 2, joint
+  wave-target bonus. 4v4 Brutal survival 30877->38255, mixed
+  team win 43133, 4v4 VERA 17568 (worse than 20921, honest);
+  amazon identical, audit zero. Next: multi-front special
+  (Logan 2026-12-27: VERA AA support arrives in seconds via
+  fog+team but multi-front is weak; RA3 AI multi-front is the
+  model) -- frontal feint + flank harass + air/para home raid
+  simultaneously, sector division, dual-route + harass gates
+  open together in team games; superweapon SDK surface.
