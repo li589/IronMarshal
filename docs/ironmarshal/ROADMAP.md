@@ -274,3 +274,9 @@ Release packaging should cover all of them:
   harvester18/surplus3500); 4v4 vs Brutal/VERA still lost (handicaps
   documented), amazon seeds alive. Next: early-rush survival,
   superweapon SDK surface, team-game playbook gates.
+- 2026-12-27 early-rush survival: doomed-yard bypass, ally aid
+  team rescale, insurance MCV earlier, economy-first build order
+  (ref3+depot before lab), wave main>=14, AA cap4. 1v1 Brutal
+  alive 40000 (was defeated 36560); 1v2 Brutal 27480; 4v4 VERA
+  survival 17741->20921, 4v4 Brutal 30877 (worse than audit
+  39677, no win yet -- target remains 4v4 vs Brutal won).

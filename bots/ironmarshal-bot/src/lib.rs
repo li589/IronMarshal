@@ -417,15 +417,19 @@ const BUILD_ORDER: [(usize, i64); 19] = [
     (RADAR, 1),
     (REFINERY, 2),
     (WAR_FACTORY, 2),
-    (LAB, 1),
+    // Economy first (1v1 brutal diagnosis): refineries stuck at
+    // 2, money pinned at 0, lab standing with veh2/support never
+    // queued for lack of the money gate. Third refinery and the
+    // depot (MCV unlock) come before the lab now.
+    (REFINERY, 3),
     // Service depot unlocks MCV production (MCV prerequisite is
     // war factory + depot, not the lab): without it expansion
     // MCV queue orders are refused forever. Moving it before
     // radar ablated bot-hardening2 (1v3 spent 20764 -> 13322,
     // infantry-heavy army, insurance MCV still never queued).
     (DEPOT, 1),
+    (LAB, 1),
     (DEFENSE, 2),
-    (REFINERY, 3),
     (WAR_FACTORY, 3),
     (BARRACKS, 2),
     (POWER, 3),
@@ -2283,10 +2287,10 @@ fn train() {
             // the main yard (or its repack failing) is not death.
             let insurance = tier().playbook
                 && ld(&ENEMY_HOUSES_NEAR) >= 2
-                && i64::from(frame()) > 6000
-                && money >= 1500
+                && i64::from(frame()) > 4500
+                && money >= 1200
                 && refineries >= 1
-                && army >= 12
+                && army >= 10
                 && count_standing(YARD) < 2
                 && count_standing(MCV) == 0
                 && count_standing(DEPOT) > 0;
@@ -3959,7 +3963,16 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
     let overwhelmed_home = reserve_dist <= 35
         && ((enemy_dist <= 25 && yard_hp < 90)
             || (ld(&ENEMY_HOUSES_NEAR) >= 2 && enemy_dist <= 55));
+    let doomed = decision::doomed_yard_relocate(
+        enemy_power,
+        defense_power,
+        yard_hp,
+        enemy_dist,
+        frame,
+        ld(&RELOCATIONS),
+    );
     let relocate = air_crisis
+        || doomed
         || decision::crisis_relocate(
             enemy_power,
             defense_power,
@@ -3995,6 +4008,12 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
             .num(i64::from(relocate))
             .text(" air_crisis ")
             .num(i64::from(air_crisis))
+            .text(" doomed ")
+            .num(i64::from(doomed))
+            .text(" defense ")
+            .num(defense_power)
+            .text(" yard_hp ")
+            .num(yard_hp)
             .text(" aa_defense ")
             .num(aa_defense)
             .text(" dest ")
