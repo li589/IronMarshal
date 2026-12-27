@@ -2270,3 +2270,43 @@ sortie 1 bridge repairs 5 scout 14/2; Death1 4v4 vs brutal
 relocations 5, rebuild queues 15, audit zero, stopped=no,
 ops_max<=433158; flat120 default-off 84/4/112 final_hash
 cd280674714a981d ironmarshal_sim=0. Still no 4v4 win.
+
+## Stage 4+5 wave odds / defend-light / Soviet gates (2026-12-28, feature/defense-power)
+
+Diagnosis: amazon1/7 and Death1 combined lines show Soviet
+support 0 and veh2 (Apoc) 0 all match, AA standing 8 (want <= 4,
+pipeline not counted), main veh 0-7, infantry 16+6, one wave in
+40000 frames on amazon -- money gates (V3 1200, Apoc 2000) never
+align with credits pinned near zero, and the deep vehicle queue
+locks composition picks. Wave launch had no local-odds read;
+defend recalled the whole map for light probes.
+
+Kept, single-item ablated (Death1 4v4 vs brutal, baseline 49757):
+- Wave local odds: visible enemy combat + defense buildings
+  (x2) within 25 cells of the target vs send-force power; hold
+  ~900 frames only on a near-2x local overmatch (send >= 36
+  always goes). Tighter 1.1x/retarget band 47839, reverted;
+  1.8x hold 52379 (held 5x).
+- Defend-light advantage read: below heavy recall (threat < 8,
+  power_near < 64) distant (>45 cells) units are not recalled;
+  home force answers the probe. 52379 -> 53815.
+- Soviet V3 gate money 1200 -> 0, main floor 8 -> 6; Apoc gate
+  2000 -> 0 (lab + ratio kept). Neutral item-identical on
+  amazon1/Death1 alone (queue admission is the binding
+  constraint), kept as the diagnosed gate fix.
+
+Ablated and reverted: AA queue throttle 1/1350 frames (amazon
+waves 1 -> 4, support 4, but Death1 35618 -- brutal air needs
+the AA pipeline); queue_cap 5 -> 3 (amazon spent 78671 ->
+104200, buildings 31, waves 3, Death1 42431) and 5 -> 4
+(Death1 40271) -- crisis seats need the deep queue; idle
+peak-chase (Death1 43017, waves 0); harvester flee home
+(45600, 30 flees); support/AA-first wave partition (45119);
+rich_spend 6000/8000 -> 4000/6000 and Kirov refineries 3 -> 2
+(both neutral item-identical, reverted).
+
+Acceptance (wasm f97b672b): amazon seed1 alive 26 buildings
+spent 78671, seed7 alive 23/77484 (stage3 23/78219); Death1
+4v4 vs brutal 53815 (stage3 49757, +4058), wave held 9x,
+audit zero, stopped=no, ops_max <= 431173; flat120 default-off
+final_hash cd280674714a981d ironmarshal_sim=0. Still no 4v4 win.
