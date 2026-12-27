@@ -303,3 +303,15 @@ Release packaging should cover all of them:
   amazon hard 90k (Iron Curtain 80206, nuke 84706, no refusal);
   amazon normal mixed vs baseline, 4v4 Brutal 38255 identical.
   Next: multi-front special.
+- 2026-12-27 multi-front special: real sector division (map span
+  from start waypoints, amazon 76/2 sectors, Death 123/4),
+  front_cap scheduling + 40% occupation/reserve guardrails,
+  mf_peak counter; harass/dual gates rescaled for team games
+  (dual local-influence instead of total enemy power, feint
+  flank fallback, converge-on-exit; harass reserve-side pick, no
+  routine recall). Dual+harass fire, mf_peak 2; amazon all seeds
+  better than superweapon baseline; 4v4 Brutal 38255 -> 40340,
+  VERA 17568 identical, mixed team win -> loss 43133 (honest).
+  Air line still 0 (production money gates), 3 simultaneous
+  lines unproven. Next: air production/para line, dual army gate
+  in 4v4, economy throughput for the 4v4 Brutal win.

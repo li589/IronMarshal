@@ -125,7 +125,7 @@ pub fn tier_params(difficulty: i64) -> Tier {
             harvester_cap: 18,
             infantry_cap: 10,
             playbook: true,
-            harass_min_army: 24,
+            harass_min_army: 22,
             harass_im_num: 1,
             harass_im_den: 1,
             advanced_money_gate: 2000,
@@ -149,9 +149,9 @@ pub fn tier_params(difficulty: i64) -> Tier {
             harvester_cap: HARVESTER_CAP,
             infantry_cap: INFANTRY_CAP,
             playbook: true,
-            harass_min_army: 32,
-            harass_im_num: 5,
-            harass_im_den: 4,
+            harass_min_army: 26,
+            harass_im_num: 1,
+            harass_im_den: 1,
             advanced_money_gate: 2000,
             surplus_money: 3500,
             queue_cap: 5,
@@ -365,6 +365,7 @@ pub fn pick_vehicle(
     side: i64,
     enemy_air: i64,
     enemy_vehicles: i64,
+    enemy_infantry: i64,
     own_anti_air: i64,
     own_main: i64,
     own_advanced: i64,
@@ -396,6 +397,12 @@ pub fn pick_vehicle(
     // are not answered by main tanks alone.
     // Allied Mirage screen denser (1 per 4): Grizzly loses the open
     // trade to Rhino, Mirage/GGI/Prism are the equalizers.
+    // Gap-filling (War of Doctrines lesson): an infantry-heavy enemy
+    // pulls the support arm (splash / screen) forward instead of
+    // more main armor into the same counter.
+    if enemy_infantry >= 10 && own_main >= 8 && own_support * 4 < own_main {
+        return VehiclePick::Support;
+    }
     let support_div = if side == 1 { 4 } else { 6 };
     if money >= 1200 && own_main >= 8 && own_support * support_div < own_main {
         return VehiclePick::Support;
@@ -458,9 +465,9 @@ pub fn focus_utility(
 /// cooldown and per-match cap (guardrails 3/4/5).
 pub const HARASS_MAX_UNITS: i64 = 6;
 pub const HARASS_ARMY_PERCENT: i64 = 20;
-pub const HARASS_TIME_LIMIT: i64 = 900;
-pub const HARASS_COOLDOWN: i64 = 2700;
-pub const HARASS_MAX_PER_MATCH: i64 = 6;
+pub const HARASS_TIME_LIMIT: i64 = 1200;
+pub const HARASS_COOLDOWN: i64 = 1800;
+pub const HARASS_MAX_PER_MATCH: i64 = 8;
 /// Enemy intel memory validity (frames); older intel is unknown.
 pub const INTEL_VALID_FRAMES: i64 = 2700;
 /// Air strike: wing cap, cooldown, per-match cap, HP-loss abort.
@@ -551,12 +558,48 @@ pub fn decayed_power(power: i64, age_frames: i64) -> i64 {
 /// one sector (M5c piecemeal lesson); large maps with a real army
 /// split, and the count merges back when the army shrinks.
 pub fn sector_count(map_span_cells: i64, army: i64, ore_points: i64) -> i64 {
-    if map_span_cells < 90 || army < 24 {
+    if map_span_cells < 70 || army < 20 {
         1
-    } else if map_span_cells >= 140 && army >= 36 && ore_points >= 3 {
+    } else if map_span_cells >= 110 && army >= 32 && ore_points >= 2 {
         4
     } else {
         2
+    }
+}
+
+/// Multi-front scheduling (RA3-style simultaneous pressure): how many
+/// offensive lines may be active at once. One sector / small army =
+/// main wave + one side line (piecemeal lesson); two sectors = three
+/// lines; a large army on a split map may run four. The reserve and
+/// the 40% playbook occupation cap still bind every launch, so lines
+/// cannot thin the army into separately-defeated packets.
+pub fn front_cap(army: i64, sectors: i64) -> i64 {
+    if army < 20 || sectors <= 1 {
+        2
+    } else if army >= 36 && sectors >= 4 {
+        4
+    } else {
+        3
+    }
+}
+
+/// Combined side-line occupation gate: side squads together stay
+/// within PLAYBOOK_OCCUPY_PERCENT and the reserve stays home.
+pub fn occupation_ok(army: i64, occupied: i64, adding: i64, reserve_percent: i64) -> bool {
+    army > 0
+        && (occupied + adding) * 100 <= army * PLAYBOOK_OCCUPY_PERCENT
+        && army - occupied - adding >= army * reserve_percent.max(25) / 100
+}
+
+/// Sector index of a target relative to the yard (quadrant split;
+/// merges to sector 0 when the theater is one sector).
+pub fn sector_of(dx: i64, dy: i64, sectors: i64) -> i64 {
+    if sectors <= 1 {
+        0
+    } else if sectors == 2 {
+        i64::from(dx + dy >= 0)
+    } else {
+        i64::from(dx >= 0) + 2 * i64::from(dy >= 0)
     }
 }
 
@@ -671,8 +714,8 @@ pub const AMBUSH_MAX_PER_MATCH: i64 = 4;
 pub const AMBUSH_MAX_UNITS: i64 = 12;
 /// Dual-route attack: time limit, cooldown, per-match cap, flank cap.
 pub const DUAL_TIME_LIMIT: i64 = 1800;
-pub const DUAL_COOLDOWN: i64 = 2700;
-pub const DUAL_MAX_PER_MATCH: i64 = 3;
+pub const DUAL_COOLDOWN: i64 = 1800;
+pub const DUAL_MAX_PER_MATCH: i64 = 5;
 pub const DUAL_FLANK_PERCENT: i64 = 35;
 /// Besiege-to-rescue (wei-jiu): time limit, cooldown, per-match cap.
 pub const WEIJIU_TIME_LIMIT: i64 = 2700;
@@ -726,14 +769,19 @@ pub fn dual_eligible(
     eta_flank: i64,
     intel_age_frames: i64,
 ) -> bool {
-    army >= 24
+    army >= 20
         && flank >= 4
         && flank * 100 <= army * DUAL_FLANK_PERCENT
-        && enemy_power > 0
-        && own_power * 10 >= enemy_power * 14
-        && (own_power - flank_power) * 10 >= enemy_power * 9
-        && (eta_main - eta_flank).abs() <= 450
-        && intel_age_frames <= INTEL_VALID_FRAMES
+        // enemy_power is the LOCAL (intel-cell) influence, not the
+        // whole visible enemy army: in 4v4 the total across four
+        // houses made the old 1.4x gate unreachable, so dual never
+        // fired in team games. An undefended flank (0) is the best
+        // case, not a veto.
+        && enemy_power >= 0
+        && own_power >= enemy_power
+        && (own_power - flank_power) * 10 >= enemy_power * 7
+        && (eta_main - eta_flank).abs() <= 900
+        && intel_age_frames <= INTEL_VALID_FRAMES * 2
 }
 
 /// Dual exit: time limit, half the flank lost, or flank meets a

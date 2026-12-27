@@ -1826,3 +1826,51 @@ item-identical to team-play baseline, audit zero, ops_max
 cd280674714a981d, ironmarshal_sim=0. Charge time means
 40000-frame cells almost never see a launch; superweapons are
 a late-game lever, expert tier reaches them first.
+
+## Multi-front special (2026-12-27)
+
+Logan direction: RA3-style simultaneous pressure (VERA AI is weak
+multi-front; its AA support is fog+team). Diagnosis: sector_count
+was log-only with a hardcoded 120 span; harass needed army>=32 +
+wave within 1200 + IM 1.25x and almost never fired; dual compared
+own power to the WHOLE visible enemy army at 1.4x -- unreachable
+in 4v4 across four houses; defend() recalled side squads; air
+strike excluded slow air (Kirov) entirely and aircraft were never
+produced at the money gates.
+
+Changes (bot only): real map span from public start waypoints
+(amazon 76 -> 2 sectors, Death 123 -> 4), sector assignment per
+line, front_cap scheduling (main+1 small / 3 split / 4 large),
+40% occupation + reserve>=25% guardrails on every side launch,
+mf_peak simultaneous-lines counter in playtest2. Harass rescale:
+army>=26 (hard 22), IM 1.0x, wave window 2700 (or dual/air
+active), cooldown 1800, cap 8, squad picked nearest the yard
+(reserve side, never steals the wave front), no routine-defend
+recall/exit (heavy threat >=12 only). Dual rescale: local intel
+influence instead of total enemy power, ratio 1.0/main 0.7, ETA
+900, flank 25% cap 12, army>=30, flank target = fresh intel cell
+or perpendicular feint offset, intact flank converges on the main
+target at exit instead of retreating. Slow air may strike as a
+simultaneous line under ground-front pressure (wing>=2).
+Composition gap-fill: infantry-heavy enemy pulls support arm.
+
+Ablations: v1 (above minus dual fallback) 4v4 Brutal 38255 ->
+40340, amazon7 harass x2 fronts 2, dual/air 0. v2 lowering air
+production money gates hurt amazon7 (buildings 24 -> 9) --
+reverted. v3 dual fallback: dual fires amazon all seeds.
+
+Acceptance (wasm 9349795f): amazon normal,normal 40000 seed1
+alive 24/79563 dual2, seed7 alive 24/72922 dual1+harass2,
+seed13 alive 20/67475 dual1 (superweapon baseline 20/57946,
+23/71022, 18/64524 -- all better); mf_peak 2, sectors 2.
+1v1 Brutal alive 40000 buildings8 spent49926 item-identical.
+4v4 Death vs Brutal all defeated 40340 (baseline 38255, +2085;
+harass 1, mf_peak 2, sectors 4, spent/seat 26-66k); vs VERA
+17568 item-identical; mixed team LOST 43133 (baseline team win
+43133 -- worse, honest; bots died 23257/36932, VERA allies fell
+42452/43133). audit zero, stopped=no, ops_max <=401361 Brutal /
+417756 VERA / 454848 mixed (one seat over the 450k soft cap,
+under 500k hard). Air line still 0 triggers (aircraft production
+money gates); peak simultaneous lines 2, not yet 3 -- dual needs
+army>=30 which 4v4 waves rarely reach, harass+dual+air together
+unproven. No 4v4 win yet.
