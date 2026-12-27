@@ -1273,6 +1273,30 @@ const HISTORY: &[Writer] = &[
         after: &[0x855B_B319],
         adds: &[Fields("GameOptions", &["ironmarshal_pathfinding"])],
     },
+    // Phobos MultiWeapon weapon-slot keys and ParseBurstFLHs ART offsets.
+    // Older saves had neither.
+    Writer {
+        layout: 0x8FD1_415D,
+        after: &[0x9937_4990],
+        adds: &[
+            Fields(
+                "WeaponSlots",
+                &[
+                    "multi_weapon",
+                    "multi_weapon_select_count",
+                    "multi_weapon_is_secondary",
+                ],
+            ),
+            Fields("WeaponOffsets", &["burst_flhs", "elite_burst_flhs"]),
+        ],
+    },
+    // Merge of the IronMarshal mechanism identity line with the
+    // upstream Phobos MultiWeapon line: follows both, adds nothing.
+    Writer {
+        layout: 0x8CAE_1FA1,
+        after: &[0x8FD1_415D, 0xC295_59DB],
+        adds: &[],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.
