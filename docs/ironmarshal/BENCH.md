@@ -1521,3 +1521,63 @@ loses the MCV (defense collapses 27 vs 58 before the far ring can
 help); Allied seed13 unchanged; seed13 credits still pile
 (13229) after rebuild -- train-side spend after relocation is
 the next lever.
+
+## Bot hardening 2 (2026-12-27)
+
+Three leftovers from crisis survival: 1v3 hard MCV lost, Allied
+seed13 defeated 34918, seed13 credits pile 13229 after rebuild.
+Baseline reproduced item for item first (wasm sha256 f85572f0...).
+
+1. Allied seed13 root cause was composition, not Grizzly-vs-Rhino
+   micro: the advanced-vehicle money gate (2000) meant Prism tanks
+   never queued (veh2 = 0 all match, money long under 1100), so
+   the lab changed nothing. Allied advanced gate 2000 -> 700 and
+   Mirage support ratio 1:6 -> 1:4. Ablated and reverted: GGI
+   cap/target raise (army count inflated, wave fired early at
+   10785, counterattack killed the yard; ally1 buildings 0,
+   ally7 defeated 30992).
+2. Credit pile: rich-spend -- at money >= 6000 with vehicle core
+   under 20, vehicle queues ignore the hoard cap; at money >= 8000
+   queue depth +3 (parallel queues drain the pile). seed13 credits
+   13229 -> 6805, spent 66038 -> 72641, units lost 40 -> 35.
+3. 1v3 hard: defense power now cost-based (was flat 9/unit, read
+   153 vs enemy 34 at 9015 and hid the collapse); enemy-house
+   convergence counted via Prop::Owner in the 45-cell ring;
+   three-plus houses inside 25 cells bypass the power-ratio gate
+   (doomed convergence); pack-up is two-phase (escort scatters to
+   a 16-cell ring, yard sells 450 frames later, once only);
+   crisis-insurance MCV queues when two-plus enemy houses
+   converge. Trigger 10606 -> 8866. Honest result: still defeated,
+   11882 (was 11753), MCV still never unlimboes -- probe showed
+   yards 0 / mcv 0 for the full 900-frame window, i.e. the packed
+   yard under fire never produces its MCV (repack cell blocked or
+   selling mission interrupted; not distinguished). Ablated:
+   70-cell ground ring (false relocations killed seed1/seed13),
+   ground partial sell + 60-frame sell (defeated 10825), depot
+   before radar (spent 20764 -> 13322, insurance MCV still never
+   queued). Next lever is engine-side repack diagnosis or a
+   pre-built second yard, not more trigger tuning.
+4. Invalid-ref guard: type_range/type_speed/cost reads dereferenced
+   -1 type refs and stopped the bot (seed13 stop_tick 31291,
+   native AI took over); all type/weapon derefs now guard > 0.
+
+Acceptance (amazon, computers=2, normal,normal, 40000 ticks,
+wasm sha256 1c885f68...; baseline = crisis survival):
+
+| cell | result | buildings | credits | spent | units lost | ops_max |
+|---|---|---|---|---|---|---|
+| seed1 | alive, item-identical | 21 | 11 | 57064 | 30 | 278778 |
+| seed7 | alive, item-identical | 21 | 667 | 75583 | 56 | 178784 |
+| seed13 | alive, relocated+rebuilt | 14 | 6805 | 72641 | 35 | 384616 |
+| 1v3 hard seed7 | defeated 11882, MCV never unlimboed | 0 | 5013 | 18731 | 44 | 158453 |
+| Allied seed1 | alive (was buildings 2) | 17 | 1470 | 85530 | 59 | 212262 |
+| Allied seed7 | alive | 21 | 7 | 92468 | 52 | 259651 |
+| Allied seed13 | alive (was defeated 34918) | 24 | 5 | 86370 | 15 | 287123 |
+| 4-bot seed1 20000 | all alive | 11/14/10/12 | - | 34065/38091/36900/31791 | 10/15/20/30 | <=288923 |
+
+All bot_audit zero, stopped=no, ops_max < 400k. Default-off
+flat120 crossing 84/4/112, final_hash cd280674714a981d,
+ironmarshal_sim=0. Honest leftovers: 1v3 hard still loses (MCV
+repack under fire is the blocker, trigger now early); seed13
+credits 6805 still highish; 4-bot seat5 ground crisis also hit
+MCV-missing abort (house survived on remaining buildings).
