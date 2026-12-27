@@ -382,3 +382,16 @@ Release packaging should cover all of them:
   decision.rs pure core unchanged. Bench item-identical:
   amazon 14/57840, 23/80405, 20/64862; 4v4 Death1 45960;
   flat120 hash cd280674714a981d (BENCH).
+
+## 2026-12-27 转移频率治理轮（feature/relocation-frequency）
+
+- [x] 转移诊断：非连环失控，八组阈值消融全败，阈值局部最优，不再盲调。
+- [x] MCV 展开重试卡死修复（等待走完再展开、护卫/矿车散开）。
+- [x] 命令 64 上限修复（缓冲 96 + 32 分批 attack-move）。
+- [x] idle 集结/索敌、避矿 rally；队列 cap 随重工、rich_spend 续产。
+- [x] 防守体系：电力余量 300/电厂分散、reserve 车辆留家、援军集结门槛、分基地跟进建造锚点。
+- [x] 建造场上限按地图跨度（2/3），钱转兵。
+- [ ] 苏军构成（V3 比例/Apoc 门槛）、桥修触发（工程师门槛/距离/重试）单项消融——合并试改变差已回退，待逐项验证。
+- [ ] 危机转移目的地与分基地/友军基地最小距离（两基地挨一起）。
+- [ ] 后期经济吞吐（credits 仍堆）、多兵种支援臂协调、4v4 赢冷酷。
+- [ ] trainer、诊断叠层、品牌美术、Linux/Android 验证、存档回放与 LAN 双开实测。

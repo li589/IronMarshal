@@ -40,6 +40,9 @@ pub(crate) fn strategy(yard_cell: Cell) {
         expansion_move(yard_cell, frame);
     }
     sell_blocker(frame);
+    if frame > 6000 && frame % 900 < 45 && budget_left() > 400_000 {
+        idle_regroup(yard_cell, frame);
+    }
     if budget_left() > 300_000 {
         bridge_doctrine(yard_cell, frame, next);
         congestion_adjust(yard_cell, frame, next);
@@ -68,6 +71,35 @@ pub(crate) fn strategy(yard_cell: Cell) {
             .log();
     }
     if frame % 3000 < 45 {
+        Line::new()
+            .text("铁帅调试 阵营")
+            .text(match ld(&SIDE) {
+                0 => "苏军",
+                1 => "盟军",
+                2 => "尤里",
+                _ => "未知",
+            })
+            .text(" 模式")
+            .text(match next {
+                Mode::Defend => "防守",
+                Mode::Attack => "进攻",
+                Mode::Develop => "发展",
+            })
+            .text(" 钱")
+            .num(get(me(), Prop::Money).unwrap_or(0))
+            .text(" 兵力")
+            .num(army)
+            .text(" 建造场")
+            .num(count_standing(YARD))
+            .text(" 转移")
+            .num(ld(&RELOCATIONS))
+            .text(" 展开重试")
+            .num(ld(&EXPAND_DEPLOY_TRIES))
+            .text(" 波次")
+            .num(ld(&WAVES))
+            .text(" 威胁")
+            .num(threat)
+            .log();
         Line::new()
             .text("ironmarshal: status frame ")
             .num(frame)
@@ -452,7 +484,7 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
     }
 }
 
-pub(crate) fn collect_army(army: &mut [Techno; vera20k_sdk::ORDER_UNITS]) -> usize {
+pub(crate) fn collect_army(army: &mut [Techno; 96]) -> usize {
     let len = collect(VEHICLE, army, 0);
     let len = collect(VEHICLE2, army, len);
     let len = collect(ANTI_AIR, army, len);
@@ -474,11 +506,91 @@ pub(crate) fn collect_army(army: &mut [Techno; vera20k_sdk::ORDER_UNITS]) -> usi
     len
 }
 
+/// Playtest idle/rally care: produced units idle at the factory
+/// exit, often parked on the ore field strangling harvesters,
+/// and idle guards do not engage enemies at their feet. Every
+/// 450 frames, home-area idle combat units attack-move to a
+/// rally ring offset chosen away from refineries; an idle unit
+/// with enemies on top of it attack-moves its own cell.
+pub(crate) fn idle_regroup(yard_cell: Cell, frame: i64) {
+    let mut refs = [Techno(NO_HANDLE); 8];
+    let rlen = collect(REFINERY, &mut refs, 0);
+    let offsets = [
+        (12i64, 0i64),
+        (-12, 0),
+        (0, 12),
+        (0, -12),
+        (12, 12),
+        (-12, -12),
+    ];
+    let mut rally = yard_cell;
+    let mut best = i64::MIN;
+    for (dx, dy) in offsets {
+        let cell = Cell::at(
+            (i64::from(yard_cell.x()) + dx).clamp(2, 249) as u16,
+            (i64::from(yard_cell.y()) + dy).clamp(2, 249) as u16,
+        );
+        let mut score = distance2(cell, yard_cell);
+        for &r in &refs[..rlen] {
+            if let Ok(rc) = get(r, Prop::Cell).map(Cell) {
+                score = score.min(distance2(cell, rc));
+            }
+        }
+        if score > best {
+            best = score;
+            rally = cell;
+        }
+    }
+    let mut army = [Techno(NO_HANDLE); 96];
+    let len = collect_army(&mut army);
+    let mut moved = 0i64;
+    let mut engaged = 0i64;
+    for &unit in &army[..len] {
+        if is_retreating(unit, frame)
+            || is_hero_squad(unit)
+            || is_open_scout(unit)
+            || in_squad(&HARASS, unit)
+            || in_squad(&DUAL, unit)
+            || in_squad(&AMBUSH, unit)
+        {
+            continue;
+        }
+        let mission = get(unit, Prop::Mission).unwrap_or(-1);
+        if mission != Mission::Guard as i64
+            && mission != Mission::AreaGuard as i64
+            && mission != Mission::Stop as i64
+        {
+            continue;
+        }
+        let Ok(cell) = get(unit, Prop::Cell).map(Cell) else {
+            continue;
+        };
+        if distance2(cell, yard_cell) > 1225 {
+            continue; // front-line idle is the wave's business
+        }
+        if get(unit, Prop::NearbyEnemyCount).unwrap_or(0) > 0 {
+            let _ = me().order(&Order::attack_move(&[unit], cell));
+            engaged += 1;
+        } else if distance2(cell, rally) > 225 {
+            let _ = me().order(&Order::attack_move(&[unit], rally));
+            moved += 1;
+        }
+    }
+    if moved + engaged > 0 {
+        Line::new()
+            .text("ironmarshal: idle regroup moved ")
+            .num(moved)
+            .text(" engaged ")
+            .num(engaged)
+            .log();
+    }
+}
+
 pub(crate) fn defend(yard_cell: Cell) {
-    let mut army = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let mut army = [Techno(NO_HANDLE); 96];
     let len = collect_army(&mut army);
     let frame = i64::from(frame());
-    let mut keep = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let mut keep = [Techno(NO_HANDLE); 96];
     let mut keep_len = 0usize;
     for &unit in &army[..len] {
         if is_retreating(unit, frame) || in_squad(&AMBUSH, unit) || is_hero_squad(unit) {
@@ -506,7 +618,7 @@ pub(crate) fn defend(yard_cell: Cell) {
     let (army, len) = (keep, keep_len);
     // Fight at home: attack-move onto the yard area; visible enemies
     // there are engaged on the way.
-    let _ = me().order(&Order::attack_move(&army[..len], yard_cell));
+    let _ = order_attack_move(&army[..len], yard_cell);
 }
 
 pub(crate) fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
@@ -515,13 +627,13 @@ pub(crate) fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
     // the deathball trade M5b won with. The wave stays one attack-move
     // blob; tactical value comes from micro (focus/retreat) between
     // waves, not from splitting the order.
-    let mut army = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let mut army = [Techno(NO_HANDLE); 96];
     let len = collect_army(&mut army);
     if (len as i64) < threshold {
         return;
     }
     // Harass squad is independent: it never joins the deathball wave.
-    let mut wave = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let mut wave = [Techno(NO_HANDLE); 96];
     let mut wave_len = 0usize;
     for &unit in &army[..len] {
         if !HARASS.iter().any(|h| ld(h) == unit.0 && unit.0 != 0) && !is_hero_squad(unit) {
@@ -605,10 +717,7 @@ pub(crate) fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
             )
         {
             let f = flank as usize;
-            if me()
-                .order(&Order::attack_move(&army[send - f..send], flank_target))
-                .is_ok()
-            {
+            if order_attack_move(&army[send - f..send], flank_target) {
                 for (i, h) in DUAL.iter().enumerate() {
                     st(h, if i < f { army[send - f + i].0 } else { 0 });
                 }
@@ -665,10 +774,7 @@ pub(crate) fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
             }
         }
     }
-    if me()
-        .order(&Order::attack_move(&army[..main_send], target))
-        .is_ok()
-    {
+    if order_attack_move(&army[..main_send], target) {
         st(&WAVE_FRAME, frame);
         st(&WAVE_TARGET_CELL, target.0);
         st(&WAVES, ld(&WAVES) + 1);

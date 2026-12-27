@@ -682,6 +682,20 @@ pub(crate) fn collect(slot: usize, army: &mut [Techno], mut len: usize) -> usize
     len
 }
 
+/// Attack-move in 32-unit chunks: a single order caps at 64
+/// units (SDK ORDER_UNITS) and collect_army now gathers up to
+/// 128, so one big order silently left the tail idle (playtest:
+/// only part of the army executed the move, the rest stood).
+pub(crate) fn order_attack_move(units: &[Techno], cell: Cell) -> bool {
+    let mut ok = false;
+    for chunk in units.chunks(32) {
+        if me().order(&Order::attack_move(chunk, cell)).is_ok() {
+            ok = true;
+        }
+    }
+    ok
+}
+
 pub(crate) fn army_size() -> i64 {
     count_standing(INFANTRY)
         + count_standing(INFANTRY2)
@@ -894,7 +908,7 @@ pub(crate) fn tick() {
     if ld(&RELOCATE_CELL) != 0 && i64::from(frame()) - ld(&RELOCATE_SINCE) < 450 {
         if i64::from(frame()) - ld(&RELOCATE_ESCORT_FRAME) >= 90 {
             st(&RELOCATE_ESCORT_FRAME, i64::from(frame()));
-            let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+            let mut units = [Techno(NO_HANDLE); 96];
             let mut len = collect_army(&mut units);
             len = collect(HARVESTER, &mut units, len);
             len = collect(ENGINEER, &mut units, len);
@@ -946,7 +960,7 @@ pub(crate) fn tick() {
             let packed = house
                 .order(&Order::new(Command::UndeployBuilding, 0, 0, &[yard]))
                 .is_ok();
-            let mut army = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+            let mut army = [Techno(NO_HANDLE); 96];
             let alen = collect_army(&mut army);
             let own_near = army[..alen]
                 .iter()
@@ -1037,10 +1051,12 @@ pub(crate) fn deploy() {
         // stuck at 1 with 9521 credits unspent). Scatter the escort
         // to a 12-cell ring before deploying; AA stays in range of
         // the new yard without standing on it.
-        if ld(&RELOCATIONS) > 0 && tries % 6 == 1 {
+        if tries % 6 == 1 {
             if let Ok(cell) = get(mcv, Prop::Cell).map(Cell) {
-                let mut army = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
-                let len = collect_army(&mut army);
+                let mut army = [Techno(NO_HANDLE); 96];
+                let mut len = collect_army(&mut army);
+                len = collect(HARVESTER, &mut army, len);
+                len = collect(ENGINEER, &mut army, len);
                 let offsets = [(12i64, 0i64), (-12, 0), (0, 12), (0, -12)];
                 for (i, &unit) in army[..len].iter().enumerate() {
                     let (dx, dy) = offsets[i % 4];
@@ -1084,7 +1100,7 @@ pub(crate) fn deploy() {
                     (i64::from(cell.y()) + dy).clamp(2, 249) as u16,
                 );
                 let _ = me().order(&Order::move_to(&[mcv], dest));
-                st(&DEPLOY_FRAME, frame + 240);
+                st(&DEPLOY_FRAME, frame + radius * 50);
                 Line::new()
                     .text("ironmarshal: deploy retry move tries ")
                     .num(tries)

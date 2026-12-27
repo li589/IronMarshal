@@ -223,7 +223,7 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
         st(&CRISIS_GROUND_EVALS, ld(&CRISIS_GROUND_EVALS) + 1);
     }
     // Own defense: army power near yard + standing defenses.
-    let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let mut units = [Techno(NO_HANDLE); 96];
     let len = collect_army(&mut units);
     let mut defense_power = count_standing(DEFENSE) * 8;
     let mut reserve_dist = 0i64;
@@ -522,7 +522,7 @@ pub(crate) fn relocate_move() -> bool {
     // alone on the road.
     if frame - ld(&RELOCATE_ESCORT_FRAME) >= 300 {
         st(&RELOCATE_ESCORT_FRAME, frame);
-        let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+        let mut units = [Techno(NO_HANDLE); 96];
         let len = collect_army(&mut units);
         if len > 0 {
             // Pursuit intercept: enemies already on the MCV get an
@@ -531,14 +531,14 @@ pub(crate) fn relocate_move() -> bool {
             // whole army guards the MCV and travels with it.
             if get(mcv, Prop::NearbyEnemyCount).unwrap_or(0) > 0 {
                 if let Ok(cell) = get(mcv, Prop::Cell).map(Cell) {
-                    let _ = me().order(&Order::attack_move(&units[..len], cell));
+                    let _ = order_attack_move(&units[..len], cell);
                 }
             } else {
                 // Escort leads to the destination instead of
                 // guarding the MCV: guard clusters the whole army
                 // on the MCV cell and blocks its exit (1v3: MCV
                 // out at 47,97 hp100, never moved, died in place).
-                let _ = me().order(&Order::attack_move(&units[..len], dest));
+                let _ = order_attack_move(&units[..len], dest);
             }
         }
     }

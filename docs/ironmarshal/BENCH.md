@@ -2145,3 +2145,23 @@ to ops-money baseline; 4v4 Death1 vs Brutal all defeated
 layout only), audit zero, stopped=no; default-off flat120
 crossing 84/4/112 final_hash cd280674714a981d,
 ironmarshal_sim=0. cargo check wasm32 passed.
+
+## 2026-12-27 转移频率治理 + 试玩问题修复（feature/relocation-frequency）
+
+基线（main d6cc5cba6a，含 bot 拆分）：4v4 冷酷 Death seed1 全灭 45960，ops_max 475260，audit 全零；Death7 42588、PowdrKeg1 26818、Roulette1 34025。
+
+诊断：Death1 四席转移并非连环失控——seat5 两次（16096 空军门边缘、24391 二转）、seat4/3/2 各一次；触发时防御常与敌相当甚至更强（seat2 enemy117/air84/defense160），表面像守得住却跑。八组转移消融全部不优于基线：二转冷却 14000→39890、地面 stand-fast→42453（ops 498533）、空军门 2 倍 AA→37452、地面比更早转移→40274、二转仅 doomed→37851、转移后停攻 6000→45960 中性、目的地 ally 加分清零（连带冷却清零）→43814、冷却 6000→45960 中性。结论：转移阈值已在局部最优附近，盲调有害；真杠杆是转移后恢复、MCV 展开成功率、经济吞吐与兵种火力。
+
+试玩问题根源与修复：
+- MCV 展开重试卡死（tries 219/291/327）：deploy 移动重试只等固定 240 帧就下展开令，MCV 未走完被打断停在坏地面反复 refused；护卫散开要求 RELOCATIONS>0，非危机 MCV 被自家单位堵 footprint 不散开。修复：等待改为 radius*50 帧，散开去掉转移条件并含矿车/工程师；expansion 展开重试等待 300→600。
+- 巡线只有一部分兵执行：collect_army 缓冲与单条 order 均为 64，超额单位（多为步兵尾部）永不被收集。修复：缓冲 96（128 版 Death7 有席 ops 超预算停机，弃），attack-move 按 32 分批下令（defend/双路/波次/护卫）。
+- 屯兵矿区、idle 傻站：无 rally，生产单位停工厂出口/idle 不索敌。修复 idle_regroup：frame>6000 每 900 帧，home 35 格内 idle 单位敌在脚下 attack-move 自身格索敌，否则向避矿 rally 环集结；排除 retreating/hero/scout/harass/dual/ambush。fix1 版开局即搬单位 Death1 39184，收紧后恢复。
+- 后期不动/多重工少兵：train 队列 cap 固定 5 不随重工增加，rich_spend 在 vehicle_core 满时停产。修复 queue_cap 随重工 +2/座（上限 +6），rich_spend 扩为 money>=8000 且 army<64 也续产。
+- 防守不会守：电力余量 cap 150，盟军建造序列电厂只到 3，光棱塔多时打掉一两个电厂即停电。修复 margin cap 300、电厂上限 8、盟军序列加 POWER 4、电厂放置间距惩罚三倍分散。家里坦克少：波次 reserve 原为收集尾部（步兵），车辆全出门；改为均匀抽取 reserve，车辆留家。盟友援军零星送：aid 上限 8→12 且 aid<6 且威胁<12 不出（集结再上）。分基地裸奔：place() 全部锚主基地，分基地无电/防/产；改为分基地缺 POWER1/DEFENSE2/WAR1/BARRACKS1 时锚分基地放置，候选搜索中心随锚点。
+- 基地太多/两基地挨一起/花钱造基地：扩张 MCV 上限 yards<3 无地图区分。修复建造场上限按地图跨度：MAP_SPAN>=180 最多 3，否则 2；省下的钱进兵。扩张展开后必须跟进建造（上条 place 锚点）。兵线添油：波次 reserve 均匀抽取 + idle 集结 + aid 集结门槛，成波不添油（见 AI-DESIGN 原则）。
+- 苏军整体拉/不修桥/后期火力：诊断为苏军 support V3 比例 1/6、Apoc 钱门槛 2000（钱常钉近 0）、桥修工程师门槛 money>=6000/army>=18、桥修距离 40 格、重试锁 2700。试改（support 1/4、Apoc 1200、工程师 3000/14、距离 64、锁 900）与 ops 节流合并的 fix3 版 Death1 46399 但一席 ops 停机、Death7 36559，整体变差，已回退；苏军/桥修单项消融留待下一轮，不盲改。
+- 堵车与寻路开关：铁帅寻路增强默认关（Logan 拍板），未勾选时是上游 VERA20K 寻路；Game Options 第一页“VERA20K 寻路”是上游改进 vs 原版，翻页“铁帅寻路增强”才是 adaptive+faction 叠加层，两者可同勾。试玩堵桥先确认开关已勾。
+
+结果（fix2，缓冲128）：Death1 55196（基线 45960）、PowdrKeg1 26913、Roulette1 34950、amazon seed1/7/13 建筑 19/25/14；但 Death7 39451 且一席 ops 超预算停机。fix4（缓冲96+idle budget400k）：Death1 46451、Death7 34874，ops_max<=449584 无停机。fix5（关 idle）：Death1 36080、Death7 36952，idle 集结净有益。fix6（fix4+防守全包：电力300/盟军电厂4/分基地锚点/reserve均匀/基地上限/援军集结）Death1 35301、Death7 36478 全面变差，已拆包：电力余量降至200保留、电厂分散保留、基地上限与援军集结保留，分基地锚点与 reserve 均匀抽取回退（原则记 AI-DESIGN，实现待更温和版本）。fix7（36745/30864）仍差，继续拆至 fix8=fix4+建造场上限：Death1 46451、Death7 34874 与 fix4 逐项相同（上限在 Death 未触发），ops_max<=449584，audit 全零。防守全包原则记 AI-DESIGN，温和实现待下一轮单项消融。仍未 4v4 赢冷酷，部分席 credits 仍堆，经济吞吐是下一杠杆。
+- 巡线坦克停下扭动：地面巡线是长距离 Move，恰是 interface hold（move_only 长途分批）执法范围——相位内让行方向的前进步被 `interface_hold_blocks` 拒绝，横向/后退步仍允许，于是停下左右扭动，相位翻转后继续；convoy yield 同理。开关关时咱们执法全关，扭动只可能来自上游寻路或 bot 重下令；开关开且长途巡线出现停-扭-继续是设计内的分批等待，不是 VERA 与铁帅冲突。判别法：同一巡线关开关复现则上游，开开关才出现则 interface hold。后续可给巡线/玩家显式命令豁免 hold（玩家命令优先原则），待拍板。
+- 中文调试日志：状态行每 3000 帧输出中文（阵营/模式/钱/兵力/建造场/转移次数/展开重试/波次），节流不刷屏，ops 仅复用已有计数。
