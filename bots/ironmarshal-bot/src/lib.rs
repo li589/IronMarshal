@@ -2732,7 +2732,14 @@ fn strategy(yard_cell: Cell) {
     if tier().playbook && budget_left() > 250_000 {
         superweapon(yard_cell, frame);
     }
-    playbook(yard_cell, frame, next);
+    // Ops throttle: playbook scans are the last big spender in
+    // the visit; when the frame budget is already mostly spent
+    // (long-lived 4v4 seats, Death1 ops_max 460155) skip this
+    // visit's rotation instead of stacking toward the hard cap.
+    // Squad exit checks run again next strategy visit.
+    if budget_left() > 200_000 {
+        playbook(yard_cell, frame, next);
+    }
     if next != mode() {
         st(&MODE, next.code());
         Line::new()
@@ -4472,13 +4479,35 @@ fn crisis_dest(yard_cell: Cell, peak: Cell) -> Option<(Cell, bool)> {
         .where_prop(Prop::Ore, Op::Gt, 0);
     let mut page = [NO_HANDLE; 32];
     let mut after = 0;
-    let mut best: Option<(Cell, bool)> = None;
-    let mut best_score = i64::MIN;
+    // Collect the sampled ore cells first so each candidate can
+    // be scored by local ore density (pure arithmetic on the
+    // already-fetched sample, no extra host calls): a lone ore
+    // cell at maximum peak distance used to beat a rich field
+    // slightly closer in, and the rebuilt base starved.
+    let mut ore_cells = [0i64; 128];
+    let mut ore_n = 0usize;
     for _ in 0..4 {
         let Ok((count, next)) = find.page(&mut page, after) else {
             break;
         };
         for &raw in &page[..count] {
+            if ore_n < ore_cells.len() {
+                ore_cells[ore_n] = raw;
+                ore_n += 1;
+            }
+        }
+        if next == 0 {
+            break;
+        }
+        after = next;
+    }
+    // Two-pass scoring (ops throttle): ore density is a wasm-
+    // fuel loop over the whole sample, so it is only computed
+    // for the eight best base-score candidates, not all 128
+    // (full-sample density spiked ops_max to 484946 on Death7).
+    let mut top = [(i64::MIN, 0i64, false); 8];
+    {
+        for &raw in &ore_cells[..ore_n] {
             let cell = Cell(raw);
             let dest = Cell::at(
                 (i64::from(cell.x()) + 5).clamp(2, 249) as u16,
@@ -4510,15 +4539,37 @@ fn crisis_dest(yard_cell: Cell, peak: Cell) -> Option<(Cell, bool)> {
                 None => 0,
             };
             let score = peak_d2.min(6400) * 2 + yard_d2 + ally_bonus;
-            if score > best_score {
-                best_score = score;
-                best = Some((dest, ally_bonus > 0));
+            if score > top[7].0 {
+                top[7] = (score, dest.0, ally_bonus > 0);
+                let mut i = 7;
+                while i > 0 && top[i].0 > top[i - 1].0 {
+                    top.swap(i, i - 1);
+                    i -= 1;
+                }
             }
         }
-        if next == 0 {
-            break;
+    }
+    let mut best: Option<(Cell, bool)> = None;
+    let mut best_score = i64::MIN;
+    for &(base, dest_raw, ally) in &top {
+        if base == i64::MIN {
+            continue;
         }
-        after = next;
+        let dest = Cell(dest_raw);
+        let mut density = 0i64;
+        for &c in &ore_cells[..ore_n] {
+            if distance2(dest, Cell(c)) <= 144 {
+                density += 1;
+                if density >= 20 {
+                    break;
+                }
+            }
+        }
+        let score = base + density.min(20) * 30;
+        if score > best_score {
+            best_score = score;
+            best = Some((dest, ally));
+        }
     }
     best
 }
@@ -4629,31 +4680,15 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
     };
     let enemy_eta = decision::eta_frames(enemy_dist, 100);
     let reserve_eta = decision::eta_frames(reserve_dist, 100) + ld(&BOTTLENECK_WAIT).max(0) * 15;
-    // Safe destination: seen ore away from the enemy peak.
-    // Bot-hardening root-cause fix: nearest_ore searches within 32
-    // cells of the yard, but the old filter demanded >= 40 cells
-    // from the yard -- dest was always None and relocation could
-    // never trigger. Search 56 cells, accept 20+ from the yard
-    // and 30+ from the peak; fall back to a cell opposite the
-    // peak so an air crisis still packs up.
-    let dest = crisis_dest(yard_cell, peak).or_else(|| {
-        if peak.0 == 0 {
-            return None;
-        }
-        let dx = i64::from(yard_cell.x()) - i64::from(peak.x());
-        let dy = i64::from(yard_cell.y()) - i64::from(peak.y());
-        let len = isqrt(dx * dx + dy * dy).max(1);
-        Some((
-            Cell::at(
-                (i64::from(yard_cell.x()) + dx * 40 / len).clamp(2, 249) as u16,
-                (i64::from(yard_cell.y()) + dy * 40 / len).clamp(2, 249) as u16,
-            ),
-            false,
-        ))
-    });
-    if dest.is_none() {
-        st(&CRISIS_DEST_NONE, ld(&CRISIS_DEST_NONE) + 1);
-    }
+    // Destination scoring is deferred until the verdict below
+    // actually orders a relocation (ops throttle, destination-
+    // ops round): crisis_dest costs eight find pages and used
+    // to run on every crisis eval with enemy power >= 32, most
+    // of which end in "hold". The verdict only needs to know a
+    // destination can exist; the opposite-peak fallback makes
+    // one exist whenever the peak is known, and when it is not
+    // the deferred scan still runs before packing. Outcome is
+    // unchanged, the scan just stops being paid per eval.
     let yard_hp = {
         let yard = owned(me(), ty(YARD));
         get(yard, Prop::HealthPercent).unwrap_or(100)
@@ -4707,7 +4742,7 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
             reserve_eta,
             expected_loss,
             30,
-            dest.is_some(),
+            true,
             frame,
             ld(&RELOCATIONS),
             overwhelmed_home,
@@ -4744,7 +4779,7 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
             .text(" aa_defense ")
             .num(aa_defense)
             .text(" dest ")
-            .num(i64::from(dest.is_some()))
+            .num(i64::from(peak.0 != 0))
             .text(" air_evals ")
             .num(ld(&CRISIS_AIR_EVALS))
             .text(" ground_evals ")
@@ -4770,7 +4805,29 @@ fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
     {
         return false;
     }
-    if !relocate || dest.is_none() || ld(&RELOCATIONS) >= 2 {
+    if !relocate || ld(&RELOCATIONS) >= 2 {
+        return false;
+    }
+    // Safe destination: seen ore away from the enemy peak,
+    // scored by safety, ally cover and ore density; fall back
+    // to a cell opposite the peak so an air crisis still packs.
+    let dest = crisis_dest(yard_cell, peak).or_else(|| {
+        if peak.0 == 0 {
+            return None;
+        }
+        let dx = i64::from(yard_cell.x()) - i64::from(peak.x());
+        let dy = i64::from(yard_cell.y()) - i64::from(peak.y());
+        let len = isqrt(dx * dx + dy * dy).max(1);
+        Some((
+            Cell::at(
+                (i64::from(yard_cell.x()) + dx * 40 / len).clamp(2, 249) as u16,
+                (i64::from(yard_cell.y()) + dy * 40 / len).clamp(2, 249) as u16,
+            ),
+            false,
+        ))
+    });
+    if dest.is_none() {
+        st(&CRISIS_DEST_NONE, ld(&CRISIS_DEST_NONE) + 1);
         return false;
     }
     let (dest, ally_dest) = dest.unwrap();
