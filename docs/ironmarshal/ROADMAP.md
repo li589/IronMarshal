@@ -367,3 +367,24 @@ Release packaging should cover all of them:
   buildings worse; 4v4 Death1 45960 vs 45391 baseline,
   still no win, ops_max 489388 watch. Next: garrison
   city-map trigger, steal/wall, ops trim.
+
+- Ops throttle + seed1 money pile (2026-12-27): budget
+  gates tightened (bridge/superweapon 300k, playbook 280k
+  remaining); 4v4 Death1 45960 identical, ops_max
+  489388 -> 471593 (450k soft cap still over; 300k gate
+  cliff to 39956). Seed1 money pile diagnosed as late
+  relocation churn + production-bound spend; rich-defense /
+  deep-queue / rebuild-throttle / rotation-6 ablations all
+  worse, reverted (BENCH). Next: relocation frequency.
+- Bot module split (Logan 2026-12-27, next round, pure
+  refactor, bench item-identical required): lib.rs 6102
+  lines -- state/sides/search/start/tick/deploy ~1130,
+  economy (build/place/harvester/expansion/bridge/ally/
+  congestion/naval/train) ~1700, opening ~480, strategy/
+  scan/defend/attack ~750, micro ~200, playbook/super/
+  fronts/tactics/air ~825, crisis ~600, hero/kite/lure
+  ~425. Split into state.rs / economy.rs / opening.rs /
+  strategy.rs / tactics.rs / crisis.rs (decision.rs stays
+  pure core); deferred this round because ops/money edits
+  touched the same file and behavior-identical verification
+  needs its own bench pass.
