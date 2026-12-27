@@ -1,0 +1,1696 @@
+//! Economy: build order placement, harvester care, expansion,
+//! blocker selling, bridge doctrine, ally aid, congestion adjustment,
+//! naval sorties, and unit training queues.
+
+use crate::*;
+
+// ----------------------------------------------------------------- Build
+
+pub(crate) fn build(yard_cell: Cell) {
+    let house = me();
+    // Defense structures have their own factory queue (M5f root cause:
+    // a ready defense was never placed, its queue stayed full, and
+    // every later defense queue attempt was refused asynchronously).
+    if get(house, Prop::Factory_Defense_Ready).unwrap_or(0) != 0 {
+        let product = TypeRef(get(house, Prop::Factory_Defense_Type).unwrap_or(0));
+        place(product, yard_cell);
+        return;
+    }
+    if get(house, Prop::Factory_Building_Ready).unwrap_or(0) != 0 {
+        let product = TypeRef(get(house, Prop::Factory_Building_Type).unwrap_or(0));
+        place(product, yard_cell);
+        return;
+    }
+    // Low power jumps the build order.
+    if get(house, Prop::LowPower).unwrap_or(0) != 0
+        && count_standing(POWER) < 6
+        && get(house, Prop::Factory_Building_Queued).unwrap_or(0) == 0
+    {
+        let _ = house.order(&Order::queue_production(ty(POWER)));
+        return;
+    }
+    // Opening close-start branch: nearest enemy start <= 52 cells
+    // means contact comes early -- one static defense ahead of the
+    // normal order once barracks+refinery stand (throttled: a
+    // prerequisite refusal must not spam the queue).
+    if OPEN_CLOSE_ON
+        && tier().playbook
+        && ld(&OPEN_CLOSE) == 1
+        && count_standing(DEFENSE) == 0
+        && count_standing(BARRACKS) > 0
+        && count_standing(REFINERY) > 0
+        // Tesla/prism prerequisites include radar: queueing before
+        // it stands only draws async prerequisite refusals and
+        // blocks that visit's building queue (amazon probe).
+        && (ld(&SIDE) == 2 || count_standing(RADAR) > 0)
+        && (ld(&THREAT_NEAR) > 0 || ld(&ENEMY_POWER_NEAR) > 0 || i64::from(frame()) > 9000)
+        && get(house, Prop::Factory_Defense_Queued).unwrap_or(0) == 0
+        && get(house, Prop::Money).unwrap_or(0) >= 600
+        && ld(&OPEN_BUNKER_QUEUED) == 0
+        && i64::from(frame()) < 15000
+        && i64::from(frame()) - ld(&OPEN_BUNKER_FRAME) >= 1800
+    {
+        st(&OPEN_BUNKER_FRAME, i64::from(frame()));
+        st(&OPEN_BUNKER_QUEUED, 1);
+        if house.order(&Order::queue_production(ty(DEFENSE))).is_ok() {
+            Line::new()
+                .text("ironmarshal: opening close-start defense queued")
+                .log();
+            return;
+        }
+    }
+    // Crisis-survival rebuild: for a while after a relocation
+    // arrival, the new site gets power -> refinery -> AA defense
+    // -> barracks -> war factory by near-yard counts, ahead of the
+    // normal order (old-site survivors otherwise satisfy every
+    // target and the new yard stands naked under the next wave).
+    if ld(&RELOCATIONS) > 0 && i64::from(frame()) - ld(&RELOCATE_ARRIVED_FRAME) < 12000 {
+        let air_threat = i64::from(frame()) - ld(&AIR_INTEL_FRAME) < 12000;
+        let rebuild: [(usize, i64); 5] = [
+            (POWER, 1),
+            (REFINERY, 2),
+            (AA_DEFENSE, if air_threat { 2 } else { 0 }),
+            (BARRACKS, 1),
+            (WAR_FACTORY, 2),
+        ];
+        for (slot, target) in rebuild {
+            if target == 0 || ty(slot).is_none() || count_near(slot, yard_cell) >= target {
+                continue;
+            }
+            let busy = if slot == AA_DEFENSE {
+                get(house, Prop::Factory_Defense_Queued).unwrap_or(0)
+            } else {
+                get(house, Prop::Factory_Building_Queued).unwrap_or(0)
+            };
+            // AA defense needs radar standing; without it the queue
+            // order is refused asynchronously every visit and blocks
+            // barracks/war-factory rebuild behind it (seed13 slot 22
+            // spam, 15879 credits idle). Throttle repeat attempts of
+            // the same slot for the same reason.
+            if slot == AA_DEFENSE && count_standing(RADAR) == 0 {
+                continue;
+            }
+            if ld(&REBUILD_SLOT) == slot as i64 && i64::from(frame()) - ld(&REBUILD_FRAME) < 900 {
+                continue;
+            }
+            // Team-play rebuild speed: queue two deep when rich
+            // (stop-loss refunds pile up; a single-deep queue left
+            // the new site naked for thousands of frames).
+            let money = get(house, Prop::Money).unwrap_or(0);
+            if (busy == 0 || (busy < 2 && money >= 3000)) && money >= 600 {
+                st(&REBUILD_SLOT, slot as i64);
+                st(&REBUILD_FRAME, i64::from(frame()));
+                if house.order(&Order::queue_production(ty(slot))).is_ok() {
+                    Line::new()
+                        .text("ironmarshal: crisis rebuild queue slot ")
+                        .num(slot as i64)
+                        .log();
+                }
+                return;
+            }
+            break;
+        }
+    }
+    // Playtest navy: waterside maps get a shipyard after radar.
+    // Water = seen cells passable to float movement near the yard.
+    if tier().playbook
+        && !ty(SHIPYARD).is_none()
+        && count_standing(RADAR) > 0
+        && count_standing(SHIPYARD) == 0
+        && get(house, Prop::Factory_Building_Queued).unwrap_or(0) == 0
+        && count_standing(REFINERY) >= 3
+        && get(house, Prop::Money).unwrap_or(0) >= 5000
+    {
+        let frame = i64::from(frame());
+        if frame - ld(&WATER_CHECK_FRAME) >= 1800 {
+            st(&WATER_CHECK_FRAME, frame);
+            let mut find = Find::cells()
+                .near(yard_cell, 28 * 256)
+                .seen_by(me())
+                .where_prop(Prop::Passable_Float, Op::Eq, 1);
+            let mut page = [NO_HANDLE; 32];
+            let water = find.page(&mut page, 0).map_or(0, |(c, _)| c as i64);
+            st(&WATER_NEAR, water);
+        }
+        if ld(&WATER_NEAR) >= 8 {
+            if house.order(&Order::queue_production(ty(SHIPYARD))).is_ok() {
+                Line::new().text("ironmarshal: shipyard queued").log();
+                return;
+            }
+        }
+    }
+    // Superweapon buildings after the lab, economy established
+    // (refineries >= 3), money gate low: production cost is paid over build time and
+    // the bot pins credits near zero, so a rich gate never fires
+    // (90k amazon probe: money < 2000 at every status line).
+    // Playbook tiers only: the easy tier neither builds nor fires.
+    // Late-game gate: queuing a 2500-credit super building at
+    // lab time stalls the building queue for tens of thousands
+    // of frames (amazon seed13 defeated, seed1 spent 76820 ->
+    // 52649). Superweapons are a late-game lever; start them
+    // once the economy/army can absorb the queue time. Expert
+    // tier starts earlier (15000): its whole point is the full
+    // playbook, and a normal-tier 33000 start never finished
+    // paying for the building in the 90k amazon probe (queued
+    // 52651, money pinned at 0, super1/2 stayed 0/0). No money/
+    // army gate on retries: a single queued attempt can be
+    // refused asynchronously, and money>=800/army>=18 rarely
+    // re-align for the retry (expert 90k probe: one attempt at
+    // 16771, never landed). Frame+lab+refinery is the gate.
+    if tier().playbook
+        && i64::from(frame()) >= if ld(&TIER) >= 2 { 15000 } else { 33000 }
+        && count_standing(LAB) > 0
+        && count_standing(REFINERY) >= 3
+        && get(house, Prop::Factory_Building_Queued).unwrap_or(0) == 0
+    {
+        // Throttle attempts: Factory_Building_Queued reads 0 while
+        // the super building itself is in production, so an
+        // unthrottled check re-queues it every visit and spams
+        // async QUEUE_FULL refusals (90k probe).
+        if i64::from(frame()) - ld(&SW_QUEUE_FRAME) < 1800 {
+            // fall through to the normal build order
+        } else {
+            for slot in [SUPER1, SUPER2] {
+                if !ty(slot).is_none() && count_standing(slot) == 0 {
+                    st(&SW_QUEUE_FRAME, i64::from(frame()));
+                    if house.order(&Order::queue_production(ty(slot))).is_ok() {
+                        Line::new()
+                            .text("ironmarshal: superweapon building queued slot ")
+                            .num(slot as i64)
+                            .log();
+                        return;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    // Combined arms: AA defense structures only when remembered
+    // enemy air is real (bench ablation: unconditional AA cannons
+    // delayed lab/economy and lost the amazon cell; Kirov groups in
+    // live 4v4 are exactly the remembered-air case).
+    if tier().playbook
+        && !ty(AA_DEFENSE).is_none()
+        && count_standing(RADAR) > 0
+        && count_standing(AA_DEFENSE) < 2
+        && i64::from(frame()) - ld(&AIR_INTEL_FRAME) < 9000
+        && ld(&AIR_INTEL_COUNT) >= 4
+        && get(house, Prop::Factory_Defense_Queued).unwrap_or(0) == 0
+        && get(house, Prop::Money).unwrap_or(0) >= 1500
+    {
+        let _ = house.order(&Order::queue_production(ty(AA_DEFENSE)));
+        return;
+    }
+    let order = build_order();
+    let mut counts = [0i64; 19];
+    let mut targets = [0i64; 19];
+    for (i, &(slot, target)) in order.iter().enumerate() {
+        counts[i] = count_standing(slot);
+        targets[i] = target;
+    }
+    let frame = i64::from(frame());
+    let mut entry = decision::next_build(&counts, &targets);
+    // Skip an entry whose prerequisites are not met yet (queue keeps
+    // being refused): try the next unsatisfied entry for a while.
+    if entry == Some(ld(&SKIP_ENTRY) as usize) && frame < ld(&SKIP_UNTIL) {
+        entry = (0..order.len()).find(|&i| i as i64 != ld(&SKIP_ENTRY) && counts[i] < targets[i]);
+    }
+    let Some(entry) = entry else {
+        // Build order exhausted: convert surplus money into more
+        // economy/production instead of letting it sit.
+        let kind = tier().surplus_build(
+            get(house, Prop::Money).unwrap_or(0),
+            count_standing(REFINERY),
+            count_standing(WAR_FACTORY),
+            count_standing(DEFENSE),
+        );
+        let slot = match kind {
+            1 => REFINERY,
+            2 => WAR_FACTORY,
+            3 => BARRACKS,
+            4 => DEFENSE,
+            5 => POWER,
+            _ => return,
+        };
+        if slot == POWER {
+            let margin = get(house, Prop::PowerOutput).unwrap_or(0)
+                - get(house, Prop::PowerDrain).unwrap_or(0);
+            if !decision::power_plant_wanted(false, margin, count_standing(POWER)) {
+                return;
+            }
+        }
+        let busy = if slot == DEFENSE || slot == AA_DEFENSE {
+            get(house, Prop::Factory_Defense_Queued).unwrap_or(0)
+        } else {
+            get(house, Prop::Factory_Building_Queued).unwrap_or(0)
+        };
+        if busy == 0 {
+            let _ = house.order(&Order::queue_production(ty(slot)));
+        }
+        return;
+    };
+    let (slot, slot_target) = order[entry];
+    // Playtest: power plants were overbuilt. Above the margin cap the
+    // POWER entry is skipped (low power still jumps the order above).
+    if slot == POWER {
+        let margin =
+            get(house, Prop::PowerOutput).unwrap_or(0) - get(house, Prop::PowerDrain).unwrap_or(0);
+        if !decision::power_plant_wanted(
+            get(house, Prop::LowPower).unwrap_or(0) != 0,
+            margin,
+            counts[entry],
+        ) {
+            if let Some(next) =
+                (entry + 1..order.len()).find(|&i| counts[i] < targets[i] && order[i].0 != POWER)
+            {
+                let (nslot, _) = order[next];
+                let nbusy = if nslot == DEFENSE || nslot == AA_DEFENSE {
+                    get(house, Prop::Factory_Defense_Queued).unwrap_or(0)
+                } else {
+                    get(house, Prop::Factory_Building_Queued).unwrap_or(0)
+                };
+                if nbusy == 0 {
+                    let _ = house.order(&Order::queue_production(ty(nslot)));
+                }
+            }
+            return;
+        }
+    }
+    // Bot-hardening rebuild guard: lab/radar/third-plus production
+    // waits while the army is below fighting strength and money is
+    // tight, so a lost wave can be rebuilt instead of watching a
+    // lab finish over an empty base.
+    let essential = matches!(slot, POWER | DEFENSE | AA_DEFENSE)
+        || (matches!(slot, BARRACKS | REFINERY | WAR_FACTORY) && slot_target <= 2);
+    // While saving for the expansion MCV, non-essential buildings
+    // also wait -- otherwise the build queue drains the fund the
+    // combat-queue cap is trying to pile up.
+    if !essential
+        && decision::expansion_saving(
+            frame,
+            get(house, Prop::Money).unwrap_or(0),
+            count_standing(REFINERY),
+            army_size(),
+            count_standing(YARD),
+            count_standing(MCV),
+            mode() == Mode::Defend,
+            count_standing(DEPOT) > 0 || (ld(&SIDE) == 2 && count_standing(LAB) > 0),
+        )
+    {
+        return;
+    }
+    if !decision::building_queue_allowed(
+        essential,
+        army_size(),
+        get(house, Prop::Money).unwrap_or(0),
+        frame,
+    ) {
+        return;
+    }
+    let busy = if slot == DEFENSE || slot == AA_DEFENSE {
+        get(house, Prop::Factory_Defense_Queued).unwrap_or(0)
+    } else {
+        get(house, Prop::Factory_Building_Queued).unwrap_or(0)
+    };
+    if busy != 0 {
+        return;
+    }
+    // Watchdog: queue_production is accepted synchronously but refused
+    // asynchronously (prerequisite), so the refusal streak below never
+    // fires and one entry can stall the whole build order (M5f root
+    // cause: defense before lab, buildings stuck at 9). If the same
+    // entry was queued a while ago and nothing is queued/ready, count
+    // a failed attempt; after a few, skip the entry and move on.
+    if ld(&QUEUE_ENTRY) == entry as i64
+        && frame - ld(&QUEUE_FRAME) >= 90
+        && get(house, Prop::Money).unwrap_or(0) >= 2000
+    {
+        let tries = ld(&QUEUE_TRIES) + 1;
+        st(&QUEUE_TRIES, tries);
+        st(&QUEUE_FRAME, frame);
+        if tries >= 3 {
+            st(&SKIP_ENTRY, entry as i64);
+            st(&SKIP_UNTIL, frame + 1800);
+            st(&QUEUE_TRIES, 0);
+            st(&QUEUE_ENTRY, -1);
+            Line::new()
+                .text("ironmarshal: build watchdog skipping entry ")
+                .num(entry as i64)
+                .text(" refused ")
+                .num(ld(&QUEUE_REFUSED))
+                .log();
+            return;
+        }
+    }
+    if house.order(&Order::queue_production(ty(slot))).is_ok() {
+        if ld(&QUEUE_ENTRY) != entry as i64 {
+            st(&QUEUE_ENTRY, entry as i64);
+            st(&QUEUE_TRIES, 0);
+            st(&QUEUE_FRAME, frame);
+        }
+        return;
+    }
+    // Refused (money or prerequisite). Money resolves itself; a long
+    // refusal streak on one entry means prerequisite: skip it briefly.
+    if ld(&QUEUE_ENTRY) != entry as i64 {
+        st(&QUEUE_ENTRY, entry as i64);
+        st(&QUEUE_TRIES, 0);
+    }
+    let tries = ld(&QUEUE_TRIES) + 1;
+    st(&QUEUE_TRIES, tries);
+    if tries >= 20 && get(house, Prop::Money).unwrap_or(0) >= 2000 {
+        st(&SKIP_ENTRY, entry as i64);
+        st(&SKIP_UNTIL, frame + 900);
+        st(&QUEUE_TRIES, 0);
+        Line::new()
+            .text("ironmarshal: skipping build entry ")
+            .num(entry as i64)
+            .log();
+    }
+}
+
+pub(crate) fn place(building: TypeRef, yard_cell: Cell) {
+    // Refineries anchor to the nearest seen ore patch (expansion
+    // utility: ore first, then distance); everything else rings the yard.
+    // With an expansion yard standing, new refineries anchor to
+    // the expansion field (farthest yard from home), not home ore.
+    let refinery_anchor_yard = if building.0 == ty(REFINERY).0 && count_standing(YARD) >= 2 {
+        let mut yards = [Techno(NO_HANDLE); 4];
+        let ylen = collect(YARD, &mut yards, 0);
+        let mut best_yard = yard_cell;
+        let mut best_d2 = 0i64;
+        for &yard in &yards[..ylen] {
+            if let Ok(cell) = get(yard, Prop::Cell).map(Cell) {
+                let d2 = distance2(cell, yard_cell);
+                if d2 > best_d2 {
+                    best_d2 = d2;
+                    best_yard = cell;
+                }
+            }
+        }
+        best_yard
+    } else {
+        yard_cell
+    };
+    let anchor = if building.0 == ty(REFINERY).0 {
+        nearest_ore(refinery_anchor_yard).unwrap_or(refinery_anchor_yard)
+    } else {
+        yard_cell
+    };
+    // Playtest: buildings packed so tight one superweapon wiped the
+    // block, and new buildings sealed production/refinery exits.
+    // Wider ring + spacing penalty + exit-corridor penalty (soft:
+    // a cramped start can still place, just not by preference).
+    let mut own_cells = [0i64; 64];
+    let mut own_prod = [0i64; 24];
+    let (mut own_len, mut prod_len) = (0usize, 0usize);
+    for slot in [
+        POWER,
+        BARRACKS,
+        REFINERY,
+        WAR_FACTORY,
+        RADAR,
+        LAB,
+        DEFENSE,
+        AA_DEFENSE,
+        YARD,
+    ] {
+        let mut buf = [Techno(NO_HANDLE); 16];
+        let n = collect(slot, &mut buf, 0);
+        for &b in &buf[..n] {
+            if let Ok(cell) = get(b, Prop::Cell).map(Cell) {
+                if own_len < own_cells.len() {
+                    own_cells[own_len] = cell.0;
+                    own_len += 1;
+                }
+                if matches!(slot, BARRACKS | REFINERY | WAR_FACTORY) && prod_len < own_prod.len() {
+                    own_prod[prod_len] = cell.0;
+                    prod_len += 1;
+                }
+            }
+        }
+    }
+    let placing_prod = building.0 == ty(BARRACKS).0
+        || building.0 == ty(REFINERY).0
+        || building.0 == ty(WAR_FACTORY).0;
+    let target = 36 + 12 * ld(&PLACE_FAILS).min(8);
+    let mut find = Find::cells()
+        .near(
+            yard_cell,
+            ((24 + ld(&PLACE_NOCAND).min(16) + ld(&PLACE_FAILS).min(8)) * 256) as i32,
+        )
+        .of_type(building)
+        .seen_by(me())
+        .where_prop(Prop::Placeable, Op::Eq, 1);
+    let mut cells = [NO_HANDLE; 64];
+    let mut best = NO_HANDLE;
+    let mut best_score = i64::MAX;
+    let mut after = 0;
+    // Ops throttle: 2 pages (128 candidates) score as well as 4.
+    for _ in 0..2 {
+        let Ok((count, next)) = find.page(&mut cells, after) else {
+            break;
+        };
+        for &raw in &cells[..count] {
+            let cand = Cell(raw);
+            let mut score = if anchor.0 != yard_cell.0 {
+                distance2(cand, anchor) + distance2(cand, yard_cell) / 4
+            } else {
+                (distance2(cand, yard_cell) - target).abs()
+            };
+            let mut nearest = i64::MAX;
+            for &own in &own_cells[..own_len] {
+                nearest = nearest.min(distance2(cand, Cell(own)));
+            }
+            score += decision::spacing_penalty(nearest);
+            for &prod in &own_prod[..prod_len] {
+                let p = Cell(prod);
+                // Candidate sealing a standing exit corridor.
+                score += decision::exit_corridor_penalty(
+                    i64::from(cand.x()) - i64::from(p.x()),
+                    i64::from(cand.y()) - i64::from(p.y()),
+                );
+                // Production candidate whose own corridor is blocked.
+                if placing_prod {
+                    score += decision::exit_corridor_penalty(
+                        i64::from(p.x()) - i64::from(cand.x()),
+                        i64::from(p.y()) - i64::from(cand.y()),
+                    );
+                }
+            }
+            if score < best_score {
+                best = raw;
+                best_score = score;
+            }
+        }
+        if next == 0 {
+            break;
+        }
+        after = next;
+    }
+    if best != NO_HANDLE {
+        if me()
+            .order(&Order::place_ready_building(building, Cell(best)))
+            .is_ok()
+        {
+            st(&PLACE_OK, ld(&PLACE_OK) + 1);
+        }
+    } else {
+        st(&PLACE_NOCAND, ld(&PLACE_NOCAND) + 1);
+        let frame = i64::from(frame());
+        if frame - ld(&PLACE_LOG_FRAME) >= 900 {
+            st(&PLACE_LOG_FRAME, frame);
+            Line::new()
+                .text("ironmarshal: place no candidate type ")
+                .num(building.0)
+                .text(" fails ")
+                .num(ld(&PLACE_FAILS))
+                .text(" nocand ")
+                .num(ld(&PLACE_NOCAND))
+                .log();
+        }
+    }
+}
+
+/// Nearest ore cell the bot has seen (fair play: `seen_by`).
+pub(crate) fn nearest_ore(from: Cell) -> Option<Cell> {
+    nearest_ore_radius(from, 32)
+}
+
+pub(crate) fn nearest_ore_radius(from: Cell, radius: i32) -> Option<Cell> {
+    let mut find = Find::cells()
+        .near(from, radius * 256)
+        .seen_by(me())
+        .where_prop(Prop::Ore, Op::Gt, 0);
+    let mut page = [NO_HANDLE; 32];
+    let mut after = 0;
+    let mut best: Option<Cell> = None;
+    let mut best_utility = i64::MIN;
+    for _ in 0..3 {
+        let Ok((count, next)) = find.page(&mut page, after) else {
+            break;
+        };
+        for &raw in &page[..count] {
+            let cell = Cell(raw);
+            let utility = decision::expansion_utility(1, distance2(cell, from), 0);
+            if utility > best_utility {
+                best_utility = utility;
+                best = Some(cell);
+            }
+        }
+        if next == 0 {
+            break;
+        }
+        after = next;
+    }
+    best
+}
+
+/// M5b harvester care: idle harvesters go back to ore; a harvester with
+/// visible enemies close by gets a guard detachment from the reserve.
+pub(crate) fn harvester_care(yard_cell: Cell, frame: i64) {
+    let mut harvesters = [Techno(NO_HANDLE); 16];
+    let len = collect(HARVESTER, &mut harvesters, 0);
+    if len == 0 {
+        return;
+    }
+    let mut idle = [Techno(NO_HANDLE); 8];
+    let mut idle_len = 0usize;
+    let mut threatened: Option<Techno> = None;
+    for &unit in &harvesters[..len] {
+        let mission = get(unit, Prop::Mission).unwrap_or(-1);
+        let moving = get(unit, Prop::Moving).unwrap_or(0);
+        if idle_len < idle.len()
+            && moving == 0
+            && (mission == Mission::Guard as i64
+                || mission == Mission::AreaGuard as i64
+                || mission == Mission::Stop as i64)
+        {
+            idle[idle_len] = unit;
+            idle_len += 1;
+        }
+        if threatened.is_none() && get(unit, Prop::NearbyEnemyCount).unwrap_or(0) > 0 {
+            threatened = Some(unit);
+        }
+    }
+    if idle_len > 0 {
+        if let Some(ore) = nearest_ore(yard_cell) {
+            let _ = me().order(&Order::harvest(&idle[..idle_len], ore));
+            st(&HARV_RECOVERED, ld(&HARV_RECOVERED) + idle_len as i64);
+        }
+    }
+    // Playtest: harvester on strike -- same cell for a long stretch
+    // (blocked refinery exit / lost route). Re-dispatch to ore.
+    let mut stuck = [Techno(NO_HANDLE); 8];
+    let mut stuck_len = 0usize;
+    for &unit in &harvesters[..len] {
+        let Ok(cell) = get(unit, Prop::Cell).map(Cell) else {
+            continue;
+        };
+        let mut slot = None;
+        for i in 0..HARV_HANDLE.len() {
+            if ld(&HARV_HANDLE[i]) == unit.0 {
+                slot = Some(i);
+                break;
+            }
+            if ld(&HARV_HANDLE[i]) == 0 && slot.is_none() {
+                slot = Some(i);
+            }
+        }
+        let Some(i) = slot else { continue };
+        if ld(&HARV_HANDLE[i]) != unit.0 || ld(&HARV_CELL[i]) != cell.0 {
+            st(&HARV_HANDLE[i], unit.0);
+            st(&HARV_CELL[i], cell.0);
+            st(&HARV_SINCE[i], frame);
+        } else if frame - ld(&HARV_SINCE[i]) >= decision::HARVESTER_STUCK_FRAMES
+            && get(unit, Prop::Storage).unwrap_or(0) == 0
+            && stuck_len < stuck.len()
+        {
+            stuck[stuck_len] = unit;
+            stuck_len += 1;
+            st(&HARV_SINCE[i], frame);
+        }
+    }
+    if stuck_len > 0 {
+        if let Some(ore) = nearest_ore(yard_cell) {
+            let _ = me().order(&Order::harvest(&stuck[..stuck_len], ore));
+            st(&HARV_RECOVERED, ld(&HARV_RECOVERED) + stuck_len as i64);
+            Line::new()
+                .text("ironmarshal: harvester strike recovered ")
+                .num(stuck_len as i64)
+                .text(" total ")
+                .num(ld(&HARV_RECOVERED))
+                .log();
+        }
+    }
+    if let Some(victim) = threatened {
+        if frame - ld(&GUARD_FRAME) >= 600 {
+            st(&GUARD_FRAME, frame);
+            let mut army = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+            let army_len = collect_army(&mut army);
+            let guards = army_len.min(4);
+            if guards > 0 {
+                let _ = me().order(&Order::guard(&army[..guards], victim));
+                Line::new()
+                    .text("ironmarshal: harvester guard dispatched")
+                    .log();
+            }
+        }
+    }
+}
+
+/// Playtest expansion: drive the expansion MCV to a remote seen ore
+/// field and deploy a second yard there (VERA AI behaviour reference:
+/// expand_bases / manage_mcv). Crisis relocation takes precedence.
+pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
+    if frame % 300 >= 45 && ld(&EXPAND_CELL) == 0 {
+        return;
+    }
+    if ld(&RELOCATE_CELL) != 0
+        || (ld(&EXPAND_CELL) != 0 && count_standing(YARD) > ld(&EXPAND_YARDS_BEFORE))
+    {
+        if ld(&EXPAND_CELL) != 0 && count_standing(YARD) > ld(&EXPAND_YARDS_BEFORE) {
+            st(&EXPAND_CELL, 0);
+            st(&EXPANSIONS, ld(&EXPANSIONS) + 1);
+            Line::new()
+                .text("ironmarshal: expansion yard deployed count ")
+                .num(ld(&EXPANSIONS))
+                .log();
+        }
+        return;
+    }
+    let mcv = owned(me(), ty(MCV));
+    if mcv.is_none() {
+        return;
+    }
+    if ld(&EXPAND_CELL) == 0 {
+        // Remote ore: seen, 24-50 cells from the home yard, prefer
+        // ~34 cells (a real second base, not a yard annex, and not
+        // so far the MCV dies en route). Bot-hardening: the old
+        // >=30-cell nearest-ore pick plus a 39391-tick queue meant
+        // yards stayed 1 in every bench cell.
+        let mut find = Find::cells()
+            .near(yard_cell, 56 * 256)
+            .seen_by(me())
+            .where_prop(Prop::Ore, Op::Gt, 0);
+        let mut page = [NO_HANDLE; 32];
+        let mut after = 0;
+        let mut best: Option<Cell> = None;
+        let mut best_utility = i64::MIN;
+        for _ in 0..4 {
+            let Ok((count, next)) = find.page(&mut page, after) else {
+                break;
+            };
+            for &raw in &page[..count] {
+                let cell = Cell(raw);
+                let d2 = distance2(cell, yard_cell);
+                if !(576..=2500).contains(&d2) {
+                    continue;
+                }
+                // Ore density is not readable per cell here; band
+                // distance to ~34 cells is the utility.
+                let utility = decision::expansion_utility(1, (d2 - 1156).abs(), 0);
+                if utility > best_utility {
+                    best_utility = utility;
+                    best = Some(cell);
+                }
+            }
+            if next == 0 {
+                break;
+            }
+            after = next;
+        }
+        if best.is_none() {
+            // No seen remote ore: fall back to a start-position
+            // band cell (public map knowledge; ore fields sit by
+            // starts), away from the remembered enemy intel cell.
+            for n in 0..8u32 {
+                if let Ok(cell) = get(Waypoint::number(n), Prop::Cell).map(Cell) {
+                    let d2 = distance2(cell, yard_cell);
+                    if (900..=3600).contains(&d2)
+                        && (ld(&INTEL_CELL) == 0 || distance2(cell, Cell(ld(&INTEL_CELL))) >= 900)
+                    {
+                        best = Some(cell);
+                        break;
+                    }
+                }
+            }
+        }
+        match best {
+            Some(cell) => {
+                // Deploy beside the ore, not on it: ore cells refuse
+                // MCV deployment (seed1 MCV sat on 30,92 retrying).
+                // Rotate the offset quadrant on each retry.
+                let tries = ld(&EXPAND_TRIES);
+                st(&EXPAND_TRIES, tries + 1);
+                let offsets = [(5i64, 5i64), (-5, 5), (5, -5), (-5, -5), (7, 0), (0, 7)];
+                let (dx, dy) = offsets[(tries % 6) as usize];
+                let cell = Cell::at(
+                    (i64::from(cell.x()) + dx).clamp(2, 249) as u16,
+                    (i64::from(cell.y()) + dy).clamp(2, 249) as u16,
+                );
+                st(&EXPAND_CELL, cell.0);
+                st(&EXPAND_DEPLOY_TRIES, 0);
+                st(&EXPAND_SINCE, frame);
+                st(&EXPAND_YARDS_BEFORE, count_standing(YARD));
+                Line::new()
+                    .text("ironmarshal: expansion mcv moving to ore ")
+                    .num(i64::from(cell.x()))
+                    .text(",")
+                    .num(i64::from(cell.y()))
+                    .log();
+            }
+            None => return,
+        }
+    }
+    if get(mcv, Prop::Cell)
+        .map(Cell)
+        .is_ok_and(|c| c.x() == 0 && c.y() == 0)
+    {
+        return; // still in the war factory
+    }
+    let dest = Cell(ld(&EXPAND_CELL));
+    // Escort: 4 reserve vehicles guard the MCV on the road (the
+    // reserve is exactly what a wave leaves home; an unescorted
+    // MCV is a free kill for a roaming squad).
+    if frame - ld(&EXPAND_ESCORT_FRAME) >= 1800 {
+        st(&EXPAND_ESCORT_FRAME, frame);
+        let mut army = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+        let len = collect_army(&mut army);
+        let mut guards = [Techno(NO_HANDLE); 4];
+        let mut glen = 0usize;
+        for &unit in army[..len].iter().rev() {
+            if glen < guards.len()
+                && get(unit, Prop::Cell)
+                    .map(Cell)
+                    .is_ok_and(|c| distance2(c, yard_cell) <= 625)
+            {
+                guards[glen] = unit;
+                glen += 1;
+            }
+        }
+        if glen > 0 {
+            let _ = me().order(&Order::guard(&guards[..glen], mcv));
+        }
+    }
+    if frame % 3000 < 45 {
+        if let Ok(cell) = get(mcv, Prop::Cell).map(Cell) {
+            Line::new()
+                .text("ironmarshal: expansion mcv at ")
+                .num(i64::from(cell.x()))
+                .text(",")
+                .num(i64::from(cell.y()))
+                .text(" dest ")
+                .num(i64::from(dest.x()))
+                .text(",")
+                .num(i64::from(dest.y()))
+                .text(" d2 ")
+                .num(distance2(cell, dest))
+                .log();
+        }
+    }
+    let arrived = get(mcv, Prop::Cell)
+        .map(Cell)
+        .is_ok_and(|cell| distance2(cell, dest) <= 64);
+    if arrived || frame - ld(&EXPAND_SINCE) > 6000 {
+        // Deploy can refuse at the destination (escort/ore/trees in
+        // the footprint): alternate deploy with a ring-offset move
+        // around the destination, with time to actually move.
+        if frame - ld(&EXPAND_DEPLOY_FRAME) < 300 {
+            return;
+        }
+        st(&EXPAND_DEPLOY_FRAME, frame);
+        let tries = ld(&EXPAND_DEPLOY_TRIES) + 1;
+        st(&EXPAND_DEPLOY_TRIES, tries);
+        if tries % 3 == 0 {
+            let offsets = [(6i64, 0i64), (0, 6), (-6, 0), (0, -6), (8, 8), (-8, -8)];
+            let (dx, dy) = offsets[(tries / 3 % 6) as usize];
+            let cell = Cell::at(
+                (i64::from(dest.x()) + dx).clamp(2, 249) as u16,
+                (i64::from(dest.y()) + dy).clamp(2, 249) as u16,
+            );
+            let _ = me().order(&Order::move_to(&[mcv], cell));
+            Line::new()
+                .text("ironmarshal: expansion deploy retry move tries ")
+                .num(tries)
+                .log();
+        } else {
+            let _ = me().order(&Order::deploy_mcv(&[mcv]));
+        }
+        if frame - ld(&EXPAND_SINCE) > 9000 {
+            // Deploy kept failing (blocked cell): pick a new field
+            // next time instead of retrying the same cell forever.
+            st(&EXPAND_CELL, 0);
+            Line::new()
+                .text("ironmarshal: expansion deploy retry new field")
+                .log();
+        }
+    } else {
+        let _ = me().order(&Order::move_to(&[mcv], dest));
+    }
+}
+
+/// Playtest: a production exit sealed by our own building. When a
+/// finished vehicle cannot leave for a long stretch, sell the
+/// cheapest own building standing in the war factory's exit corridor.
+pub(crate) fn sell_blocker(frame: i64) {
+    if frame % 300 >= 45 {
+        return;
+    }
+    st(&EXIT_EVALS, ld(&EXIT_EVALS) + 1);
+    let ready_since = ld(&VEH_READY_SINCE);
+    if ready_since < 0 || frame - ready_since < 600 || frame - ld(&SELL_FRAME) < 2700 {
+        return;
+    }
+    let mut factories = [Techno(NO_HANDLE); 8];
+    let flen = collect(WAR_FACTORY, &mut factories, 0);
+    let mut best: Option<Techno> = None;
+    let mut best_cost = i64::MAX;
+    for &factory in &factories[..flen] {
+        let Ok(fcell) = get(factory, Prop::Cell).map(Cell) else {
+            continue;
+        };
+        for slot in [POWER, DEFENSE, RADAR, LAB, BARRACKS, REFINERY] {
+            let mut buf = [Techno(NO_HANDLE); 16];
+            let n = collect(slot, &mut buf, 0);
+            for &b in &buf[..n] {
+                let Ok(cell) = get(b, Prop::Cell).map(Cell) else {
+                    continue;
+                };
+                let dx = i64::from(cell.x()) - i64::from(fcell.x());
+                let dy = i64::from(cell.y()) - i64::from(fcell.y());
+                if decision::exit_corridor_penalty(dx, dy) > 0 {
+                    let cost =
+                        get(Techno(get(b, Prop::Type).unwrap_or(0)), Prop::Cost).unwrap_or(1000);
+                    if cost < best_cost {
+                        best_cost = cost;
+                        best = Some(b);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(blocker) = best {
+        st(&EXIT_BLOCKED, ld(&EXIT_BLOCKED) + 1);
+        if decision::sell_blocker_worth(frame - ready_since, best_cost, 4000)
+            && me().order(&Order::sell(&[blocker])).is_ok()
+        {
+            st(&SELL_FRAME, frame);
+            st(&SOLD_BLOCKERS, ld(&SOLD_BLOCKERS) + 1);
+            Line::new()
+                .text("ironmarshal: sold exit blocker cost ")
+                .num(best_cost)
+                .text(" blocked_frames ")
+                .num(frame - ready_since)
+                .log();
+        }
+    }
+}
+
+/// Playtest bridge doctrine: losing a defense against an enemy
+/// crossing a bridge -> force-attack the deck to drop it; repair
+/// (engineer capture of a neutral bridge hut) only outside that
+/// window and after the post-blow lockout, so the two never fight.
+pub(crate) fn bridge_doctrine(yard_cell: Cell, frame: i64, current: Mode) {
+    if frame % 600 >= 45 {
+        return;
+    }
+    // Visible enemy / own units on a bridge deck.
+    let mut find = Find::objects()
+        .seen_by(me())
+        .where_prop(Prop::Visible, Op::Eq, 1)
+        .where_prop(Prop::Relation, Op::Eq, Relation::Enemy as i64);
+    let mut page = [NO_HANDLE; 32];
+    let mut after = 0;
+    let (mut enemy_deck, mut deck_cell) = (0i64, 0i64);
+    for _ in 0..2 {
+        let Ok((count, next)) = find.page(&mut page, after) else {
+            break;
+        };
+        for &raw in &page[..count] {
+            let unit = Techno(raw);
+            if get(unit, Prop::OnBridge).unwrap_or(0) != 0 {
+                if let Ok(cell) = get(unit, Prop::Cell).map(Cell) {
+                    if distance2(cell, yard_cell) <= 2500 {
+                        enemy_deck += 1;
+                        deck_cell = cell.0;
+                    }
+                }
+            }
+        }
+        if next == 0 {
+            break;
+        }
+        after = next;
+    }
+    let mut army = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let len = collect_army(&mut army);
+    let own_deck = army[..len]
+        .iter()
+        .filter(|&&u| get(u, Prop::OnBridge).unwrap_or(0) != 0)
+        .count() as i64;
+    let defense_power =
+        len as i64 * decision::unit_power(900, 100, 100) + count_standing(DEFENSE) * 8;
+    if frame - ld(&BRIDGE_BLOW_FRAME) >= 2700
+        && deck_cell != 0
+        && decision::blow_bridge_wanted(
+            current == Mode::Defend,
+            ld(&ENEMY_POWER_NEAR),
+            defense_power,
+            own_deck,
+            enemy_deck,
+            frame - ld(&WAVE_FRAME) < 1800 && ld(&WAVES) > 0,
+        )
+    {
+        let shooters = len.min(16);
+        if shooters > 0
+            && me()
+                .order(&Order::new(
+                    Command::ForceAttackCell,
+                    deck_cell,
+                    0,
+                    &army[..shooters],
+                ))
+                .is_ok()
+        {
+            st(&BRIDGE_BLOW_FRAME, frame);
+            st(&BRIDGE_BLOWS, ld(&BRIDGE_BLOWS) + 1);
+            Line::new()
+                .text("ironmarshal: blow bridge deck enemy ")
+                .num(enemy_deck)
+                .text(" count ")
+                .num(ld(&BRIDGE_BLOWS))
+                .log();
+            return;
+        }
+    }
+    // Repair: engineer captures a visible neutral building (bridge
+    // hut) -- only when not losing and lockout expired.
+    if frame - ld(&BRIDGE_REPAIR_FRAME) < 2700
+        || !decision::repair_bridge_wanted(current == Mode::Defend, frame - ld(&BRIDGE_BLOW_FRAME))
+    {
+        return;
+    }
+    let engineer = owned(me(), ty(ENGINEER));
+    if engineer.is_none() {
+        return;
+    }
+    let mut find = Find::objects()
+        .seen_by(me())
+        .where_prop(Prop::Visible, Op::Eq, 1)
+        .where_prop(Prop::Relation, Op::Eq, Relation::Neutral as i64)
+        .where_prop(Prop::Category, Op::Eq, Category::Building as i64);
+    let mut page = [NO_HANDLE; 16];
+    if let Ok((count, _)) = find.page(&mut page, 0) {
+        for &raw in &page[..count] {
+            let hut = Techno(raw);
+            if let Ok(cell) = get(hut, Prop::Cell).map(Cell) {
+                if distance2(cell, yard_cell) <= 1600
+                    && me()
+                        .order(&Order::capture_building(&[engineer], hut))
+                        .is_ok()
+                {
+                    st(&BRIDGE_REPAIR_FRAME, frame);
+                    st(&BRIDGE_REPAIRS, ld(&BRIDGE_REPAIRS) + 1);
+                    Line::new()
+                        .text("ironmarshal: engineer bridge repair dispatch count ")
+                        .num(ld(&BRIDGE_REPAIRS))
+                        .log();
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// Playtest ally cooperation: an ally building under visible attack
+/// gets an aid detachment from our surplus (reserve stays home);
+/// attack coordination is logged when ally units are already
+/// engaging near our wave target (same target, same timing window).
+pub(crate) fn ally_aid(frame: i64, current: Mode) {
+    // Team-play root cause (probe 2026-12-27): ally buildings ARE
+    // visible (shared vision, seen 8-33) but NearbyEnemyCount only
+    // counts enemies inside the building's own Sight= radius, so
+    // worst_threat never exceeded 1 in a whole 4v4 and the >=3
+    // gate never fired. Count visible enemy units within 12 cells
+    // of any ally building instead, and evaluate every 300 frames
+    // (a rush is decided long before the old 900-frame cadence).
+    if frame % 300 >= 45 {
+        return;
+    }
+    st(&ALLY_EVALS, ld(&ALLY_EVALS) + 1);
+    if frame - ld(&ALLY_AID_FRAME) < 1350 {
+        return;
+    }
+    let mut ally_cells = [0i64; 96];
+    let mut ally_len = 0usize;
+    {
+        let mut find = Find::objects()
+            .seen_by(me())
+            .where_prop(Prop::Visible, Op::Eq, 1)
+            .where_prop(Prop::Relation, Op::Eq, Relation::Ally as i64)
+            .where_prop(Prop::Category, Op::Eq, Category::Building as i64);
+        let mut page = [NO_HANDLE; 32];
+        let mut after = 0;
+        for _ in 0..4 {
+            let Ok((count, next)) = find.page(&mut page, after) else {
+                break;
+            };
+            for &raw in &page[..count] {
+                if ally_len < ally_cells.len() {
+                    if let Ok(cell) = get(Techno(raw), Prop::Cell).map(Cell) {
+                        ally_cells[ally_len] = cell.0;
+                        ally_len += 1;
+                    }
+                }
+            }
+            if next == 0 {
+                break;
+            }
+            after = next;
+        }
+    }
+    if (ally_len as i64) > ld(&ALLY_SEEN_MAX) {
+        st(&ALLY_SEEN_MAX, ally_len as i64);
+    }
+    if ally_len == 0 {
+        return;
+    }
+    // Visible enemy combat units near ally buildings: per-building
+    // count, worst building is the aid destination.
+    let mut counts = [0i64; 96];
+    {
+        let mut find = Find::objects()
+            .seen_by(me())
+            .where_prop(Prop::Visible, Op::Eq, 1)
+            .where_prop(Prop::Relation, Op::Eq, Relation::Enemy as i64);
+        let mut page = [NO_HANDLE; 32];
+        let mut after = 0;
+        for _ in 0..4 {
+            let Ok((count, next)) = find.page(&mut page, after) else {
+                break;
+            };
+            for &raw in &page[..count] {
+                let unit = Techno(raw);
+                if get(unit, Prop::Category).unwrap_or(-1) == Category::Building as i64 {
+                    continue;
+                }
+                let Ok(cell) = get(unit, Prop::Cell).map(Cell) else {
+                    continue;
+                };
+                for i in 0..ally_len {
+                    if distance2(cell, Cell(ally_cells[i])) <= 144 {
+                        counts[i] += 1;
+                    }
+                }
+            }
+            if next == 0 {
+                break;
+            }
+            after = next;
+        }
+    }
+    let mut worst: Option<Cell> = None;
+    let mut worst_threat = 0i64;
+    for i in 0..ally_len {
+        if counts[i] > worst_threat {
+            worst_threat = counts[i];
+            worst = Some(Cell(ally_cells[i]));
+        }
+    }
+    if worst_threat > ld(&ALLY_THREAT_MAX) {
+        st(&ALLY_THREAT_MAX, worst_threat);
+    }
+    let Some(cell) = worst else { return };
+    let army = army_size();
+    // Do not strip home defense while our own yard is threatened
+    // (VERA 4v4 ablation: unconditional aid pulled the army out
+    // and survival fell 20921 -> 17359).
+    if ld(&THREAT_NEAR) > 2 && worst_threat < 12 {
+        return;
+    }
+    let aid = (army / 3).clamp(0, 8);
+    // A big ally rush overrides our own defend mode: the team
+    // loses the seat either way, and our reserve stays home.
+    let defending = current == Mode::Defend && worst_threat < 10;
+    if !decision::ally_aid_wanted(worst_threat, army, aid, defending, tier().reserve_percent) {
+        return;
+    }
+    let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let len = collect_army(&mut units);
+    let send = (aid as usize).min(len);
+    if send == 0 {
+        return;
+    }
+    // Aid comes from the tail (reserve side), not the wave front.
+    if me()
+        .order(&Order::attack_move(&units[len - send..len], cell))
+        .is_ok()
+    {
+        st(&ALLY_AID_FRAME, frame);
+        st(&ALLY_AIDS, ld(&ALLY_AIDS) + 1);
+        Line::new()
+            .text("ironmarshal: ally aid dispatched units ")
+            .num(send as i64)
+            .text(" ally_threat ")
+            .num(worst_threat)
+            .text(" count ")
+            .num(ld(&ALLY_AIDS))
+            .log();
+    }
+}
+
+/// Own-congestion self-adjustment: own units/harvesters stuck in one
+/// cell for a long stretch, clustered (bridge/narrow road jam).
+/// Adjustment: harvesters yield back toward the yard then re-route
+/// to ore; stuck combat units scatter to regroup points around the
+/// yard and re-attack-move after a pause (staggered re-entry instead
+/// of everyone pushing at once).
+pub(crate) fn congestion_adjust(yard_cell: Cell, frame: i64, current: Mode) {
+    // Regroup re-entry: scattered squad attack-moves again.
+    if ld(&REGROUP_FRAME) > 0 && frame - ld(&REGROUP_FRAME) >= 600 {
+        st(&REGROUP_FRAME, -1);
+        if current == Mode::Attack && ld(&REGROUP_CELL) != 0 {
+            let mut army = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+            let len = collect_army(&mut army);
+            let near: [Techno; 24] = [Techno(NO_HANDLE); 24];
+            let mut near = near;
+            let mut n = 0usize;
+            for &unit in &army[..len] {
+                if n < near.len()
+                    && get(unit, Prop::Cell)
+                        .map(Cell)
+                        .is_ok_and(|c| distance2(c, yard_cell) <= 400)
+                {
+                    near[n] = unit;
+                    n += 1;
+                }
+            }
+            if n >= 4 {
+                let _ = me().order(&Order::attack_move(&near[..n], Cell(ld(&REGROUP_CELL))));
+                Line::new()
+                    .text("ironmarshal: congestion regroup re-entry units ")
+                    .num(n as i64)
+                    .log();
+            }
+        }
+    }
+    if frame - ld(&CONGESTION_FRAME) < 900 || frame % 300 >= 45 {
+        return;
+    }
+    let mut units = [Techno(NO_HANDLE); vera20k_sdk::ORDER_UNITS];
+    let mut len = collect_army(&mut units);
+    len = collect(HARVESTER, &mut units, len);
+    // Stuck = same cell >= 300 frames while on a move/harvest mission.
+    let mut stuck = [Techno(NO_HANDLE); 32];
+    let mut stuck_cells = [0i64; 32];
+    let mut stuck_len = 0usize;
+    for &unit in &units[..len] {
+        let mission = get(unit, Prop::Mission).unwrap_or(-1);
+        if mission != Mission::Move as i64
+            && mission != Mission::AttackMove as i64
+            && mission != Mission::Harvest as i64
+            && mission != Mission::Return as i64
+        {
+            continue;
+        }
+        let Ok(cell) = get(unit, Prop::Cell).map(Cell) else {
+            continue;
+        };
+        let mut slot = None;
+        for i in 0..CONG_HANDLE.len() {
+            if ld(&CONG_HANDLE[i]) == unit.0 {
+                slot = Some(i);
+                break;
+            }
+            if ld(&CONG_HANDLE[i]) == 0 && slot.is_none() {
+                slot = Some(i);
+            }
+        }
+        let Some(i) = slot else { continue };
+        if ld(&CONG_HANDLE[i]) != unit.0 || ld(&CONG_CELL[i]) != cell.0 {
+            st(&CONG_HANDLE[i], unit.0);
+            st(&CONG_CELL[i], cell.0);
+            st(&CONG_SINCE[i], frame);
+        } else if frame - ld(&CONG_SINCE[i]) >= 300 && stuck_len < stuck.len() {
+            stuck[stuck_len] = unit;
+            stuck_cells[stuck_len] = cell.0;
+            stuck_len += 1;
+            st(&CONG_SINCE[i], frame);
+        }
+    }
+    if stuck_len < 6 {
+        return;
+    }
+    // Cluster check: most stuck units near each other (one jam), or
+    // several on a bridge deck.
+    let on_bridge = stuck[..stuck_len]
+        .iter()
+        .filter(|&&u| get(u, Prop::OnBridge).unwrap_or(0) != 0)
+        .count();
+    let anchor = Cell(stuck_cells[0]);
+    let clustered = stuck_cells[..stuck_len]
+        .iter()
+        .filter(|&&c| distance2(Cell(c), anchor) <= 64)
+        .count();
+    if clustered < 6 && on_bridge < 4 {
+        return;
+    }
+    st(&CONGESTION_DETECT, ld(&CONGESTION_DETECT) + 1);
+    st(&CONGESTION_FRAME, frame);
+    // Adjust: harvesters yield toward yard, combat units scatter to
+    // regroup offsets (staggered), then re-enter together.
+    let mut yielded = 0i64;
+    let mut scattered = 0i64;
+    for &unit in &stuck[..stuck_len] {
+        let is_harvester = get(unit, Prop::Type).unwrap_or(0) == ty(HARVESTER).0;
+        if is_harvester {
+            let _ = me().order(&Order::move_to(&[unit], yard_cell));
+            yielded += 1;
+        } else {
+            let dx = [8i32, -8, 8, -8][(scattered % 4) as usize];
+            let dy = [8i32, 8, -8, -8][(scattered % 4) as usize];
+            let dest = Cell::at(
+                (i32::from(yard_cell.x()) + dx).clamp(1, 250) as u16,
+                (i32::from(yard_cell.y()) + dy).clamp(1, 250) as u16,
+            );
+            let _ = me().order(&Order::move_to(&[unit], dest));
+            scattered += 1;
+        }
+    }
+    if scattered > 0 {
+        st(&REGROUP_FRAME, frame);
+        if ld(&INTEL_CELL) != 0 {
+            st(&REGROUP_CELL, ld(&INTEL_CELL));
+        } else if ld(&ENEMY_PEAK_CELL) != 0 {
+            st(&REGROUP_CELL, ld(&ENEMY_PEAK_CELL));
+        }
+    }
+    st(&CONGESTION_ADJUST, ld(&CONGESTION_ADJUST) + 1);
+    st(
+        &CONGESTION_RECOVERED,
+        ld(&CONGESTION_RECOVERED) + yielded + scattered,
+    );
+    Line::new()
+        .text("ironmarshal: congestion adjust stuck ")
+        .num(stuck_len as i64)
+        .text(" on_bridge ")
+        .num(on_bridge as i64)
+        .text(" harvesters_yielded ")
+        .num(yielded)
+        .text(" scattered ")
+        .num(scattered)
+        .text(" detect ")
+        .num(ld(&CONGESTION_DETECT))
+        .log();
+}
+
+/// Naval sortie: fleet >= 3 attack-moves the intel/peak cell
+/// (shore bombardment / sea control within command surface).
+pub(crate) fn naval_sortie(frame: i64) {
+    if frame % 600 >= 45 || frame - ld(&NAVAL_SORTIE_FRAME) < 2700 {
+        return;
+    }
+    let mut ships = [Techno(NO_HANDLE); 16];
+    let len = collect(NAVAL, &mut ships, 0);
+    if len < 3 {
+        return;
+    }
+    let target = if ld(&INTEL_CELL) != 0 {
+        Cell(ld(&INTEL_CELL))
+    } else if ld(&ENEMY_PEAK_CELL) != 0 {
+        Cell(ld(&ENEMY_PEAK_CELL))
+    } else {
+        return;
+    };
+    if me()
+        .order(&Order::attack_move(&ships[..len], target))
+        .is_ok()
+    {
+        st(&NAVAL_SORTIE_FRAME, frame);
+        st(&NAVAL_SORTIES, ld(&NAVAL_SORTIES) + 1);
+        Line::new()
+            .text("ironmarshal: naval sortie ships ")
+            .num(len as i64)
+            .text(" count ")
+            .num(ld(&NAVAL_SORTIES))
+            .log();
+    }
+}
+
+// ----------------------------------------------------------------- Train
+
+pub(crate) fn train() {
+    let house = me();
+    let army = army_size();
+    let money = get(house, Prop::Money).unwrap_or(0);
+    // Expansion saving (bot-hardening): while an expansion MCV is
+    // due but unaffordable, combat queues stay shallow so money
+    // can pile instead of being drained the tick it arrives.
+    let saving = tier().playbook
+        && i64::from(frame()) - ld(&EXPAND_QUEUED_FRAME) >= 2700
+        && decision::expansion_saving(
+            i64::from(frame()),
+            money,
+            count_standing(REFINERY),
+            army,
+            count_standing(YARD),
+            count_standing(MCV),
+            mode() == Mode::Defend,
+            count_standing(DEPOT) > 0 || (ld(&SIDE) == 2 && count_standing(LAB) > 0),
+        );
+    // Money-pile spend (seed13 post-relocation: 13229 credits idle
+    // with army 45 -- sell-returned infantry inflated the army past
+    // the hoard cap, so may_train_combat stopped all vehicle
+    // production while the vehicle core was 5 tanks). Rich houses
+    // keep queueing armor until the vehicle core is real again.
+    let vehicle_core = count_standing(VEHICLE)
+        + count_standing(VEHICLE2)
+        + count_standing(ANTI_AIR)
+        + count_standing(SUPPORT);
+    let rich_spend = money >= 6000 && vehicle_core < 20;
+    let queue_cap = if saving {
+        2
+    } else if money >= 8000 {
+        tier().queue_cap + 3
+    } else {
+        tier().queue_cap
+    };
+    // Barracks: infantry to the composition cap, queue kept deep so the
+    // barracks never idles while money lasts.
+    if count_standing(BARRACKS) > 0 {
+        if get(house, Prop::Factory_Infantry_Ready).unwrap_or(0) != 0 {
+            let _ = house.order(&Order::take_product(KIND_INFANTRY));
+        }
+        // Bot-hardening infantry discipline: basic + AA/AT share
+        // one cap (cap + 2). The old split let inf 11-14 + inf2
+        // 5-9 inflate the army count, launch infantry waves and
+        // drain tank money; AA/AT infantry target is 4.
+        // Allied GGI cap/target raise ablated bot-hardening2: army
+        // count inflated, wave launched early and died, yard fell
+        // to the counterattack (ally7 defeated 30992, ally1
+        // buildings 0). Shared cap stays.
+        let cap = tier().infantry_cap(ld(&ENEMY_INF), ld(&ENEMY_VEH))
+            + 2
+            + if OPEN_CLOSE_ON && ld(&OPEN_CLOSE) == 1 {
+                2
+            } else {
+                0
+            };
+        let mut infantry = count_standing(INFANTRY);
+        let mut infantry2 = count_standing(INFANTRY2);
+        let mut queued = get(house, Prop::Factory_Infantry_Queued).unwrap_or(0);
+        for _ in 0..8 {
+            if queued >= queue_cap
+                || infantry + infantry2 + queued >= cap
+                || !tier().may_train_combat(army)
+                || (saving && infantry + infantry2 >= 6)
+            {
+                break;
+            }
+            // GGI deployed is the Allied anti-Rhino answer: target 6
+            // instead of the generic AA/AT infantry 4.
+            let inf2_target = if ld(&SIDE) == 1 { 6 } else { 4 };
+            let slot = if !ty(INFANTRY2).is_none()
+                && infantry2 < inf2_target
+                && (ld(&SIDE) == 1 || infantry2 * 2 < infantry.max(4))
+            {
+                INFANTRY2
+            } else {
+                INFANTRY
+            };
+            if house.order(&Order::queue_production(ty(slot))).is_err() {
+                break;
+            }
+            queued += 1;
+            if slot == INFANTRY2 {
+                infantry2 += 1;
+            } else {
+                infantry += 1;
+            }
+        }
+        // Opening scout dog: one, early, cheap fog probe (Yuri
+        // scouts with brutes from the infantry2 line instead).
+        if OPEN_SCOUT_ON
+            && tier().playbook
+            && ld(&SIDE) != 2
+            && !ty(SCOUT_UNIT).is_none()
+            && count_standing(SCOUT_UNIT) == 0
+            && ld(&OPEN_SCOUT_QUEUED) == 0
+            && i64::from(frame()) < 6000
+            && money >= 300
+        {
+            st(&OPEN_SCOUT_QUEUED, 1);
+            if house
+                .order(&Order::queue_production(ty(SCOUT_UNIT)))
+                .is_ok()
+            {
+                Line::new()
+                    .text("ironmarshal: opening scout dog queued")
+                    .log();
+            }
+        }
+        // Engineer (playtest): keep one for bridge repair/capture.
+        // Opening: a seen neutral tech building pulls the engineer
+        // far earlier (oil income pays for itself).
+        let eng_early = OPEN_NEUTRAL_ON
+            && ld(&OPEN_NEUTRAL_CELL) != 0
+            && i64::from(frame()) < 15000
+            && money >= 800
+            && army >= 10;
+        if tier().playbook
+            && !ty(ENGINEER).is_none()
+            && count_standing(ENGINEER) == 0
+            && (money >= 6000 && army >= 18 || eng_early)
+            && i64::from(frame()) - ld(&ENGINEER_QUEUED_FRAME) >= 4500
+        {
+            if eng_early && money < 6000 {
+                st(&OPEN_ENG_EARLY, ld(&OPEN_ENG_EARLY) + 1);
+            }
+            st(&ENGINEER_QUEUED_FRAME, i64::from(frame()));
+            if house.order(&Order::queue_production(ty(ENGINEER))).is_ok() {
+                Line::new().text("ironmarshal: engineer queued").log();
+            }
+        }
+        // Hero (M5e-3): one, late, only with lab + spare money so it
+        // never starves the army. Queue attempts are rate-limited;
+        // unique-limit refusals are harmless.
+        let frame = i64::from(frame());
+        if HERO_ON
+            && tier().playbook
+            && !ty(HERO).is_none()
+            && count_standing(LAB) > 0
+            && count_standing(HERO) == 0
+            && money >= tier().hero_money
+            && army >= tier().hero_army
+            && frame - ld(&HERO_QUEUED_FRAME) >= 2700
+        {
+            st(&HERO_QUEUED_FRAME, frame);
+            if house.order(&Order::queue_production(ty(HERO))).is_ok() {
+                Line::new().text("ironmarshal: hero queued").log();
+            }
+        }
+    }
+    // War factory: harvesters first (economy), then counter-composition
+    // combat vehicles. Queue kept deep; multiple war factories speed
+    // the same house queue.
+    if count_standing(WAR_FACTORY) > 0 {
+        if get(house, Prop::Factory_Vehicle_Ready).unwrap_or(0) != 0 {
+            if ld(&VEH_READY_SINCE) < 0 {
+                st(&VEH_READY_SINCE, i64::from(frame()));
+            }
+            let _ = house.order(&Order::take_product(KIND_VEHICLE));
+        } else {
+            st(&VEH_READY_SINCE, -1);
+        }
+        let mut harvesters = count_standing(HARVESTER);
+        let refineries = count_standing(REFINERY);
+        let want = tier().harvester_target_side(ld(&SIDE), refineries);
+        let (mut aa, mut veh, mut veh2, lab, radar) = (
+            count_standing(ANTI_AIR),
+            count_standing(VEHICLE),
+            count_standing(VEHICLE2),
+            count_standing(LAB) > 0,
+            count_standing(RADAR) > 0,
+        );
+        let mut support = count_standing(SUPPORT);
+        let mut vqueued = get(house, Prop::Factory_Vehicle_Queued).unwrap_or(0);
+        for _ in 0..8 {
+            if vqueued >= queue_cap && !(harvesters < want && vqueued < tier().queue_cap) {
+                break;
+            }
+            // Playtest: expand like VERA AI -- a second MCV takes a
+            // remote ore field once economy+army can afford it.
+            // Crisis insurance: two-plus enemy houses converging
+            // queue an escape MCV early; expansion_move drives it
+            // to remote ore and deploys a second yard, so losing
+            // the main yard (or its repack failing) is not death.
+            let insurance = tier().playbook
+                && ld(&ENEMY_HOUSES_NEAR) >= 2
+                && i64::from(frame()) > 4500
+                && money >= 1200
+                && refineries >= 1
+                && army >= 10
+                && count_standing(YARD) < 2
+                && count_standing(MCV) == 0
+                && count_standing(DEPOT) > 0;
+            let expand = insurance
+                || tier().playbook
+                    && i64::from(frame()) - ld(&EXPAND_QUEUED_FRAME) >= 2700
+                    && decision::expansion_mcv_wanted(
+                        i64::from(frame()),
+                        money,
+                        refineries,
+                        army,
+                        count_standing(YARD),
+                        count_standing(MCV),
+                        mode() == Mode::Defend,
+                        count_standing(DEPOT) > 0 || (ld(&SIDE) == 2 && count_standing(LAB) > 0),
+                    );
+            let slot = if expand {
+                st(&EXPAND_QUEUED_FRAME, i64::from(frame()));
+                Line::new().text("ironmarshal: expansion mcv queued").log();
+                MCV
+            } else if harvesters < want && vqueued < 3 {
+                // Harvester first when the queue is shallow; the old
+                // harvesters+vqueued<want test starved harvesters
+                // whenever combat filled the queue.
+                HARVESTER
+            } else if tier().may_train_combat(army + vqueued) || rich_spend {
+                // Playtest: AA was barely built. Remember enemy air
+                // for a long window and keep a standing AA floor
+                // once radar/airforce stands, not only reactively.
+                let eff_air = if i64::from(frame()) - ld(&AIR_INTEL_FRAME) < 9000 {
+                    ld(&ENEMY_AIR).max(ld(&AIR_INTEL_COUNT))
+                } else if radar {
+                    1
+                } else {
+                    ld(&ENEMY_AIR)
+                };
+                match decision::pick_vehicle(
+                    tier(),
+                    ld(&SIDE),
+                    eff_air,
+                    ld(&ENEMY_VEH),
+                    ld(&ENEMY_INF),
+                    aa,
+                    veh,
+                    veh2,
+                    support,
+                    lab,
+                    money,
+                ) {
+                    decision::VehiclePick::AntiAir if !ty(ANTI_AIR).is_none() => ANTI_AIR,
+                    decision::VehiclePick::Advanced => VEHICLE2,
+                    // Support prerequisites: V3 needs radar, Mirage /
+                    // Magnetron need the lab; fall back to main armor
+                    // instead of queueing a refused order.
+                    decision::VehiclePick::Support
+                        if !ty(SUPPORT).is_none() && (if ld(&SIDE) == 0 { radar } else { lab }) =>
+                    {
+                        SUPPORT
+                    }
+                    _ => VEHICLE,
+                }
+            } else {
+                break;
+            };
+            if house.order(&Order::queue_production(ty(slot))).is_err() {
+                break;
+            }
+            vqueued += 1;
+            if slot == HARVESTER {
+                harvesters += 1;
+            }
+            match slot {
+                ANTI_AIR => {
+                    aa += 1;
+                    st(&QUEUED_AA, ld(&QUEUED_AA) + 1);
+                }
+                VEHICLE => veh += 1,
+                VEHICLE2 => veh2 += 1,
+                SUPPORT => support += 1,
+                _ => {}
+            }
+            if matches!(slot, VEHICLE | VEHICLE2 | ANTI_AIR | SUPPORT) {
+                st(&QUEUED_VEHICLES, ld(&QUEUED_VEHICLES) + 1);
+            }
+        }
+    }
+    // Aircraft line (M5e-1 + air-line round). Diagnosis: the old
+    // money gate (fast 2000 / slow 5000) never fired -- production
+    // cost is paid over build time and the ground/building queues
+    // pin credits near zero, so money >= gate and radar/lab
+    // standing never align (amazon seed7: money 5356 at frame
+    // 3015 before radar, <=401 at every status line after the lab
+    // stood; Allied seat peak sample 1274 < 2000). Lowering the
+    // gate queued three Kirovs at once and drained the building
+    // fund (multi-front v2: amazon7 buildings 24 -> 9, reverted).
+    // Fix, same shape as superweapon buildings: no money gate,
+    // ONE aircraft at a time, late-economy gate (refineries >= 3,
+    // army floor), attempts throttled. The aircraft factory is
+    // its own queue; a single 1200-2000 credit airframe paid over
+    // build time is absorbable, three at once was not.
+    let fast_air = SIDES[ld(&SIDE).max(0) as usize].fast_air;
+    if get(house, Prop::Factory_Aircraft_Ready).unwrap_or(0) != 0 {
+        let _ = house.order(&Order::take_product(KIND_AIRCRAFT));
+    }
+    if AIR_ON && tier().playbook && !ty(AIRCRAFT).is_none() && count_standing(RADAR) > 0 {
+        st(&AIR_EVALS, ld(&AIR_EVALS) + 1);
+        // Pipeline accounting (see AIR_PIPELINE): produced
+        // airframes decrement, deaths do not; a pipeline stuck
+        // 12000 frames with no delivery was refused async, reset.
+        let standing_air = count_standing(AIRCRAFT);
+        if standing_air > ld(&AIR_STANDING_PREV) {
+            let delivered = standing_air - ld(&AIR_STANDING_PREV);
+            st(&AIR_PIPELINE, (ld(&AIR_PIPELINE) - delivered).max(0));
+            st(&AIR_PIPELINE_SINCE, i64::from(frame()));
+        }
+        st(&AIR_STANDING_PREV, standing_air);
+        if ld(&AIR_PIPELINE) > 0 && i64::from(frame()) - ld(&AIR_PIPELINE_SINCE) > 12000 {
+            st(&AIR_PIPELINE, 0);
+        }
+        let wing_have = standing_air
+            + ld(&AIR_PIPELINE).max(get(house, Prop::Factory_Aircraft_Queued).unwrap_or(0));
+        let wing_target = if fast_air { 4 } else { 2 };
+        let frame = i64::from(frame());
+        if (fast_air || count_standing(LAB) > 0) && army >= tier().air_army {
+            if money > ld(&AIR_MONEY_MAX) {
+                st(&AIR_MONEY_MAX, money);
+            }
+            if money < if fast_air { tier().air_money } else { 5000 } {
+                st(&AIR_BLOCK_MONEY, ld(&AIR_BLOCK_MONEY) + 1);
+            }
+        }
+        if (fast_air || count_standing(LAB) > 0)
+            && army >= tier().air_army
+            && count_standing(REFINERY) >= 3
+            && wing_have < wing_target
+            && frame - ld(&AIR_QUEUE_FRAME) >= 900
+            && mode() != Mode::Defend
+        {
+            st(&AIR_QUEUE_FRAME, frame);
+            if house.order(&Order::queue_production(ty(AIRCRAFT))).is_ok() {
+                st(&AIR_QUEUED, ld(&AIR_QUEUED) + 1);
+                if ld(&AIR_PIPELINE) == 0 {
+                    st(&AIR_PIPELINE_SINCE, frame);
+                }
+                st(&AIR_PIPELINE, ld(&AIR_PIPELINE) + 1);
+                Line::new()
+                    .text("ironmarshal: aircraft queued wing_have ")
+                    .num(wing_have)
+                    .text(" money ")
+                    .num(money)
+                    .text(" count ")
+                    .num(ld(&AIR_QUEUED))
+                    .log();
+            } else {
+                st(&AIR_ORDER_ERR, ld(&AIR_ORDER_ERR) + 1);
+            }
+        }
+    }
+    // Navy (playtest): keep a small fleet when a shipyard stands.
+    if tier().playbook && !ty(NAVAL).is_none() && count_standing(SHIPYARD) > 0 {
+        if get(house, Prop::Factory_Naval_Ready).unwrap_or(0) != 0 {
+            let _ = house.order(&Order::take_product(4));
+        }
+        for _ in 0..3 {
+            let queued = get(house, Prop::Factory_Naval_Queued).unwrap_or(0);
+            if count_standing(NAVAL) + queued >= 4 || money < 4000 {
+                break;
+            }
+            // Capital ship (Dreadnought / Carrier) as the second
+            // naval slot once the screen exists; Yuri has none, its
+            // naval2 aliases the Boomer and is skipped by handle.
+            let capital = !ty(NAVAL2).is_none()
+                && ty(NAVAL2).0 != ty(NAVAL).0
+                && count_standing(NAVAL) >= 2
+                && count_standing(NAVAL2) < 2
+                && money >= 6000;
+            let slot = if capital { NAVAL2 } else { NAVAL };
+            if house.order(&Order::queue_production(ty(slot))).is_err() {
+                break;
+            }
+        }
+    }
+}
