@@ -2004,3 +2004,37 @@ stopped=no in kept cells; ops_max <= 460155 (Death1, over
 the 450k soft cap, under 500k hard; longer-lived seats).
 Default-off flat120 crossing 84/4/112 final_hash
 cd280674714a981d, ironmarshal_sim=0.
+
+## Destination scoring + ops throttle + bot label (2026-12-27)
+
+UI (Logan playtest screenshot): skirmish dropdown showed
+"机器人 · IronMarshal 鏂版墜/鏍囧噯/涓撳" -- the zh-CN/zh-TW
+BotTier values in the ini files were literal mojibake
+(double-encoded when added; BotChoice itself was fine, font
+was fine). Fixed to 新手/标准/专家 (zh-TW 新手/標準/專家)
+and BotChoice is now "Bot: {name}" (en/zh-CN/zh-TW) per
+Logan's request.
+
+Bot: crisis destination scoring deferred until the verdict
+orders a relocation (crisis_dest = eight find pages, was paid
+on every crisis eval with enemy power >= 32; outcome
+unchanged, fallback guarantees a destination when the peak
+is known); ore-density term added to destination score
+(sampled ore cells within 12 cells, capped 20). Ablations:
+density weight 300 hurt Death1 (45391 -> 39328, reverted);
+weight 30 item-identical on all cells; full-sample density
+loop spiked ops_max to 484946 on Death7 (wasm fuel), so
+density is two-pass (top-8 base candidates only, early
+break at 20). Playbook rotation budget-gated
+(budget_left > 200k; 120k/200k/350k all outcome-identical
+on Death7, spike was the density loop, not playbook).
+
+Acceptance (wasm 67479031, 4v4 vs Brutal, all defeated, no
+win yet): Death1 45391 item-identical, ops_max 460155 ->
+433796; Death7 42588 identical, ops_max <= 402727;
+PowdrKeg 26818 identical ops <= 345450; Roulette 34025
+identical ops <= 428576. amazon normal,normal 40000:
+seed1 27/81366, seed7 25/74400, seed13 23/77817 (alive,
+item-identical to air-line baseline). audit zero,
+stopped=no everywhere. Default-off flat120 crossing
+84/4/112 final_hash cd280674714a981d, ironmarshal_sim=0.

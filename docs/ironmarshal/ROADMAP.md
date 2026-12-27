@@ -346,3 +346,13 @@ Release packaging should cover all of them:
   quality within ops budget.
 
 - Crisis relocation quality (2026-12-27): air gate 52/1.5x AA + 9000-frame second-relocation cooldown; 4v4 Brutal survival Death1 45391 / Death7 42588 / PowdrKeg 26818 / Roulette 34025, still no 4v4 win; ops_max 460155 soft-cap overage noted.
+- Destination scoring + ops throttle + bot-label i18n fix
+  (2026-12-27): crisis destination deferred until verdict
+  (eight find pages no longer paid per crisis eval), ore-
+  density term in destination score, playbook budget gate;
+  zh-CN/zh-TW tier labels were literal mojibake in the ini
+  (double-encoded), BotChoice now "Bot: {name}". Next:
+  opening playbook (scout dog/brute, crates, neutral
+  capture oil/hospital, garrison probe, close-start
+  bunker/rush/engineer-steal/wall branch) -- gap assessment
+  in AI-DESIGN.
