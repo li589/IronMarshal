@@ -18,22 +18,22 @@
 pub const ATTACK_THRESHOLD: i64 = 18;
 /// Hard anti-hoard cap: at this many combat units the bot stops queueing
 /// more combat units and must spend the army on an attack instead.
-pub const HOARD_CAP: i64 = 40;
+pub const HOARD_CAP: i64 = 46;
 /// Minimum frames between attack waves (15 frames = 1 game second).
 /// Bot-hardening: 1200 let a second wave commit the reserve before the
 /// first wave's outcome was known (amazon seed7: waves at 8955/10155,
 /// home empty for the counterattack); 2100 forces a rebuild interval.
-pub const WAVE_COOLDOWN: i64 = 2100;
+pub const WAVE_COOLDOWN: i64 = 1950;
 /// Share of the army kept home as reserve during an attack wave, in
 /// percent. The reserve is released when defending. Bot-hardening
 /// 25 -> 35: a 5-unit reserve could not hold the counterattack that
 /// follows a lost wave.
-pub const RESERVE_PERCENT: i64 = 35;
+pub const RESERVE_PERCENT: i64 = 32;
 /// Visible enemy combat units near the base that force Defend mode.
 pub const THREAT_UNITS: i64 = 4;
 /// Harvesters wanted per refinery, and the absolute cap.
 pub const HARVESTERS_PER_REFINERY: i64 = 3;
-pub const HARVESTER_CAP: i64 = 12;
+pub const HARVESTER_CAP: i64 = 18;
 /// Infantry kept in stock; beyond this the barracks idles so money goes
 /// to vehicles and buildings.
 pub const INFANTRY_CAP: i64 = 10;
@@ -118,18 +118,18 @@ pub fn tier_params(difficulty: i64) -> Tier {
         2 => Tier {
             code: 2,
             attack_base: 18,
-            hoard_cap: 36,
+            hoard_cap: 48,
             wave_cooldown: 1500,
             reserve_percent: 30,
             harvesters_per_refinery: 3,
-            harvester_cap: 14,
+            harvester_cap: 18,
             infantry_cap: 10,
             playbook: true,
             harass_min_army: 24,
             harass_im_num: 1,
             harass_im_den: 1,
             advanced_money_gate: 2000,
-            surplus_money: 4500,
+            surplus_money: 3500,
             queue_cap: 5,
             air_money: 2000,
             air_army: 14,
@@ -153,7 +153,7 @@ pub fn tier_params(difficulty: i64) -> Tier {
             harass_im_num: 5,
             harass_im_den: 4,
             advanced_money_gate: 2000,
-            surplus_money: 4500,
+            surplus_money: 3500,
             queue_cap: 5,
             air_money: 2000,
             air_army: 14,
@@ -237,11 +237,11 @@ impl Tier {
         if money < self.surplus_money {
             return 0;
         }
-        if refineries < 4 {
+        if refineries < 6 {
             1
-        } else if war_factories < 4 {
+        } else if war_factories < 6 {
             2
-        } else if defenses < 8 {
+        } else if defenses < 10 {
             4
         } else {
             5

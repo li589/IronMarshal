@@ -430,10 +430,10 @@ const BUILD_ORDER: [(usize, i64); 19] = [
     (BARRACKS, 2),
     (POWER, 3),
     (DEFENSE, 4),
-    (REFINERY, 4),
-    (WAR_FACTORY, 4),
+    (REFINERY, 5),
+    (WAR_FACTORY, 5),
     (POWER, 5),
-    (DEFENSE, 6),
+    (DEFENSE, 8),
 ];
 
 /// Allied build order (bot-hardening): second refinery before
@@ -463,9 +463,9 @@ const BUILD_ORDER_ALLIED: [(usize, i64); 19] = [
     (WAR_FACTORY, 3),
     (BARRACKS, 2),
     (DEFENSE, 4),
-    (REFINERY, 4),
-    (WAR_FACTORY, 4),
-    (DEFENSE, 6),
+    (REFINERY, 5),
+    (WAR_FACTORY, 5),
+    (DEFENSE, 8),
 ];
 
 fn build_order() -> &'static [(usize, i64); 19] {
