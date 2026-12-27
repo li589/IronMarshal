@@ -71,7 +71,7 @@ use std::hash::{Hash, Hasher};
 use vera20k_wasm_ext::decide::{EVENT_DEFEAT, EVENT_PRODUCTION_ALLOWED};
 use vera20k_wasm_ext::{
     ActionParams, Area, ClauseSubject, Export, Fault, FindPage, Invalid, MAX_NOTIFIES_PER_FRAME,
-    NAME_ACTION_KIND, NAME_ANIM, NAME_COUNTRY, NAME_MODULE_EVENT, NAME_NOTIFY,
+    NAME_ACTION_KIND, NAME_ANIM, NAME_COUNTRY, NAME_MODULE_EVENT, NAME_NOTIFY, NAME_OVERLAY,
     NAME_PARTICLE_SYSTEM, NAME_PROJECTILE, NAME_PROPERTY, NAME_STRING, NAME_SUPER_WEAPON,
     NAME_TEAM_TYPE, NAME_TECHNO_TYPE, NAME_VARIABLE, NAME_VOXEL_ANIM, NAME_WARHEAD, NAME_WEAPON,
     Order, Query, SCOPE_CELLS, SCOPE_HOUSES, SCOPE_MODIFIERS, SCOPE_OBJECTS, SCOPE_PROJECTILES,
@@ -956,6 +956,11 @@ pub fn has_kind(rules: &RuleSet, table: i32, id: i32) -> bool {
 fn rules_name_id(rules: &RuleSet, kind: i32, name: &str) -> Option<Option<i32>> {
     Some(match kind {
         NAME_TECHNO_TYPE => rules.type_handle(name).map(|h| h.0 as i32),
+        // IronMarshal opening: crate pickup needs overlay names
+        // (CRATE/WCRATE); the cell Overlay property already
+        // returns this kind type ref, only the name lookup was
+        // missing. Append-only, no simulation change.
+        NAME_OVERLAY => rules.overlay_registry().id_for_name(name).map(i32::from),
         NAME_COUNTRY => rules.country_index(name).map(|c| i32::from(c.0)),
         NAME_WEAPON => rules.weapon_index(name).map(|i| i as i32),
         NAME_WARHEAD => rules.warhead_index(name).map(|i| i as i32),
@@ -983,6 +988,9 @@ fn rules_name_id(rules: &RuleSet, kind: i32, name: &str) -> Option<Option<i32>> 
 fn rules_id_name(rules: &RuleSet, kind: i32, id: i32) -> Option<Option<&str>> {
     Some(match kind {
         NAME_TECHNO_TYPE => techno_type(rules, id).map(|object| object.id.as_str()),
+        NAME_OVERLAY => u16::try_from(id)
+            .ok()
+            .and_then(|id| rules.overlay_registry().name(id)),
         NAME_COUNTRY => u16::try_from(id)
             .ok()
             .and_then(|id| rules.country_name(CountryIdx(id))),

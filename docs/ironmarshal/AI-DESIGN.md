@@ -259,3 +259,17 @@ Visible 自限下收益最大）②中立建筑占领优先级（油田>
 分支 ④驻扎命令面探针 ⑤工程师偷袭/围墙（高风险，
 护栏+消融后置）。每项单独消融、多种子，不劣于常规
 基线才保留。
+
+### Opening implementation status (2026-12-27)
+
+Implemented: scout (dog/brute/opening infantry, 3 legs,
+contact return), crates (overlay name host fix, cap 8,
+18-cell radius), neutral capture (priority oil>machine>
+hospital>airport, bridge huts excluded, on-map engineer,
+army>=22 gate from 4v4 ablation), close-start (<=52
+cells: infantry cap +2, one defense), garrison code
+behind Enter command (no candidate on tested maps),
+engineer-steal probe (0 triggers). Deferred: wall
+branch (no wall slot/playbook), garrison city trigger
+validation, steal rush timing. Numbers in BENCH
+"Opening playbook".

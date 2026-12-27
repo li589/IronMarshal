@@ -2038,3 +2038,56 @@ seed1 27/81366, seed7 25/74400, seed13 23/77817 (alive,
 item-identical to air-line baseline). audit zero,
 stopped=no everywhere. Default-off flat120 crossing
 84/4/112 final_hash cd280674714a981d, ironmarshal_sim=0.
+
+## Opening playbook (2026-12-27)
+
+Scout dog/brute (one unit, 3 legs toward nearest start /
+perpendicular offset / home, enemy-contact early return,
+excluded from army collection while scouting), crate pickup
+(cell Overlay name lookup needed a host append-only fix:
+rules_name_id/rules_id_name now answer NAME_OVERLAY; crates
+are CRATE/WCRATE overlays, dispatch nearest spare within
+18 cells, cap 8), neutral capture (oil>machine>hospital>
+airport priority, bridge huts stay with bridge doctrine,
+engineer must be on-map -- owned() matched the factory-held
+queued engineer and capture was refused GONE; no escort
+attack-move on the entry cell, it blocks the engineer;
+captured read via Owner, Relation reads -9 after capture;
+dispatch gated army>=22 after 4v4 ablation showed early
+capture hurts team games), close-start branch (nearest
+other start <=52: infantry cap +2, one early defense when
+threat seen or frame>9000, engineer steal probe),
+garrison probe (Command::Enter exists host-side; no
+garrisonable candidate seen on amazon/Carville/Hills/
+BayOPigs -- tech buildings space/cap 0 -- code gated,
+0 triggers). Wall branch deferred (no wall slot).
+
+Baseline note: task baseline amazon 27/81366, 25/74400,
+23/77817 was air-line era; current main all-off ablation
+reproduces 20/58043, 11/55785, 4/60306 and 4v4 Death1
+45391 exactly, so comparisons below use all-off.
+
+Ablation amazon seed1 vs all-off 20/58043: scout-only
+23/66388, crate-only identical, neutral-only 23/60809,
+close-only 21/66439. 4v4 Death1: all-on 39961, no-close
+32226, no-scout 35482, no-neutral 46324 (one Brutal seat
+defeated), all-off 45391 -- neutral capture was the 4v4
+drag; army>=22 gate + opening budget gate 400k restored
+it. Rejected: crate radius 25 (amazon seed7 defeated),
+bridge-hut capture in opening (seed7 refinery loss /
+stall), escort on entry cell, opening throttle 300
+(4v4 38784), neutral cap1/dist32/prio>=4 (4v4 39598).
+
+Acceptance (wasm 9f1cd5f8): amazon normal,normal 40000
+seed1 alive 14/57840 (all-off 20/58043, buildings worse,
+spent same), seed7 alive 23/80405 crate 8 dispatch/7
+taken (all-off 11/55785), seed13 alive 20/64862 crate
+1/1 (all-off 4/60306); scout orders/reached 4/3 all
+seeds, close=1 nearest_start 33-34, garrison/steal 0.
+Neutral capture proven BayOPigs oil dispatch 1456
+captured 2056, Carville/Death captures 1-2 per seat.
+4v4 Death1 vs Brutal all defeated 45960 (baseline
+45391, +569), stopped=no, audit zero, ops_max <=489388
+(seat1 near 500k hard cap -- watch). Default-off flat120
+crossing 84/4/112 final_hash cd280674714a981d,
+ironmarshal_sim=0. No 4v4 win yet.
