@@ -192,7 +192,7 @@ audit 全零。单独分支 commit+push，不合并 main。
     AI 被 hold 纵队横向 shuffle 未动（小纵队重寻路 shuffle 实测
     有益）。单测 player_house_view_is_exempt_from_interface_hold
     等 6 过。详见 BENCH.md stage6 条目。
-- [ ] 阶段 7 终测 + 部署冒烟
+- [x] 阶段 7 终测 + 部署冒烟
 
   - 阶段4+5结果（同分支）：波次局部战力评估（目标25格内可见敌军+防御建筑x2
     vs 出兵战力，近2倍劣势才等待集结，send>=36必打；1.1倍/改打外围带
@@ -206,3 +206,31 @@ audit 全零。单独分支 commit+push，不合并 main。
     amazon7 23/77484存活40000，Death1 53815，audit全零ops_max<=431173，
     flat120 hash cd280674714a981d不变。遗留：构成被深队列锁死（AA超排/
     主战饿死）与Death危机席需要深队列矛盾未解；4v4仍未赢。
+
+  - Stage 7 final test done (2026-12-28, same branch, not merged):
+    1v1 amazon seed1 vs Brutal -- Soviet defeated 35920,
+    Yuri alive 40000 (buildings 5, spent 62738), Allied
+    defeated 26905; 1v1 vs VERA AI defeated 19599;
+    4v4 Death vs Brutal seed1 all defeated last 53815
+    (= stage4+5 baseline), seed7 last 33404. Audit zero,
+    stopped=no, ops_max <= 431173 in all cells.
+
+| cell | result | buildings | spent | units_lost/buildings_lost | audit | ops_max | stopped |
+|---|---|---|---|---|---|---|---|
+| amazon seed1 Soviet (default) vs Brutal, 40000 | defeated 35920 | 0 | 24285 | 47/6 | 0 | 219156 | no |
+| amazon seed1 Yuri (`Yuri,Russia`) vs Brutal, 40000 | alive 40000 | 5 | 62738 | 65/7 | 0 | 329498 | no |
+| amazon seed1 Allied (`America,Russia`) vs Brutal, 40000 | defeated 26905 | 0 | 32016 | 57/13 | 0 | 227233 | no |
+| amazon seed1 Soviet vs VERA AI, 40000 | defeated 19599 | 0 | 18837 | 35/5 | 0 | 204393 | no |
+| Death seed1 4v4 vs Brutal, 60000 | all defeated, last 53815 | 0/seat | 28622/105469/57315/61476 | 57/141/93/106, 12/27/11/12 | 0 | 431173 | no |
+| Death seed7 4v4 vs Brutal, 60000 | all defeated, last 33404 | 0/seat | 20453/52601/56582/30601 | 38/99/78/68, 8/14/13/4 | 0 | 312675 | no |
+
+    Deploy: game not running; wasm sha256 f97b672b... identical
+    in bots target / repo Bots / fast Bots; vera20k.exe sha256
+    994e2d88..., sim-bench.exe d9a9dcc0...; amazon 3000-tick
+    smoke ticks=3000 audit zero stopped=no ops_max 149255.
+    Leftovers: no 4v4 Brutal win yet; Soviet/Allied 1v1 Brutal
+    lost (Soviet alive 40000 in team-play era -- overnight
+    trade-off, recorded in BENCH); VERA 1v1 lost 19599;
+    merge order/decision is Logan's; stage6 patrol exemption
+    and fingerprint v3 still need playtest / two-instance LAN
+    and save-compat checks.

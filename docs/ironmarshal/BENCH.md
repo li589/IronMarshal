@@ -2355,3 +2355,50 @@ Unit tests: `player_house_view_is_exempt_from_interface_hold`
 global field never exempts) plus ironmarshal fingerprint/preset
 and owner-order tests, 6 passed (`--lib` scope; doctest step hits
 the known rustdoc symlink WinError 448 in the SSH session).
+
+## Stage 7 final test + deploy smoke (2026-12-28, feature/defense-power)
+
+Setup: sim-bench skirmish, watchers 1, bot seat 1 (1v1) /
+seats 1-4 (4v4), bot tier normal. 1v1 amazon seed1 computers 2
+ticks 40000, difficulty `normal,hard` (Brutal) or `normal,vera`
+(VERA AI commander seat); Soviet is the default country
+(Russians), Yuri `--countries Yuri,Russia`, Allied
+`--countries America,Russia`. 4v4 Death computers 8, teams
+1,1,1,1,2,2,2,2, difficulty normal x4 / hard x4, ticks 60000.
+Wasm `f97b672b` (stage4+5 bot, unchanged by stage6), exe built
+2026-12-28 05:10 (stage6 code, before the 05:12 docs commit).
+
+| cell | result | buildings | spent | units_lost/buildings_lost | audit | ops_max | stopped |
+|---|---|---|---|---|---|---|---|
+| amazon seed1 Soviet (default) vs Brutal, 40000 | defeated 35920 | 0 | 24285 | 47/6 | 0 | 219156 | no |
+| amazon seed1 Yuri (`Yuri,Russia`) vs Brutal, 40000 | alive 40000 | 5 | 62738 | 65/7 | 0 | 329498 | no |
+| amazon seed1 Allied (`America,Russia`) vs Brutal, 40000 | defeated 26905 | 0 | 32016 | 57/13 | 0 | 227233 | no |
+| amazon seed1 Soviet vs VERA AI, 40000 | defeated 19599 | 0 | 18837 | 35/5 | 0 | 204393 | no |
+| Death seed1 4v4 vs Brutal, 60000 | all defeated, last 53815 | 0/seat | 28622/105469/57315/61476 | 57/141/93/106, 12/27/11/12 | 0 | 431173 | no |
+| Death seed7 4v4 vs Brutal, 60000 | all defeated, last 33404 | 0/seat | 20453/52601/56582/30601 | 38/99/78/68, 8/14/13/4 | 0 | 312675 | no |
+
+Enemy lines: Soviet cell Brutal buildings 38 spent 109728
+lost 31/0; Yuri cell 36/105414/35/0; Allied cell
+31/75730/38/0; VERA cell buildings 30 spent 87592 lost 14/0.
+Death seed1 last-seat 53815 reproduces the stage4+5 baseline
+exactly; seed7 33404. Audit zero and stopped=no in every cell,
+ops_max <= 431173 (under the 450k soft cap).
+
+Honest result: still no 4v4 win vs Brutal on either seed.
+1v1 vs Brutal only Yuri survived to 40000 (5 buildings);
+Soviet defeated 35920 and Allied 26905 -- Soviet 1v1 Brutal
+was alive 40000 buildings 8 spent 49926 in the team-play era,
+so the overnight stages traded single-seat Brutal survival for
+4v4/normal gains; recorded, not tuned in this stage. 1v1 vs
+VERA AI defeated 19599.
+
+Deploy smoke (game not running): wasm sha256
+`f97b672b6430df2a5d82a4b513a1c431dadd81f8f009c2c0dc7a806f38f4ad2e`
+identical in bots target, repo `Bots/`, and fast `Bots/`;
+`vera20k.exe` sha256
+`994e2d882e98beb59c6cbacd12f94025d0aab350a5bc3f111d427595f4e67d03`,
+`sim-bench.exe` sha256
+`d9a9dcc0027089da0a43faaafa705d7d3efb8b28ab0803d259cc3c16c7c13fd1`.
+Smoke amazon seed1 normal,normal 3000 ticks: ticks=3000,
+bot buildings 4 spent 4806, audit zero, stopped=no,
+ops_max 149255. Playtest shortcut points at fast `vera20k.exe`.
