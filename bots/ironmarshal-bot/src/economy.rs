@@ -2197,14 +2197,32 @@ pub(crate) fn train() {
                 st(&AA_PIPELINE_SINCE, i64::from(frame()));
             }
         }
+        // Advanced/support pipeline accounting: effective counts
+        // are standing + queued-not-delivered, deliveries drain
+        // the pipeline, and a stuck slot decays after 1800
+        // frames (async refusal / blocked queue).
+        for (slot, pipe, prev, since) in [
+            (VEHICLE2, &VEH2_PIPELINE, &VEH2_STANDING_PREV, &VEH2_PIPELINE_SINCE),
+            (SUPPORT, &SUPPORT_PIPELINE, &SUPPORT_STANDING_PREV, &SUPPORT_PIPELINE_SINCE),
+        ] {
+            let standing = count_standing(slot);
+            if standing > ld(prev) {
+                st(pipe, (ld(pipe) - (standing - ld(prev))).max(0));
+            }
+            st(prev, standing);
+            if ld(pipe) > 0 && i64::from(frame()) - ld(since) > 1800 {
+                st(pipe, ld(pipe) - 1);
+                st(since, i64::from(frame()));
+            }
+        }
         let (mut aa, mut veh, mut veh2, lab, radar) = (
             count_standing(ANTI_AIR) + if AA_PIPELINE_ON { ld(&AA_PIPELINE) } else { 0 },
             count_standing(VEHICLE),
-            count_standing(VEHICLE2),
+            count_standing(VEHICLE2) + ld(&VEH2_PIPELINE),
             count_standing(LAB) > 0,
             count_standing(RADAR) > 0,
         );
-        let mut support = count_standing(SUPPORT);
+        let mut support = count_standing(SUPPORT) + ld(&SUPPORT_PIPELINE);
         let mut vqueued = get(house, Prop::Factory_Vehicle_Queued).unwrap_or(0);
         for _ in 0..8 {
             // Rules round: zombie replacement MCV bypasses the
@@ -2445,8 +2463,28 @@ pub(crate) fn train() {
                     }
                 }
                 VEHICLE => veh += 1,
-                VEHICLE2 => veh2 += 1,
-                SUPPORT => support += 1,
+                VEHICLE2 => {
+                    if veh < 12 {
+                        st(&VEH2_BLOCK_MAINCORE, ld(&VEH2_BLOCK_MAINCORE) + 1);
+                    }
+                    st(&VEH2_QUEUED, ld(&VEH2_QUEUED) + 1);
+                    if ld(&VEH2_PIPELINE) == 0 {
+                        st(&VEH2_PIPELINE_SINCE, i64::from(frame()));
+                    }
+                    st(&VEH2_PIPELINE, ld(&VEH2_PIPELINE) + 1);
+                    veh2 += 1;
+                }
+                SUPPORT => {
+                    if veh < 12 {
+                        st(&VEH2_BLOCK_MAINCORE, ld(&VEH2_BLOCK_MAINCORE) + 1);
+                    }
+                    st(&SUPPORT_QUEUED, ld(&SUPPORT_QUEUED) + 1);
+                    if ld(&SUPPORT_PIPELINE) == 0 {
+                        st(&SUPPORT_PIPELINE_SINCE, i64::from(frame()));
+                    }
+                    st(&SUPPORT_PIPELINE, ld(&SUPPORT_PIPELINE) + 1);
+                    support += 1;
+                }
                 _ => {}
             }
             if matches!(slot, VEHICLE | VEHICLE2 | ANTI_AIR | SUPPORT) {

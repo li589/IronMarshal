@@ -528,3 +528,9 @@ Release packaging should cover all of them:
   (third-site holding / MCV build window), Prism/Mirage, 4v4 win.
 
 - Third-site (2026-12-28, feature/third-site): solo Allied relocation cap4 + anti-pingpong + fourth-dest peak>=60 + defense-first rebuild + wave hold; forced pack ablated (limbo -> defeated 35735); Allied still limbo, functional survival open.
+
+- Comprehensive plan (2026-12-29): docs/ironmarshal/AI/PLAN.md
+  phases 1-5 from SIMPLE_SUGGEST/Analysis. Phase 1 done
+  (A1 lab-gated pick_vehicle fallthrough + pipeline, B1
+  defense radar prereq, counters). Next phase 2 MCV/depot
+  dead chains, phase 3 enemy memory table (4v4 lever).
