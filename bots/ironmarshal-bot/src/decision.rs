@@ -1214,3 +1214,205 @@ pub fn ally_aid_wanted(
         && army - aid >= army * reserve_percent / 100
         && army >= 12
 }
+
+// ------------------------------------------------------------ Rules table
+//
+// Prerequisite graph (2026-12-28, Logan's rule-list idea): what must
+// stand before something else can be built or decided, in one table
+// instead of scattered gate comments. Human-readable mirror:
+// docs/ironmarshal/RULES.md -- keep the two in sync.
+//
+// Slot indices mirror state.rs slot constants exactly (MCV=0 ..
+// SCOUT_UNIT=26); state.rs carries compile-time asserts tying the
+// two together. Sides: 0 Soviet, 1 Allied, 2 Yuri.
+//
+// Why: repeated decision deaths were prerequisite deaths, not
+// threshold deaths -- depot never stood so no replacement MCV could
+// ever queue (zombie round), radar died in relocation so the lab
+// (radar prerequisite) never stood (allied-lab round), AA defense
+// queued without radar and blocked the rebuild queue (seed13).
+// Decisions consult this table: queue the missing prerequisite
+// instead of the unreachable item, and trigger insurance builds
+// (depot before yard loss) from reachability, not build-order luck.
+
+pub const SLOT_MCV: usize = 0;
+pub const SLOT_YARD: usize = 1;
+pub const SLOT_POWER: usize = 2;
+pub const SLOT_BARRACKS: usize = 3;
+pub const SLOT_REFINERY: usize = 4;
+pub const SLOT_WAR_FACTORY: usize = 5;
+pub const SLOT_RADAR: usize = 6;
+pub const SLOT_LAB: usize = 7;
+pub const SLOT_HARVESTER: usize = 8;
+pub const SLOT_INFANTRY: usize = 9;
+pub const SLOT_VEHICLE: usize = 10;
+pub const SLOT_VEHICLE2: usize = 11;
+pub const SLOT_DEFENSE: usize = 12;
+pub const SLOT_ANTI_AIR: usize = 13;
+pub const SLOT_AIRCRAFT: usize = 14;
+pub const SLOT_HERO: usize = 15;
+pub const SLOT_ENGINEER: usize = 16;
+pub const SLOT_SHIPYARD: usize = 17;
+pub const SLOT_NAVAL: usize = 18;
+pub const SLOT_SUPPORT: usize = 19;
+pub const SLOT_INFANTRY2: usize = 20;
+pub const SLOT_NAVAL2: usize = 21;
+pub const SLOT_AA_DEFENSE: usize = 22;
+pub const SLOT_DEPOT: usize = 23;
+pub const SLOT_SUPER1: usize = 24;
+pub const SLOT_SUPER2: usize = 25;
+pub const SLOT_SCOUT: usize = 26;
+pub const RULE_SLOTS: usize = 27;
+
+/// Slot names for logs/docs, index-aligned with the constants above.
+pub const RULE_SLOT_NAMES: [&str; RULE_SLOTS] = [
+    "mcv",
+    "yard",
+    "power",
+    "barracks",
+    "refinery",
+    "war_factory",
+    "radar",
+    "lab",
+    "harvester",
+    "infantry",
+    "vehicle",
+    "vehicle2",
+    "defense",
+    "anti_air",
+    "aircraft",
+    "hero",
+    "engineer",
+    "shipyard",
+    "naval",
+    "support",
+    "infantry2",
+    "naval2",
+    "aa_defense",
+    "depot",
+    "super1",
+    "super2",
+    "scout",
+];
+
+/// Direct prerequisites of a slot for a side. A prerequisite counts
+/// as met when at least one stands. Buildings additionally need a
+/// standing yard to queue at all (see `reachable`).
+pub fn prereqs_of(slot: usize, side: i64) -> &'static [usize] {
+    match slot {
+        SLOT_MCV => {
+            // Replacement/expansion MCV: war factory + depot.
+            // Yuri PCV unlocks via lab instead of depot (bot code
+            // has relied on this since bot-hardening).
+            if side == 2 {
+                &[SLOT_WAR_FACTORY, SLOT_LAB]
+            } else {
+                &[SLOT_WAR_FACTORY, SLOT_DEPOT]
+            }
+        }
+        SLOT_YARD => &[SLOT_MCV],
+        SLOT_POWER => &[SLOT_YARD],
+        SLOT_BARRACKS | SLOT_REFINERY => &[SLOT_POWER],
+        SLOT_WAR_FACTORY | SLOT_RADAR | SLOT_SHIPYARD => &[SLOT_REFINERY],
+        SLOT_LAB => &[SLOT_RADAR],
+        SLOT_DEPOT => &[SLOT_WAR_FACTORY],
+        SLOT_DEFENSE => &[SLOT_BARRACKS],
+        SLOT_AA_DEFENSE => &[SLOT_RADAR],
+        SLOT_SUPER1 | SLOT_SUPER2 => &[SLOT_LAB],
+        SLOT_HARVESTER => &[SLOT_REFINERY, SLOT_WAR_FACTORY],
+        SLOT_INFANTRY | SLOT_INFANTRY2 | SLOT_ENGINEER | SLOT_SCOUT => &[SLOT_BARRACKS],
+        SLOT_HERO => &[SLOT_BARRACKS, SLOT_LAB],
+        SLOT_VEHICLE | SLOT_ANTI_AIR => &[SLOT_WAR_FACTORY],
+        SLOT_VEHICLE2 | SLOT_SUPPORT => &[SLOT_WAR_FACTORY, SLOT_LAB],
+        SLOT_AIRCRAFT => {
+            // Allied aircraft come from the airforce command
+            // (radar slot); Kirov / Floating Disc also need lab.
+            if side == 1 {
+                &[SLOT_RADAR]
+            } else {
+                &[SLOT_RADAR, SLOT_LAB]
+            }
+        }
+        SLOT_NAVAL => &[SLOT_SHIPYARD],
+        SLOT_NAVAL2 => &[SLOT_SHIPYARD, SLOT_LAB],
+        _ => &[],
+    }
+}
+
+/// True when every direct prerequisite of `slot` stands.
+pub fn prereqs_met(slot: usize, side: i64, standing: &[i64; RULE_SLOTS]) -> bool {
+    prereqs_of(slot, side).iter().all(|&p| standing[p] > 0)
+}
+
+/// Deepest missing prerequisite of `slot` (the one to build first),
+/// or None when all prerequisites stand. Depth-capped; the graph
+/// is a DAG by construction (yard <- mcv is the only cycle-shaped
+/// edge and MCV itself is a unit, never a building-queue target).
+pub fn missing_prereq(slot: usize, side: i64, standing: &[i64; RULE_SLOTS]) -> Option<usize> {
+    fn walk(slot: usize, side: i64, standing: &[i64; RULE_SLOTS], depth: i64) -> Option<usize> {
+        if depth > 8 {
+            return None;
+        }
+        for &p in prereqs_of(slot, side) {
+            if standing[p] <= 0 {
+                // Recurse: build the prerequisite's own missing
+                // prerequisite first. MCV is never queued from the
+                // building queue, so stop at it.
+                if p != SLOT_MCV {
+                    if let Some(deeper) = walk(p, side, standing, depth + 1) {
+                        return Some(deeper);
+                    }
+                }
+                return Some(p);
+            }
+        }
+        None
+    }
+    walk(slot, side, standing, 0)
+}
+
+/// True when `slot` can be queued now or after building missing
+/// prerequisites with the current yard: a building slot needs a
+/// standing yard; a unit slot needs its production building chain
+/// reachable the same way. False is the decision-death state
+/// (e.g. no yard + no depot => MCV unreachable forever).
+#[allow(dead_code)] // rules-table API for future decision checks
+pub fn reachable(slot: usize, side: i64, standing: &[i64; RULE_SLOTS]) -> bool {
+    if standing[SLOT_YARD] > 0 {
+        return true;
+    }
+    // No yard: only what already stands can produce. The slot is
+    // reachable iff its direct prerequisites all stand (zombie
+    // recovery case: war+depot standing => MCV reachable).
+    prereqs_met(slot, side, standing)
+}
+
+/// Depot/MCV insurance (rules round): queue the depot from surplus
+/// before the yard is lost, so a replacement MCV stays reachable
+/// (MCV prerequisite war+depot; Yuri unlocks via lab, exempt). Surplus gates keep it from starving army/economy --
+/// depot-before-lab as a build-order move ablated harmful
+/// (Allied 33399), so this fires only on spare money + army.
+pub fn depot_insurance_wanted(
+    side: i64,
+    yards: i64,
+    war_factories: i64,
+    depots: i64,
+    mcvs: i64,
+    refineries: i64,
+    _labs: i64,
+    frame: i64,
+    money: i64,
+    army: i64,
+    defending: bool,
+) -> bool {
+    yards >= 1
+        && war_factories >= 1
+        && depots == 0
+        && mcvs == 0
+        && refineries >= 2
+        && side != 2
+        && frame >= 18000
+        && money >= 1000
+        && army >= 10
+        && !defending
+}

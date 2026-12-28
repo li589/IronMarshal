@@ -2771,3 +2771,46 @@ in-game overlay visual check by playtest.
 - Left: Allied functional survival (depot/MCV insurance before
   yard loss is the lever, rebuild-order variants all harmful),
   Prism/Mirage production, 4v4 brutal still not won.
+
+## Rules table + depot/MCV insurance (2026-12-28, feature/rules-depot)
+- Logan's rule-list idea implemented: prerequisite graph in
+  decision.rs Rules table (prereqs_of/missing_prereq/reachable/
+  depot_insurance_wanted, slot indices compile-asserted against
+  state.rs) mirrored in docs/ironmarshal/RULES.md (building/unit
+  prerequisites, decision prerequisites, decision-death list).
+  build() queues the deepest missing prerequisite instead of an
+  unreachable build-order slot (rule redirect counter; 0 triggers
+  in this matrix, mechanism unverified by bench, code-reviewed).
+- Diagnosis chain (Allied brutal): depot in crisis-rebuild list
+  sat before lab with target 0; enabling it there reproduced
+  depot-before-lab defeated 33399 exactly. Early surplus depot
+  insurance (frame>=9000 money>=1000 army>=10) queued 9211 and
+  Allied defeated 23281 -- early depot is catastrophic, gates
+  tightened to frame>=18000 (never fires in 1v1, fires in 4v4).
+  Rebuild insurance after lab standing was blocked three ways:
+  sequential rebuild loop breaks on refinery2/barracks,
+  count_near(lab) misses the old-site lab, money pinned at 1-5.
+  Final form: lab standing anywhere + depot 0 + building queue
+  free queues depot inside crisis rebuild; queued 25801, depot
+  stood by 27015, zombie anchor war1/bar1/ref2/lab1/depot1 at
+  27931, replacement MCV queued same tick (queue-cap bypass
+  added; cap break previously fired before the zombie check).
+  War factory died before the MCV completed (money 5 at 27015),
+  so Allied still ends limbo b0 -- insurance chain now reaches
+  MCV queue, functional survival still not achieved.
+- Acceptance (wasm 02c95d2e): 1v1 brutal Soviet alive b23
+  spent68850 baseline-identical; Allied alive 40000 limbo b0
+  spent61790 credits14785 (baseline limbo spent62810); Yuri
+  alive b6 spent76694 (BENCH b6/74463 is older wasm drift, no
+  rule triggers in Yuri cell); amazon normal b24/29/24
+  spent76770/85542/72070 baseline-identical; 4v4 Death seed1
+  all defeated 58367 (baseline 59797, chaos), seed7 40717
+  (baseline 42174), depot insurance fired in both; audit all
+  zero, stopped=no, ops_max <= 487353 (Death1 seat2, over 450k
+  soft cap, under 500k hard); flat120 default-off 84/4/112
+  final_hash cd280674714a981d ironmarshal_sim=0.
+- Left: Allied functional survival (MCV completion before war
+  death: earlier depot or MCV queue priority), rule redirect
+  bench trigger, Prism/Mirage, 4v4 brutal win.
+  Deployed wasm a4cfb5a7 (rustfmt + allow-attr only vs bench
+  02c95d2e), smoke amazon 3000 stopped=no audit zero.

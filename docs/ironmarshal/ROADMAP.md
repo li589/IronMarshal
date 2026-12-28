@@ -506,3 +506,14 @@ Release packaging should cover all of them:
   (depot never stands, no MCV route; depot rebuild-order and
   post-lab composition variants ablated harmful/inert, off).
   Left: Allied depot/MCV insurance, Prism/Mirage, 4v4 win.
+
+- Rules table + depot insurance (2026-12-28): prerequisite graph
+  in decision.rs + docs/ironmarshal/RULES.md (Logan's rule list:
+  buildings/units/decision prerequisites, decision-death list);
+  build-order rule redirect to deepest missing prerequisite
+  (0 bench triggers); depot insurance after lab standing in
+  crisis rebuild (early depot ablated catastrophic 23281,
+  depot-before-lab 33399). Allied depot stands, zombie MCV
+  queues, war dies before completion -- still limbo b0.
+  Sov/amazon baseline-identical, Death1 58367 / Death7 40717.
+  Left: MCV completion, redirect trigger, Prism/Mirage, 4v4 win.
