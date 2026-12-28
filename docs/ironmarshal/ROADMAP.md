@@ -498,3 +498,11 @@ Release packaging should cover all of them:
   35550 and extended delay 33316 ablated harmful/off. Sov/Yur/
   amazon/Death baseline-identical. Left: limbo-grade Allied
   survival, Prism/Mirage production, zombie recovery.
+
+- Zombie recovery (2026-12-28): no-yard/no-MCV seats keep
+  training/strategizing from surviving factories, replacement
+  MCV first when war+depot survive. Death7 31606 -> 42174,
+  Death1 59797 (baseline 60000 limbo), Allied still limbo b0
+  (depot never stands, no MCV route; depot rebuild-order and
+  post-lab composition variants ablated harmful/inert, off).
+  Left: Allied depot/MCV insurance, Prism/Mirage, 4v4 win.

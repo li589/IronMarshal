@@ -149,7 +149,7 @@ pub(crate) fn build(yard_cell: Cell) {
         // Allied rebuild now restores power -> refinery -> radar
         // -> lab before the second refinery / war factory.
         let allied = ld(&SIDE) == 1;
-        let rebuild: [(usize, i64); 8] = if LAB_FIRST_ON && allied {
+        let rebuild: [(usize, i64); 9] = if LAB_FIRST_ON && allied {
             [
                 (POWER, 1),
                 (REFINERY, 1),
@@ -157,6 +157,7 @@ pub(crate) fn build(yard_cell: Cell) {
                 (BARRACKS, 1),
                 (RADAR, 1),
                 (LAB, 1),
+                (DEPOT, 0),
                 (WAR_FACTORY, 2),
                 (REFINERY, 2),
             ]
@@ -167,7 +168,22 @@ pub(crate) fn build(yard_cell: Cell) {
                 (AA_DEFENSE, if air_threat { 2 } else { 0 }),
                 (BARRACKS, 1),
                 (RADAR, if allied { 1 } else { 0 }),
+                (
+                    DEPOT,
+                    if allied && ALLIED_DEPOT_FIRST_ON {
+                        1
+                    } else {
+                        0
+                    },
+                ),
                 (LAB, if allied { 1 } else { 0 }),
+                // Zombie round: depot never stood in the Allied
+                // brutal cell (build order puts it after the lab,
+                // crisis rebuild never listed it), so when the
+                // yard died no replacement MCV could ever queue
+                // (MCV prerequisite war+depot) and zombie recovery
+                // had no route back. Rebuild restores depot after
+                // the lab, before the second war factory.
                 (WAR_FACTORY, 2),
                 (REFINERY, 2),
             ]
@@ -1959,7 +1975,11 @@ pub(crate) fn train() {
             && count_standing(ENGINEER) == 0
             && ((ld(&SIDE) == 0 && money >= 3000 && army >= 14)
                 || (ld(&SIDE) != 0 && money >= 6000 && army >= 18)
-                || eng_early)
+                || eng_early
+                // Zombie without depot: no MCV can ever queue, an
+                // engineer capturing a tech building is the only
+                // remaining lever -- bypass money/army gates.
+                || (ZOMBIE_ON && count_standing(YARD) == 0 && count_standing(MCV) == 0))
             && i64::from(frame()) - ld(&ENGINEER_QUEUED_FRAME) >= 4500
         {
             if eng_early && money < 6000 {
@@ -1967,6 +1987,9 @@ pub(crate) fn train() {
             }
             st(&ENGINEER_QUEUED_FRAME, i64::from(frame()));
             if house.order(&Order::queue_production(ty(ENGINEER))).is_ok() {
+                if count_standing(YARD) == 0 {
+                    st(&ZOMBIE_ENG_QUEUED, ld(&ZOMBIE_ENG_QUEUED) + 1);
+                }
                 Line::new().text("ironmarshal: engineer queued").log();
             }
         }
@@ -2053,6 +2076,19 @@ pub(crate) fn train() {
                 && count_standing(YARD) < 2
                 && count_standing(MCV) == 0
                 && count_standing(DEPOT) > 0;
+            // Zombie replacement MCV: yard and MCV both gone but
+            // war factory + depot (Yuri: lab) survive -- a new MCV
+            // is the only route back to a functioning base, ahead
+            // of harvesters/combat and regardless of the expansion
+            // money/army gates (credits idle otherwise).
+            let zombie_mcv = ZOMBIE_ON
+                && count_standing(YARD) == 0
+                && count_standing(MCV) == 0
+                && (count_standing(DEPOT) > 0
+                    || (ld(&SIDE) == 2 && count_standing(LAB) > 0))
+                // Queued MCV is not standing yet; throttle so the
+                // queue loop does not stack replacement MCVs.
+                && i64::from(frame()) - ld(&EXPAND_QUEUED_FRAME) >= 2700;
             let yard_cap = if ld(&MAP_SPAN) >= 180 { 3 } else { 2 };
             let expand = count_standing(YARD) < yard_cap
                 && (insurance
@@ -2069,10 +2105,29 @@ pub(crate) fn train() {
                             count_standing(DEPOT) > 0
                                 || (ld(&SIDE) == 2 && count_standing(LAB) > 0),
                         ));
-            let slot = if expand {
+            let slot = if zombie_mcv {
+                st(&EXPAND_QUEUED_FRAME, i64::from(frame()));
+                st(&ZOMBIE_MCV_QUEUED, ld(&ZOMBIE_MCV_QUEUED) + 1);
+                Line::new()
+                    .text("ironmarshal: zombie replacement mcv queued")
+                    .log();
+                MCV
+            } else if expand {
                 st(&EXPAND_QUEUED_FRAME, i64::from(frame()));
                 Line::new().text("ironmarshal: expansion mcv queued").log();
                 MCV
+            } else if POSTLAB_COMP_ON
+                && lab
+                && veh >= 4
+                && (veh2 == 0 || support == 0)
+                && tier().may_train_combat(army + vqueued)
+            {
+                // Post-lab composition: lab stood in the Allied
+                // brutal cell but Prism/Mirage stayed 0 -- the
+                // vehicle queue kept refilling AA/main while the
+                // core died. First advanced/support unit jumps
+                // the composition queue once a main core exists.
+                if veh2 <= support { VEHICLE2 } else { SUPPORT }
             } else if harvesters < want && vqueued < 3 {
                 // Harvester first when the queue is shallow; the old
                 // harvesters+vqueued<want test starved harvesters

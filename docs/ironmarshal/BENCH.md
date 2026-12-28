@@ -2729,3 +2729,45 @@ in-game overlay visual check by playtest.
 - Left: Allied survival is limbo-grade (b0 at horizon), lab
   stands but Prism/Mirage still 0, 4v4 brutal still not won,
   zombie-seat recovery / post-lab composition next.
+
+## Zombie recovery + post-lab composition (2026-12-28, feature/zombie-recovery)
+- Diagnosis (Allied 1v1 brutal amazon, baseline alive 40000 limbo
+  b0 spent62799): yard wiped 27-30k with war/barracks/refinery/
+  lab/radar still standing at 27015 (army 12, harvesters 9), but
+  tick() with no yard only called deploy() -- no MCV to deploy, so
+  every surviving factory idled, credits piled to 11752, seat
+  ended buildings 0 / objects 0. Depot never stood all match
+  (Allied build order puts it after the lab; crisis rebuild never
+  listed it), so no replacement MCV could ever queue (MCV
+  prerequisite war+depot). Lab stood ~22666-27015 but veh core
+  was already 0, Prism/Mirage 0.
+- Kept: zombie recovery. No yard + no MCV + a production building
+  standing: train every visit (replacement MCV first when
+  war+depot, Yuri lab, survive; engineer gate bypass when no
+  depot), strategy anchored on a surviving building every 4th
+  visit with ops budget gate, place ready buildings. Counters
+  zombie visits/mcv/eng + depot in the combined status line.
+  Allied cell: zombie triggered 28426 (war1 ref3 lab1 depot0),
+  still limbo b0 spent62810 (baseline 62799) -- no depot means
+  no route back in this cell, recorded honestly.
+- Ablated harmful/off: crisis-rebuild depot after lab identical
+  (slot never reached, near-yard refinery2 ahead); rebuild
+  refinery target 1 defeated 28368; depot before lab defeated
+  33399; post-lab Prism/Mirage queue priority identical (never
+  triggers, lab stands after veh core < 4); zombie strategy
+  every 2nd visit Death1 60000 four seats with buildings but one
+  seat stopped on ops budget 53716 (red cell), throttled to
+  every 4th.
+- Acceptance (wasm 20057e9d): 1v1 brutal Soviet alive b23
+  spent68850 baseline-identical, Allied alive 40000 limbo b0
+  spent62810, Yuri alive b6 spent74463 (same-day baseline wasm
+  identical; BENCH b5/61855 line predates deployed wasm);
+  amazon normal b24/29/24 spent76770/85542/72070
+  baseline-identical; 4v4 Death seed1 all defeated 59797
+  (baseline 60000 one limbo seat, chaos), seed7 all defeated
+  42174 (baseline 31606); audit all zero, stopped=no,
+  ops_max <= 455917; flat120 default-off 84/4/112 final_hash
+  cd280674714a981d ironmarshal_sim=0.
+- Left: Allied functional survival (depot/MCV insurance before
+  yard loss is the lever, rebuild-order variants all harmful),
+  Prism/Mirage production, 4v4 brutal still not won.
