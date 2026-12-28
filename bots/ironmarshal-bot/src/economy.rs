@@ -1184,49 +1184,82 @@ pub(crate) fn bridge_doctrine(yard_cell: Cell, frame: i64, current: Mode) {
     // deck and the near threat is small, repairing is low-risk
     // even in Defend mode; only a real rush or a just-blown bridge
     // with enemies still crossing blocks it.
+    // Urgent repair: a formed army waiting on a broken bridge
+    // (Logan extreme 2) bypasses the cooldown and mild risk;
+    // only enemies actually on the deck block it.
+    let urgent = len >= 18 && enemy_deck < 3;
     let repair_risky = enemy_deck >= 3
-        || (current == Mode::Defend && ld(&THREAT_NEAR) >= 6)
+        || (!urgent && current == Mode::Defend && ld(&THREAT_NEAR) >= 6)
         || frame - ld(&BRIDGE_BLOW_FRAME) < 1800;
-    if frame - ld(&BRIDGE_REPAIR_FRAME) < 1350 || repair_risky {
+    if frame - ld(&BRIDGE_REPAIR_FRAME) < if urgent { 450 } else { 1350 } || repair_risky {
         return;
     }
-    let engineer = owned(me(), ty(ENGINEER));
-    if engineer.is_none() {
+    // On-map engineer only: owned() can pick a queued engineer
+    // whose capture order is refused GONE (opening lesson).
+    let mut engs = [Techno(NO_HANDLE); 4];
+    let elen = collect(ENGINEER, &mut engs, 0);
+    if elen == 0 {
         return;
     }
-    let mut find = Find::objects()
-        .seen_by(me())
-        .where_prop(Prop::Visible, Op::Eq, 1)
-        .where_prop(Prop::Relation, Op::Eq, Relation::Neutral as i64)
-        .where_prop(Prop::Category, Op::Eq, Category::Building as i64);
-    let mut page = [NO_HANDLE; 16];
-    let mut after = 0;
-    for _ in 0..4 {
-        let Ok((count, next)) = find.page(&mut page, after) else {
-            break;
-        };
-        for &raw in &page[..count] {
-            let hut = Techno(raw);
-            if let Ok(cell) = get(hut, Prop::Cell).map(Cell) {
-                if distance2(cell, yard_cell) <= 3600
-                    && me()
-                        .order(&Order::capture_building(&[engineer], hut))
-                        .is_ok()
+    let engineer = engs[0];
+    // Two passes: bridge hut (CABHUT) first so a waiting army
+    // gets its bridge, other neutrals second (their income was
+    // load-bearing in 4v4 -- hut-only ablated Death1 34757 vs
+    // 60000). Intact bridge with own units crossing: skip.
+    for pass in 0..2 {
+        let mut find = Find::objects()
+            .seen_by(me())
+            .where_prop(Prop::Visible, Op::Eq, 1)
+            .where_prop(Prop::Relation, Op::Eq, Relation::Neutral as i64)
+            .where_prop(Prop::Category, Op::Eq, Category::Building as i64);
+        let mut page = [NO_HANDLE; 16];
+        let mut after = 0;
+        for _ in 0..4 {
+            let Ok((count, next)) = find.page(&mut page, after) else {
+                break;
+            };
+            for &raw in &page[..count] {
+                let hut = Techno(raw);
+                let is_hut = get(hut, Prop::Type).unwrap_or(0) == ld(&TECH_TYPES[4]);
+                if (pass == 0) != is_hut {
+                    if pass == 0 {
+                        st(&BRIDGE_HUT_SKIPS, ld(&BRIDGE_HUT_SKIPS) + 1);
+                    }
+                    continue;
+                }
+                if is_hut
+                    && own_deck > 0
+                    && get(hut, Prop::HealthPercent).unwrap_or(100) >= 100
                 {
-                    st(&BRIDGE_REPAIR_FRAME, frame);
-                    st(&BRIDGE_REPAIRS, ld(&BRIDGE_REPAIRS) + 1);
-                    Line::new()
-                        .text("ironmarshal: engineer bridge repair dispatch count ")
-                        .num(ld(&BRIDGE_REPAIRS))
-                        .log();
-                    return;
+                    st(&BRIDGE_HUT_SKIPS, ld(&BRIDGE_HUT_SKIPS) + 1);
+                    continue;
+                }
+                if let Ok(cell) = get(hut, Prop::Cell).map(Cell) {
+                    if distance2(cell, yard_cell) <= 3600
+                        && me()
+                            .order(&Order::capture_building(&[engineer], hut))
+                            .is_ok()
+                    {
+                        st(&BRIDGE_REPAIR_FRAME, frame);
+                        st(&BRIDGE_REPAIRS, ld(&BRIDGE_REPAIRS) + 1);
+                        if urgent {
+                            st(&BRIDGE_URGENT, ld(&BRIDGE_URGENT) + 1);
+                        }
+                        Line::new()
+                            .text("ironmarshal: engineer bridge repair dispatch count ")
+                            .num(ld(&BRIDGE_REPAIRS))
+                            .text(" hut ")
+                            .num(i64::from(is_hut))
+                            .log();
+                        return;
+                    }
                 }
             }
+            if next == 0 {
+                break;
+            }
+            after = next;
         }
-        if next == 0 {
-            break;
-        }
-        after = next;
     }
 }
 

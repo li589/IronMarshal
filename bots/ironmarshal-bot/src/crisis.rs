@@ -761,6 +761,43 @@ pub(crate) fn relocate_move() -> bool {
             }
         }
     }
+    // Packed but not running (Logan: yard packed correctly, MCV
+    // stood and took fire): track the MCV cell; unchanged for
+    // 450 frames while far from dest = escort/body block. Scatter
+    // nearby army to a ring and offset-move the MCV.
+    if let Ok(cell) = get(mcv, Prop::Cell).map(Cell) {
+        if ld(&MCV_STUCK_CELL) != cell.0 {
+            st(&MCV_STUCK_CELL, cell.0);
+            st(&MCV_STUCK_SINCE, frame);
+        } else if frame - ld(&MCV_STUCK_SINCE) >= 2700
+            && distance2(cell, dest) > 36
+            && cell.x() > 0
+            && cell.y() > 0
+        {
+            st(&MCV_STUCK_SINCE, frame);
+            st(&MCV_UNSTICK, ld(&MCV_UNSTICK) + 1);
+            let mut units = [Techno(NO_HANDLE); 96];
+            let ulen = collect_army(&mut units);
+            let offsets = [(10i64, 0i64), (-10, 0), (0, 10), (0, -10)];
+            for (i, &unit) in units[..ulen].iter().enumerate() {
+                if get(unit, Prop::Cell)
+                    .map(Cell)
+                    .is_ok_and(|c| distance2(c, cell) <= 9)
+                {
+                    let (dx, dy) = offsets[i % 4];
+                    let ring = Cell::at(
+                        (i64::from(cell.x()) + dx).clamp(2, 249) as u16,
+                        (i64::from(cell.y()) + dy).clamp(2, 249) as u16,
+                    );
+                    let _ = me().order(&Order::attack_move(&[unit], ring));
+                }
+            }
+            Line::new()
+                .text("ironmarshal: crisis mcv unstick count ")
+                .num(ld(&MCV_UNSTICK))
+                .log();
+        }
+    }
     let arrived = get(mcv, Prop::Cell)
         .map(Cell)
         .is_ok_and(|cell| distance2(cell, dest) <= 36);

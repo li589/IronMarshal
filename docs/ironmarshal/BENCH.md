@@ -2500,3 +2500,37 @@ seats defeated 31054/36819/37484, seed7 all defeated 37521
 (baseline 38270, -749); audit zero, stopped=no, ops_max
 <= 387744; flat120 default-off 84/4/112 final_hash
 cd280674714a981d ironmarshal_sim=0.
+
+## 2026-12-28 congestion-negotiation (Logan playtest package)
+
+Feedback: ore/refinery blocking and ally negotiation, two-base
+redundancy, defense scaling by safety, AA troops over AA guns,
+bridge-repair extremes, navy unused, waves arriving piecemeal,
+rally points on bridges/ore/doors, GI deployment, support units
+face-tanking, MCV packing then standing still, traffic jams.
+
+Diagnosis/ablation (amazon 1v1 brutal seed1, Death 4v4):
+- Full package: Sov alive b24, All 23219, Yur alive b14,
+  Death1 all defeated 35329. Allied regressed from 27053.
+- Wave staging disabled: identical (never fired, target within
+  40 cells) -- removed, cohesion stays attack-move deathball.
+- Ore-clear immediate regroup disabled: All 23990 -- the
+  every-300-frame re-order churn hurt; removed.
+- MCV move reissue throttle (150f) was the main culprit:
+  restoring per-tick reissue All 23219 -> 31473.
+- Rally avoid-scoring + support-back disabled: Yur alive again,
+  Death7 25930 -> 37436; both removed.
+- Bridge hut-only: Death1 34757 vs hut-priority two-pass
+  60000 (neutral income is load-bearing); kept two-pass:
+  CABHUT first, other neutrals second, intact-bridge skip,
+  on-map engineer only, urgent repair (army>=18, cooldown
+  450, mild Defend risk allowed).
+- MCV unstick kept narrow: same cell 2700f, scatter only
+  blockers within 3 cells.
+
+Final (wasm aedf5b23): Sov alive b18 spent65750 (baseline),
+All 27653 (baseline 27053), Yur alive b5 spent62738
+(baseline), Death1 60000 limbo, Death7 31640 (baseline
+37521, chaotic regression noted), amazon normal b24/27/24
+spent 76770/83073/72070. audit all zero, stopped=no,
+ops_max <= 427407.

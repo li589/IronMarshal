@@ -454,3 +454,6 @@ Release packaging should cover all of them:
   Death1 limbo same, Death7 37521 (baseline 38270). Next:
   Allied lab/Prism-Mirage access after relocation, dest
   deployability on unseen ground, zombie-seat recovery.
+
+- 2026-12-28 congestion-negotiation: bridge hut-priority repair + urgent dispatch + MCV unstick kept; wave staging / ore-clear churn / rally avoid-scoring / support-back ablated out. Left: ally negotiation protocol (no shared-state surface), one-base-per-area, defense safety scaling, AA troop floor, navy usage, GI deploy probe, rally bridge/ore avoidance.
+

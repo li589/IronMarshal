@@ -323,3 +323,9 @@ bot-to-bot negotiation (yield, divert, bridge-deck negotiation)
 -- scheduling item, not yet implemented. Ablated this round:
 rally anti-refinery spread hurt Allied 1v1; opening/bridge/
 shipyard package hurt 4v4 Death1 (53815 -> 36207) and Yuri.
+
+## 2026-12-28 congestion lessons
+- Re-order churn is a cost: regroup/staging orders that re-issue every 300f measurably lost fights; cohesion via single attack-move remains the baseline to beat.
+- MCV move orders must reissue per tick; throttling stranded it.
+- Neutral-building income is load-bearing in 4v4; bridge repair prioritizes the hut but must not stop capturing other neutrals.
+
