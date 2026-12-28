@@ -104,7 +104,13 @@ pub(crate) fn crisis_dest(yard_cell: Cell, peak: Cell) -> Option<(Cell, bool)> {
             } else {
                 10000
             };
-            if peak_d2 < 2025 {
+            if peak_d2
+                < if ld(&SIDE) == 1 && ld(&ALLY_SEEN_MAX) == 0 && ld(&RELOCATIONS) >= 3 {
+                    3600
+                } else {
+                    2025
+                }
+            {
                 continue;
             }
             let ally_bonus = match ally_anchor {
@@ -121,6 +127,9 @@ pub(crate) fn crisis_dest(yard_cell: Cell, peak: Cell) -> Option<(Cell, bool)> {
                 None => 0,
             };
             let pingpong = if DEST_ANTI_PINGPONG_ON
+                && ld(&SIDE) == 1
+                && ld(&ALLY_SEEN_MAX) == 0
+                && ld(&RELOCATIONS) >= 2
                 && ld(&PREV_YARD_CELL) != 0
                 && distance2(dest, Cell(ld(&PREV_YARD_CELL))) < 625
             {
@@ -346,7 +355,7 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
     // Cap-3 variant: decision gates hard-cap at 2 relocations;
     // the adapter enforces the real cap below, so feed the gates
     // a clamped count when the allied third relocation is on.
-    let reloc_gate = if RELOC_CAP3_ON && ld(&SIDE) == 1 {
+    let reloc_gate = if RELOC_CAP3_ON && ld(&SIDE) == 1 && ld(&ALLY_SEEN_MAX) == 0 {
         ld(&RELOCATIONS).min(1)
     } else {
         ld(&RELOCATIONS)
@@ -636,8 +645,8 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
     {
         return false;
     }
-    let reloc_cap = if RELOC_CAP3_ON && ld(&SIDE) == 1 {
-        3
+    let reloc_cap = if RELOC_CAP3_ON && ld(&SIDE) == 1 && ld(&ALLY_SEEN_MAX) == 0 {
+        4
     } else {
         2
     };

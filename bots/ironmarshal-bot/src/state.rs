@@ -57,8 +57,8 @@ pub(crate) const IDLE_ENGAGE_ON: bool = false;
 /// Relocation-timing switches (2026-12-28): lab-in-queue pack
 /// delay, allied third relocation, destination anti-pingpong.
 pub(crate) const LAB_PACK_DELAY_ON: bool = true;
-pub(crate) const RELOC_CAP3_ON: bool = false;
-pub(crate) const DEST_ANTI_PINGPONG_ON: bool = false;
+pub(crate) const RELOC_CAP3_ON: bool = true;
+pub(crate) const DEST_ANTI_PINGPONG_ON: bool = true;
 /// Zombie-recovery switches (2026-12-28): yard lost but production
 /// buildings standing -- keep training/strategizing from the
 /// survivors and queue a replacement MCV first. Allied depot
@@ -102,7 +102,7 @@ pub(crate) const MCV_GUARD_ON: bool = true;
 /// weak -- pack the existing yard and flee instead of queueing a
 /// replacement MCV that cannot complete before the war factory
 /// dies (yard hp100 at 27015, wiped by 27916).
-pub(crate) const FORCED_PACK_ON: bool = false; // ablated: limbo -> defeated ~33k
+pub(crate) const FORCED_PACK_ON: bool = false; // third-site: on = defeated 35735 vs limbo 40000
 /// The dispatch key of the bot's one trigger.
 pub(crate) const ON_REFUSED: i32 = 1;
 /// A scouted start counts as reached within this many cells.

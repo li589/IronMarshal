@@ -526,3 +526,5 @@ Release packaging should cover all of them:
   harmful/off. Sov/Yuri/amazon baseline-identical, Death1
   58373 / Death7 42030. Left: Allied functional survival
   (third-site holding / MCV build window), Prism/Mirage, 4v4 win.
+
+- Third-site (2026-12-28, feature/third-site): solo Allied relocation cap4 + anti-pingpong + fourth-dest peak>=60 + defense-first rebuild + wave hold; forced pack ablated (limbo -> defeated 35735); Allied still limbo, functional survival open.
