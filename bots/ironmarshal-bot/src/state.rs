@@ -54,6 +54,11 @@ pub(crate) const BRIDGE_MEM_ON: bool = true;
 pub(crate) const WAVE_GATE_ON: bool = false;
 pub(crate) const MCV_FAST_ON: bool = true;
 pub(crate) const IDLE_ENGAGE_ON: bool = false;
+/// Relocation-timing switches (2026-12-28): lab-in-queue pack
+/// delay, allied third relocation, destination anti-pingpong.
+pub(crate) const LAB_PACK_DELAY_ON: bool = true;
+pub(crate) const RELOC_CAP3_ON: bool = false;
+pub(crate) const DEST_ANTI_PINGPONG_ON: bool = false;
 /// The dispatch key of the bot's one trigger.
 pub(crate) const ON_REFUSED: i32 = 1;
 /// A scouted start counts as reached within this many cells.
@@ -224,6 +229,9 @@ pub(crate) static BRIDGE_TARGET_FRAME: AtomicI64 = AtomicI64::new(-100000);
 pub(crate) static BRIDGE_CAPTURED: AtomicI64 = AtomicI64::new(0);
 pub(crate) static IDLE_ENGAGED: AtomicI64 = AtomicI64::new(0);
 pub(crate) static LAB_QUEUED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static LAB_QUEUE_FRAME: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static PACK_DELAYS: AtomicI64 = AtomicI64::new(0);
+pub(crate) static PREV_YARD_CELL: AtomicI64 = AtomicI64::new(0);
 pub(crate) static MCV_UNSTICK: AtomicI64 = AtomicI64::new(0);
 pub(crate) static MCV_STUCK_CELL: AtomicI64 = AtomicI64::new(0);
 pub(crate) static MCV_STUCK_SINCE: AtomicI64 = AtomicI64::new(0);

@@ -490,3 +490,11 @@ Release packaging should cover all of them:
   Lab still never stands (relocation timing), scout/wave/idle
   variants ablated harmful and left off. Next: lab placement
   protection across relocation, Allied composition.
+
+- Relocation timing (2026-12-28): Allied lab-in-queue pack
+  delay (yard_hp>=70, <3600f since lab queue, not doomed/air).
+  Allied brutal defeated 37217 -> alive 40000 limbo b0, lab
+  stands before pack; cap-3 identical, anti-pingpong dest
+  35550 and extended delay 33316 ablated harmful/off. Sov/Yur/
+  amazon/Death baseline-identical. Left: limbo-grade Allied
+  survival, Prism/Mirage production, zombie recovery.
