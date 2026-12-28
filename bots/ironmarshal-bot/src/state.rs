@@ -64,7 +64,17 @@ pub(crate) const DEST_ANTI_PINGPONG_ON: bool = false;
 /// survivors and queue a replacement MCV first. Allied depot
 /// before lab is a separate ablation (depot unlocks MCV).
 pub(crate) const ZOMBIE_ON: bool = true;
+#[allow(dead_code)] // ablation switch, depot-before-lab harmful
 pub(crate) const ALLIED_DEPOT_FIRST_ON: bool = false;
+/// Rules-table switches (2026-12-28, feature/rules-depot):
+/// prerequisite graph in decision.rs + docs/ironmarshal/RULES.md.
+/// RULES_REDIRECT: build() queues the deepest missing prerequisite
+/// instead of an unreachable build-order slot. DEPOT_INSURANCE:
+/// queue depot from surplus before yard loss (MCV reachability).
+/// REBUILD_DEPOT: crisis rebuild restores depot after lab.
+pub(crate) const RULES_REDIRECT_ON: bool = true;
+pub(crate) const DEPOT_INSURANCE_ON: bool = true;
+pub(crate) const REBUILD_DEPOT_ON: bool = true;
 pub(crate) const POSTLAB_COMP_ON: bool = false;
 /// The dispatch key of the bot's one trigger.
 pub(crate) const ON_REFUSED: i32 = 1;
@@ -244,6 +254,8 @@ pub(crate) static ZOMBIE_VISITS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ZOMBIE_MCV_QUEUED: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ZOMBIE_ENG_QUEUED: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ZOMBIE_ANCHOR: AtomicI64 = AtomicI64::new(0);
+pub(crate) static RULE_REDIRECTS: AtomicI64 = AtomicI64::new(0);
+pub(crate) static DEPOT_INSURANCE_QUEUED: AtomicI64 = AtomicI64::new(0);
 pub(crate) static MCV_STUCK_CELL: AtomicI64 = AtomicI64::new(0);
 pub(crate) static MCV_STUCK_SINCE: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ALLY_EVALS: AtomicI64 = AtomicI64::new(0);
@@ -625,6 +637,10 @@ pub(crate) const SUPER1: usize = 24;
 pub(crate) const SUPER2: usize = 25;
 pub(crate) const SCOUT_UNIT: usize = 26;
 pub(crate) const SLOTS: usize = 27;
+// Rules table slot indices must mirror these constants.
+const _: () = assert!(decision::SLOT_MCV == MCV && decision::SLOT_YARD == YARD);
+const _: () = assert!(decision::SLOT_DEPOT == DEPOT && decision::SLOT_LAB == LAB);
+const _: () = assert!(decision::RULE_SLOTS == SLOTS);
 /// Resolved [SuperWeaponTypes] refs per side (super1, super2, chrono warp).
 pub(crate) static SW_TYPES: [[AtomicI64; 3]; 3] = [const { [const { AtomicI64::new(0) }; 3] }; 3];
 

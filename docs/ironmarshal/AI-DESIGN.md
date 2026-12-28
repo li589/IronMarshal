@@ -329,3 +329,13 @@ shipyard package hurt 4v4 Death1 (53815 -> 36207) and Yuri.
 - MCV move orders must reissue per tick; throttling stranded it.
 - Neutral-building income is load-bearing in 4v4; bridge repair prioritizes the hut but must not stop capturing other neutrals.
 
+
+## 规则清单（前置图，2026-12-28）
+
+造什么必须先造什么、兵种/建筑/决策前提，集中在
+`docs/ironmarshal/RULES.md`，代码镜像在
+`bots/ironmarshal-bot/src/decision.rs` Rules table 段
+（`prereqs_of`/`missing_prereq`/`reachable`/
+`depot_insurance_wanted`）。决策查表：建造序改排最深缺失前置，
+depot 保险按 MCV 可达性触发。新机制上线前对照规则清单的
+决策死亡表：前置可达、门槛在指标实际区间、计数器齐全。

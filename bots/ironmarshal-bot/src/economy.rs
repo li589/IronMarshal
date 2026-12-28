@@ -168,15 +168,10 @@ pub(crate) fn build(yard_cell: Cell) {
                 (AA_DEFENSE, if air_threat { 2 } else { 0 }),
                 (BARRACKS, 1),
                 (RADAR, if allied { 1 } else { 0 }),
-                (
-                    DEPOT,
-                    if allied && ALLIED_DEPOT_FIRST_ON {
-                        1
-                    } else {
-                        0
-                    },
-                ),
                 (LAB, if allied { 1 } else { 0 }),
+                // Rules round: depot AFTER lab in rebuild (depot
+                // before lab ablated Allied defeated 33399 twice).
+                (DEPOT, if allied && REBUILD_DEPOT_ON { 1 } else { 0 }),
                 // Zombie round: depot never stood in the Allied
                 // brutal cell (build order puts it after the lab,
                 // crisis rebuild never listed it), so when the
@@ -188,6 +183,27 @@ pub(crate) fn build(yard_cell: Cell) {
                 (REFINERY, 2),
             ]
         };
+        // Rules round depot insurance inside rebuild: once the lab
+        // stands near the yard, queue depot next even if earlier
+        // rebuild entries (refinery2/barracks) are still unsatisfied
+        // -- the sequential loop breaks on them and depot (after
+        // lab in the list) is never reached, which is exactly how
+        // the Allied seat ended zombie with depot 0. Depot before
+        // lab ablated harmful (33399), so lab-standing is the gate.
+        if allied
+            && REBUILD_DEPOT_ON
+            && count_standing(LAB) >= 1
+            && count_standing(DEPOT) == 0
+            && get(house, Prop::Factory_Building_Queued).unwrap_or(0) == 0
+            && house.order(&Order::queue_production(ty(DEPOT))).is_ok()
+        {
+            st(&DEPOT_INSURANCE_QUEUED, ld(&DEPOT_INSURANCE_QUEUED) + 1);
+            Line::new()
+                .text("ironmarshal: depot insurance queued (rebuild) n=")
+                .num(ld(&DEPOT_INSURANCE_QUEUED))
+                .log();
+            return;
+        }
         for (slot, target) in rebuild {
             if target == 0 || ty(slot).is_none() || count_near(slot, yard_cell) >= target {
                 continue;
@@ -427,6 +443,36 @@ pub(crate) fn build(yard_cell: Cell) {
         }
         st(&AA_GUN_SKIPS, ld(&AA_GUN_SKIPS) + 1);
     }
+    // Depot/MCV insurance (rules round): MCV prerequisite is
+    // war+depot (decision::prereqs_of); if the yard dies with no
+    // depot standing, no replacement MCV can ever queue and the
+    // seat is a zombie with no route back. Queue the depot from
+    // surplus (money/army gates in decision::depot_insurance_wanted)
+    // ahead of the build order, which puts it after the lab.
+    if DEPOT_INSURANCE_ON
+        && get(house, Prop::Factory_Building_Queued).unwrap_or(0) == 0
+        && decision::depot_insurance_wanted(
+            ld(&SIDE),
+            count_standing(YARD),
+            count_standing(WAR_FACTORY),
+            count_standing(DEPOT),
+            count_standing(MCV),
+            count_standing(REFINERY),
+            count_standing(LAB),
+            i64::from(frame()),
+            get(house, Prop::Money).unwrap_or(0),
+            army_size(),
+            mode() == Mode::Defend,
+        )
+        && house.order(&Order::queue_production(ty(DEPOT))).is_ok()
+    {
+        st(&DEPOT_INSURANCE_QUEUED, ld(&DEPOT_INSURANCE_QUEUED) + 1);
+        Line::new()
+            .text("ironmarshal: depot insurance queued n=")
+            .num(ld(&DEPOT_INSURANCE_QUEUED))
+            .log();
+        return;
+    }
     let order = build_order();
     let mut counts = [0i64; 19];
     let mut targets = [0i64; 19];
@@ -566,6 +612,37 @@ pub(crate) fn build(yard_cell: Cell) {
     };
     if busy != 0 {
         return;
+    }
+    // Rules-table redirect: never queue a slot whose prerequisite
+    // chain is missing (the order is refused asynchronously and
+    // the watchdog burns ~2700 frames discovering it). Queue the
+    // deepest missing prerequisite instead.
+    if RULES_REDIRECT_ON {
+        let mut standing = [0i64; decision::RULE_SLOTS];
+        for (i, v) in standing.iter_mut().enumerate() {
+            *v = count_standing(i);
+        }
+        if let Some(missing) = decision::missing_prereq(slot, ld(&SIDE), &standing) {
+            if missing != MCV
+                && get(house, Prop::Factory_Building_Queued).unwrap_or(0) == 0
+                && !ty(missing).is_none()
+                && get(house, Prop::Money).unwrap_or(0) >= 600
+                && house.order(&Order::queue_production(ty(missing))).is_ok()
+            {
+                st(&RULE_REDIRECTS, ld(&RULE_REDIRECTS) + 1);
+                if ld(&RULE_REDIRECTS) <= 5 || ld(&RULE_REDIRECTS) % 20 == 0 {
+                    Line::new()
+                        .text("ironmarshal: rule redirect slot ")
+                        .num(slot as i64)
+                        .text(" -> prereq ")
+                        .num(missing as i64)
+                        .text(" n=")
+                        .num(ld(&RULE_REDIRECTS))
+                        .log();
+                }
+                return;
+            }
+        }
     }
     // Watchdog: queue_production is accepted synchronously but refused
     // asynchronously (prerequisite), so the refusal streak below never
@@ -2058,7 +2135,20 @@ pub(crate) fn train() {
         let mut support = count_standing(SUPPORT);
         let mut vqueued = get(house, Prop::Factory_Vehicle_Queued).unwrap_or(0);
         for _ in 0..8 {
-            if vqueued >= queue_cap && !(harvesters < want && vqueued < tier().queue_cap) {
+            // Rules round: zombie replacement MCV bypasses the
+            // vehicle queue cap -- queued_vehicles sat at 22+ in
+            // the Allied cell, so the cap break fired before the
+            // zombie check and no MCV ever queued even with
+            // war+depot standing (decision death by queue order).
+            let zombie_due = ZOMBIE_ON
+                && count_standing(YARD) == 0
+                && count_standing(MCV) == 0
+                && (count_standing(DEPOT) > 0 || (ld(&SIDE) == 2 && count_standing(LAB) > 0))
+                && i64::from(frame()) - ld(&EXPAND_QUEUED_FRAME) >= 2700;
+            if vqueued >= queue_cap
+                && !zombie_due
+                && !(harvesters < want && vqueued < tier().queue_cap)
+            {
                 break;
             }
             // Playtest: expand like VERA AI -- a second MCV takes a
