@@ -693,6 +693,44 @@ pub fn doomed_yard_relocate(
             || own_defense_power * 4 < enemy_power_near)
 }
 
+/// Building-damage crisis gate (allied-crisis round): sustained
+/// building HP loss over the last 900 frames with an enemy
+/// actually present near the yard relocates regardless of the
+/// cost-power ratio. Diagnosis (amazon seed1 Allied vs Brutal):
+/// 19 conscripts read enemy_power 19 (< the 32 eval gate) while
+/// removing 104 building HP-percent and a building in 600
+/// frames; later 3 Apocs read 44-59 against a cost-inflated
+/// defense of 133-147 (infantry/AA counted at full cost against
+/// armor), so every ratio gate held while the yard died at
+/// ~17000 with credits unspent. Visible-enemy power also gives
+/// no early warning: contact appears at 6-17 cells (sight
+/// radius), so the 45-cell ring reads 0 until the base is
+/// already under fire. Damage rate is the perception channel
+/// that cannot be fooled by composition pricing. The enemy-
+/// presence term keeps bot-initiated sells / far-expansion
+/// damage from packing the yard on their own.
+pub fn damage_crisis_relocate(
+    loss_900: i64,
+    enemy_power: i64,
+    threat: i64,
+    frame: i64,
+    already_relocated: i64,
+    side: i64,
+) -> bool {
+    // Allied only: the same gate ablated harmful on Soviet
+    // (alive 40000 -> defeated 22254, packed at 9315 under a
+    // holdable attack) and Yuri (alive -> 30580, deploy-stalled
+    // at the destination) -- their armor/mind-control defense
+    // pricing is honest enough that damage alone is not a
+    // relocate signal; Allied Grizzly/IFV/GI cost-power is the
+    // inflated read this channel exists to override.
+    side == 1
+        && frame > 4500
+        && already_relocated < 2
+        && loss_900 >= 80
+        && (enemy_power >= 12 || threat >= 4)
+}
+
 /// Air-group crisis (Kirov rush): tanks cannot answer aircraft, so
 /// the comparison is air power vs the AA arm only. Extracted as a
 /// pure gate so the trigger is unit-testable without a live air

@@ -353,6 +353,7 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
     let (mut power_far, mut air_power_far, mut air_far) = (0i64, 0i64, 0i64);
     let (mut peak_far_cell, mut peak_far_power) = (0i64, 0i64);
     let mut threat = 0i64;
+    let (mut scanned, mut truncated, mut min_dist, mut near_count) = (0i64, 0i64, -1i64, 0i64);
     let mut enemy_owners = [0i64; 8];
     let mut enemy_owner_count = 0usize;
     let intel = Cell(ld(&INTEL_CELL));
@@ -360,6 +361,7 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
         let Ok((count, next)) = find.page(&mut page, after) else {
             break;
         };
+        scanned += count as i64;
         for &raw in &page[..count] {
             let unit = Techno(raw);
             let unit_type = get(unit, Prop::Type).unwrap_or(0);
@@ -397,6 +399,15 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
                 let power = decision::unit_power(cost, hp, 100);
                 power_total += power;
                 if let Ok(cell) = get(unit, Prop::Cell).map(Cell) {
+                    if ld(&SIDE) == 1 {
+                        let d = isqrt(distance2(cell, yard_cell));
+                        if min_dist < 0 || d < min_dist {
+                            min_dist = d;
+                        }
+                        if d <= 45 {
+                            near_count += 1;
+                        }
+                    }
                     if category == Category::Aircraft as i64 && distance2(cell, yard_cell) <= 2025 {
                         air_power_near += power;
                         air_near += 1;
@@ -452,7 +463,17 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
             break;
         }
         after = next;
+        if scanned >= 128 {
+            truncated = 1;
+        }
     }
+    st(&SCAN_OBJECTS, scanned);
+    st(&SCAN_TRUNCATED, truncated);
+    if truncated != 0 {
+        st(&SCAN_TRUNC_EVALS, ld(&SCAN_TRUNC_EVALS) + 1);
+    }
+    st(&ENEMY_MIN_DIST, min_dist);
+    st(&ENEMY_NEAR_COUNT, near_count);
     st(&THREAT_NEAR, threat);
     st(&ENEMY_HOUSES_NEAR, enemy_owner_count as i64);
     st(&ENEMY_POWER_NEAR, power_near);

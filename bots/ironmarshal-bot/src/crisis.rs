@@ -131,8 +131,8 @@ pub(crate) fn crisis_dest(yard_cell: Cell, peak: Cell) -> Option<(Cell, bool)> {
             }
         }
     }
-    let mut best: Option<(Cell, bool)> = None;
-    let mut best_score = i64::MIN;
+    let mut scored = [(i64::MIN, 0i64, false); 8];
+    let mut scored_n = 0usize;
     for &(base, dest_raw, ally) in &top {
         if base == i64::MIN {
             continue;
@@ -147,13 +147,69 @@ pub(crate) fn crisis_dest(yard_cell: Cell, peak: Cell) -> Option<(Cell, bool)> {
                 }
             }
         }
-        let score = base + density.min(20) * 30;
-        if score > best_score {
-            best_score = score;
-            best = Some((dest, ally));
+        scored[scored_n] = (base + density.min(20) * 30, dest_raw, ally);
+        scored_n += 1;
+    }
+    // Sort descending by score (insertion, n <= 8).
+    for i in 1..scored_n {
+        let mut j = i;
+        while j > 0 && scored[j].0 > scored[j - 1].0 {
+            scored.swap(j, j - 1);
+            j -= 1;
         }
     }
-    best
+    // Deployability validation: the ore+5 destination repeatedly
+    // landed on ground the MCV cannot deploy on (amazon dest
+    // 85,22 / 80,22: deploy retry tries 21+, yard never stands,
+    // seat dies with credits unspent). Prefer the best candidate
+    // with a seen Placeable yard anchor within 6 cells and move
+    // the destination onto that anchor; fall back to the raw
+    // best when no candidate validates (unseen ground).
+    for &(_, dest_raw, ally) in &scored[..scored_n] {
+        let dest = Cell(dest_raw);
+        let mut find = Find::cells()
+            .near(dest, 8 * 256)
+            .of_type(ty(YARD))
+            .seen_by(me())
+            .where_prop(Prop::Placeable, Op::Eq, 1);
+        let mut page = [NO_HANDLE; 32];
+        let mut anchor: Option<Cell> = None;
+        let mut anchor_d2 = i64::MAX;
+        if let Ok((count, _)) = find.page(&mut page, 0) {
+            for &raw in &page[..count] {
+                let cell = Cell(raw);
+                let d2 = distance2(cell, dest);
+                if d2 <= 36 && d2 < anchor_d2 {
+                    anchor_d2 = d2;
+                    anchor = Some(cell);
+                }
+            }
+        }
+        if let Some(cell) = anchor {
+            st(&DEST_PLACEABLE, ld(&DEST_PLACEABLE) + 1);
+            Line::new()
+                .text("ironmarshal: crisis dest placeable ")
+                .num(i64::from(dest.x()))
+                .text(",")
+                .num(i64::from(dest.y()))
+                .text(" -> ")
+                .num(i64::from(cell.x()))
+                .text(",")
+                .num(i64::from(cell.y()))
+                .text(" ok/none ")
+                .num(ld(&DEST_PLACEABLE))
+                .text("/")
+                .num(ld(&DEST_UNVALIDATED))
+                .log();
+            return Some((cell, ally));
+        }
+    }
+    if scored_n > 0 {
+        st(&DEST_UNVALIDATED, ld(&DEST_UNVALIDATED) + 1);
+        let (_, dest_raw, ally) = scored[0];
+        return Some((Cell(dest_raw), ally));
+    }
+    None
 }
 
 /// Standing count of a slot within 25 cells of a cell (post-move
@@ -213,7 +269,145 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
             .num(ld(&RELOCATIONS))
             .log();
     }
-    if enemy_power < 32 && air_power < 32 {
+    // Building-damage sampler (150-frame cadence, one owned-
+    // building query): cumulative damage + 900-frame loss rate,
+    // the perception channel behind damage_crisis_relocate.
+    if ld(&SIDE) == 1 && frame % 150 < 45 {
+        let mut find = Find::objects()
+            .owned_by(me())
+            .where_prop(Prop::Category, Op::Eq, Category::Building as i64)
+            .where_prop(on_map(), Op::Eq, 1);
+        let mut page = [NO_HANDLE; 32];
+        let mut after = 0;
+        let (mut hp_sum, mut bldg_n) = (0i64, 0i64);
+        loop {
+            let Ok((count, next)) = find.page(&mut page, after) else {
+                break;
+            };
+            for &raw in &page[..count] {
+                // Yard-local only: after a relocation the abandoned
+                // old base keeps taking damage for thousands of
+                // frames and must not read as a fresh crisis at
+                // the new site (allied-dmg80: loss900 pinned at
+                // 100-441 from the old base, second relocation
+                // fired back west into the enemy).
+                if get(Techno(raw), Prop::Cell)
+                    .map(Cell)
+                    .is_ok_and(|c| distance2(c, yard_cell) <= 900)
+                {
+                    hp_sum += get(Techno(raw), Prop::HealthPercent).unwrap_or(0);
+                    bldg_n += 1;
+                }
+            }
+            if next == 0 {
+                break;
+            }
+            after = next;
+        }
+        let missing = bldg_n * 100 - hp_sum;
+        if frame - ld(&DAMAGE_SAMPLE_FRAME) > 300 {
+            // Sampling gap (relocation / no yard): reset the ring
+            // so pre-gap damage cannot read as a fresh loss rate.
+            for slot in DAMAGE_RING.iter() {
+                st(slot, -1);
+            }
+            st(&DAMAGE_PREV_MISSING, -1);
+            st(&BLDG_COUNT_PREV, -1);
+        }
+        if ld(&DAMAGE_PREV_MISSING) >= 0 {
+            let mut delta = (missing - ld(&DAMAGE_PREV_MISSING)).max(0);
+            if ld(&BLDG_COUNT_PREV) > bldg_n {
+                delta += (ld(&BLDG_COUNT_PREV) - bldg_n) * 100;
+            }
+            st(&DAMAGE_CUM, ld(&DAMAGE_CUM) + delta);
+        }
+        let idx = ((frame / 150) % 8) as usize;
+        let old = ld(&DAMAGE_RING[(idx + 2) % 8]);
+        st(
+            &DAMAGE_LOSS_900,
+            if old < 0 { 0 } else { ld(&DAMAGE_CUM) - old },
+        );
+        st(&DAMAGE_RING[idx], ld(&DAMAGE_CUM));
+        st(&DAMAGE_PREV_MISSING, missing);
+        st(&BLDG_COUNT_PREV, bldg_n);
+        st(&DAMAGE_SAMPLE_FRAME, frame);
+        if ld(&DAMAGE_LOSS_900) > 0 {
+            st(&CRISIS_DAMAGE_EVALS, ld(&CRISIS_DAMAGE_EVALS) + 1);
+        }
+    }
+    let damage_crisis = decision::damage_crisis_relocate(
+        ld(&DAMAGE_LOSS_900),
+        enemy_power,
+        ld(&THREAT_NEAR),
+        frame,
+        ld(&RELOCATIONS),
+        ld(&SIDE),
+    );
+    // Perception probe: every 3000 frames (Allied only), log every crisis input
+    // channel (visible enemy, scan truncation, building damage
+    // rate, intel memory age) regardless of the power gate, so a
+    // base wiped under a zero enemy_power read is diagnosable.
+    if ld(&SIDE) == 1 && frame % 3000 < 45 {
+        let yard_hp_probe = {
+            let yard = owned(me(), ty(YARD));
+            get(yard, Prop::HealthPercent).unwrap_or(-1)
+        };
+        Line::new()
+            .text("ironmarshal: probe frame ")
+            .num(frame)
+            .text(" epow_far/near/total ")
+            .num(ld(&ENEMY_POWER_FAR))
+            .text("/")
+            .num(ld(&ENEMY_POWER_NEAR))
+            .text("/")
+            .num(ld(&ENEMY_POWER_TOTAL))
+            .text(" threat ")
+            .num(ld(&THREAT_NEAR))
+            .text(" e_inf/veh/air ")
+            .num(ld(&ENEMY_INF))
+            .text("/")
+            .num(ld(&ENEMY_VEH))
+            .text("/")
+            .num(ld(&ENEMY_AIR))
+            .text(" scan/trunc ")
+            .num(ld(&SCAN_OBJECTS))
+            .text("/")
+            .num(ld(&SCAN_TRUNCATED))
+            .text(" mindist/near45 ")
+            .num(ld(&ENEMY_MIN_DIST))
+            .text("/")
+            .num(ld(&ENEMY_NEAR_COUNT))
+            .log();
+        Line::new()
+            .text("ironmarshal: probe2 frame ")
+            .num(frame)
+            .text(" yard_hp ")
+            .num(yard_hp_probe)
+            .text(" dmg_loss900/cum ")
+            .num(ld(&DAMAGE_LOSS_900))
+            .text("/")
+            .num(ld(&DAMAGE_CUM))
+            .text(" dmg_trig ")
+            .num(ld(&CRISIS_DAMAGE_TRIGGERS))
+            .text(" peak_age ")
+            .num(frame - ld(&ENEMY_PEAK_FRAME))
+            .text(" intel_age ")
+            .num(frame - ld(&INTEL_FRAME))
+            .text(" yard ")
+            .num(i64::from(yard_cell.x()))
+            .text(",")
+            .num(i64::from(yard_cell.y()))
+            .text(" peak ")
+            .num(i64::from(Cell(ld(&ENEMY_PEAK_CELL)).x()))
+            .text(",")
+            .num(i64::from(Cell(ld(&ENEMY_PEAK_CELL)).y()))
+            .text(" army/money ")
+            .num(army)
+            .text("/")
+            .num(get(me(), Prop::Money).unwrap_or(0))
+            .log();
+    }
+    if enemy_power < 32 && air_power < 32 && !damage_crisis {
         return false;
     }
     if air_power >= 32 {
@@ -317,6 +511,7 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
     );
     let relocate = air_crisis
         || doomed
+        || damage_crisis
         || decision::crisis_relocate(
             enemy_power,
             defense_power,
@@ -348,29 +543,29 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
     }
     if frame % 3000 < 45 {
         Line::new()
-            .text("ironmarshal: crisis verdict relocate ")
+            .text("ironmarshal: crisis verdict frame ")
+            .num(frame)
+            .text(" relocate ")
             .num(i64::from(relocate))
-            .text(" air_crisis ")
+            .text(" air ")
             .num(i64::from(air_crisis))
             .text(" doomed ")
             .num(i64::from(doomed))
+            .text(" dmg ")
+            .num(i64::from(damage_crisis))
+            .text(" loss900 ")
+            .num(ld(&DAMAGE_LOSS_900))
             .text(" defense ")
             .num(defense_power)
             .text(" yard_hp ")
             .num(yard_hp)
-            .text(" aa_defense ")
+            .text(" aa_def ")
             .num(aa_defense)
-            .text(" dest ")
-            .num(i64::from(peak.0 != 0))
-            .text(" air_evals ")
-            .num(ld(&CRISIS_AIR_EVALS))
-            .text(" ground_evals ")
-            .num(ld(&CRISIS_GROUND_EVALS))
             .text(" enemy_dist ")
             .num(enemy_dist)
             .text(" reserve_dist ")
             .num(reserve_dist)
-            .text(" enemy_houses ")
+            .text(" houses ")
             .num(ld(&ENEMY_HOUSES_NEAR))
             .log();
     }
@@ -395,10 +590,15 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
     // before it recovers (4v4 Death1: every seat re-relocated
     // 4500-6000 frames after the first, cap exhausted by ~20k).
     // A truly doomed yard (doomed gate / yard under half HP)
-    // still escapes immediately.
+    // still escapes immediately, as does a building-damage
+    // crisis: the new site is already being demolished, so
+    // waiting out the cooldown only packs a dying yard
+    // (amazon Allied: loss900 106 at 21615 blocked until
+    // 22695, MCV killed packing).
     if ld(&RELOCATIONS) >= 1
         && frame - ld(&RELOCATE_ARRIVED_FRAME) < 9000
         && !doomed
+        && !damage_crisis
         && yard_hp >= 50
     {
         return false;
@@ -491,6 +691,9 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
     st(&RELOCATE_YARD_SOLD, 0);
     st(&RELOCATE_SINCE, frame);
     st(&RELOCATIONS, ld(&RELOCATIONS) + 1);
+    if damage_crisis {
+        st(&CRISIS_DAMAGE_TRIGGERS, ld(&CRISIS_DAMAGE_TRIGGERS) + 1);
+    }
     // Escort re-forms on the MCV in relocate_move once it exists.
     Line::new()
         .text("ironmarshal: crisis relocate count ")
