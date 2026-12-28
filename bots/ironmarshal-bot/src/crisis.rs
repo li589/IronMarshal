@@ -769,7 +769,7 @@ pub(crate) fn relocate_move() -> bool {
         if ld(&MCV_STUCK_CELL) != cell.0 {
             st(&MCV_STUCK_CELL, cell.0);
             st(&MCV_STUCK_SINCE, frame);
-        } else if frame - ld(&MCV_STUCK_SINCE) >= 2700
+        } else if frame - ld(&MCV_STUCK_SINCE) >= if MCV_FAST_ON { 900 } else { 2700 }
             && distance2(cell, dest) > 36
             && cell.x() > 0
             && cell.y() > 0

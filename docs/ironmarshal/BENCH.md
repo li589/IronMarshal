@@ -2654,3 +2654,42 @@ in-game overlay visual check by playtest.
 - Kept: allied crisis rebuild radar->lab before war-factory target; allied prism gate 700->0, mirage money 1200->0, mirage main floor 8->6 (inert this cell, same lesson as Soviet gates).
 - Acceptance wasm 098a2669: 1v1 brutal Soviet alive b23/68850, Allied defeated 29447 (baseline 27653, spent 57844), Yuri alive b5/61855; amazon normal b24/29/24 spent 76770/85542/72070; 4v4 Death seed1 60000 two seats alive (one limbo-ish b4), seed7 all defeated 31640 (baseline 34036, chaotic regression noted); audit zero, ops_max <=462680; flat120 default-off 84/4/112 final_hash cd280674714a981d ironmarshal_sim=0.
 - Allied still not surviving; lab still not standing in brutal cell. Next lever: lab placement/survival after rebuild queue, or earlier radar protection.
+
+## Lab-survival + playtest package (2026-12-28, feature/lab-survival)
+- Diagnosis (Allied 1v1 brutal amazon, baseline defeated 29447):
+  lab queued 20611 in crisis rebuild but second relocation
+  packed the yard at 22516 before it stood; lab 0 and
+  veh2/support 0 all match, waves 0 (main vehicles peaked 10
+  under the 14 core gate, infantry inflated to 17), bridge
+  repair dispatched 8 times with no capture counter, scout
+  legs ended ~3256 (14 orders / 6 reached, targets within 18
+  cells of home), neutral capture capped at 2 dispatches /
+  frame 24000.
+- Kept: bridge-hut repair memory (target tracked, no
+  re-dispatch of the same CABHUT for 2700f, bridge_captured
+  counter; memory for non-hut neutrals starved the opening
+  oil capture, 27508 vs 29626, so hut-only), neutral capture
+  extension (frame < 40000, dispatch cap 3, army >= 20,
+  radius 50, cooldown 3000), MCV stuck unstick 2700 -> 900f.
+  Counters: bridge_captured, idle_engaged, lab_q/stood in the
+  playtest status line.
+- Ablated harmful, left off behind toggles: lab-first crisis
+  rebuild v1 22176 and v2 28414 (lab still never stood --
+  queue order is not the lever, relocation timing is), scout
+  extension 9 legs 21741 (far targets) / 28634 (same targets,
+  crate 0), allied wave core gate 10 -> 26074 (wave fires and
+  dies), idle engage for non-guard missions 27275, neutral
+  extension strong form (cap4/army16) Death1 41462 vs weak
+  form 60000 two alive.
+- Acceptance (wasm 0488d831): 1v1 brutal Soviet alive b23
+  spent68850 baseline-identical, Allied defeated 37217
+  (baseline 29447, spent 81120 vs 57844, lab still 0), Yuri
+  alive b5 spent61855 baseline-identical; amazon normal
+  b24/29/24 spent76770/85542/72070 baseline-identical; 4v4
+  Death seed1 60000 two seats alive, seed7 31606 (baseline
+  31640); audit all zero, stopped=no, ops_max <= 364284.
+- Left: Allied lab still never stands in the brutal cell
+  (relocation packs before placement), Allied still defeated
+  37217, scout extension and wave/idle variants ablated
+  harmful, bridge_captured 0 in amazon cell (1 in an
+  intermediate variant), 4v4 brutal still not won.

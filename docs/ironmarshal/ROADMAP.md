@@ -483,3 +483,10 @@ Release packaging should cover all of them:
   navy usage, GI deploy probe, overlay playtest visual check.
 
 - Allied lab (2026-12-28): crisis rebuild restores radar->lab for Allied; prism/mirage money gates zero. Allied brutal 27653->29447, lab still not standing; placement/survival next.
+
+- Lab-survival round (2026-12-28): Allied brutal 29447 ->
+  37217 via bridge-hut repair memory + neutral capture
+  extension + MCV fast unstick; Death1 60000 two alive kept.
+  Lab still never stands (relocation timing), scout/wave/idle
+  variants ablated harmful and left off. Next: lab placement
+  protection across relocation, Allied composition.

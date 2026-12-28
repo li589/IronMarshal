@@ -41,6 +41,19 @@ pub(crate) const AA_FLOOR_ON: bool = true;
 pub(crate) const AA_PIPELINE_ON: bool = false;
 /// AA floor hoard-cap bypass ablation switch.
 pub(crate) const AA_BYPASS_ON: bool = true;
+/// Lab-survival / playtest package switches (2026-12-28).
+/// Kept on: bridge-hut memory, neutral extension, MCV fast
+/// unstick. Ablated harmful in the Allied brutal cell and left
+/// off: lab-first rebuild (22176/28414 vs 37217), scout
+/// extension (21741/28634), allied wave gate (26074), idle
+/// engage (27275). See BENCH lab-survival round.
+pub(crate) const LAB_FIRST_ON: bool = false;
+pub(crate) const SCOUT_EXT_ON: bool = false;
+pub(crate) const NEUTRAL_EXT_ON: bool = true;
+pub(crate) const BRIDGE_MEM_ON: bool = true;
+pub(crate) const WAVE_GATE_ON: bool = false;
+pub(crate) const MCV_FAST_ON: bool = true;
+pub(crate) const IDLE_ENGAGE_ON: bool = false;
 /// The dispatch key of the bot's one trigger.
 pub(crate) const ON_REFUSED: i32 = 1;
 /// A scouted start counts as reached within this many cells.
@@ -206,6 +219,11 @@ pub(crate) static ALLY_INTENT_CELL: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ALLY_INTENT_FRAME: AtomicI64 = AtomicI64::new(-100000);
 pub(crate) static BRIDGE_HUT_SKIPS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static BRIDGE_URGENT: AtomicI64 = AtomicI64::new(0);
+pub(crate) static BRIDGE_TARGET: AtomicI64 = AtomicI64::new(0);
+pub(crate) static BRIDGE_TARGET_FRAME: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static BRIDGE_CAPTURED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static IDLE_ENGAGED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static LAB_QUEUED: AtomicI64 = AtomicI64::new(0);
 pub(crate) static MCV_UNSTICK: AtomicI64 = AtomicI64::new(0);
 pub(crate) static MCV_STUCK_CELL: AtomicI64 = AtomicI64::new(0);
 pub(crate) static MCV_STUCK_SINCE: AtomicI64 = AtomicI64::new(0);

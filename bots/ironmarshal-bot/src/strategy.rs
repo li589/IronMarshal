@@ -159,6 +159,14 @@ pub(crate) fn strategy(yard_cell: Cell) {
             .num(ld(&BRIDGE_BLOWS))
             .text(" bridge_repairs ")
             .num(ld(&BRIDGE_REPAIRS))
+            .text(" bridge_captured ")
+            .num(ld(&BRIDGE_CAPTURED))
+            .text(" idle_engaged ")
+            .num(ld(&IDLE_ENGAGED))
+            .text(" lab_q/stood ")
+            .num(ld(&LAB_QUEUED))
+            .text("/")
+            .num(count_standing(LAB))
             .log();
         Line::new()
             .text("ironmarshal: playtest2 mf_peak ")
@@ -363,8 +371,19 @@ pub(crate) fn strategy(yard_cell: Cell) {
             // wave needs a tank core, not an infantry headcount.
             let main_vehicles =
                 count_standing(VEHICLE) + count_standing(VEHICLE2) + count_standing(SUPPORT);
+            // Wave gate: Allied brutal cell launched ZERO waves --
+            // main vehicles peaked at 10 (< 14 core gate) while
+            // infantry inflated to 17, so Attack mode never fired
+            // (Logan: attacks not active). Allied core gate 10
+            // with the same 1/3 share; other sides unchanged.
+            let wave_ready = if WAVE_GATE_ON && ld(&SIDE) == 1 {
+                (main_vehicles >= 10 && main_vehicles * 3 >= army)
+                    || decision::wave_ready_with_air(main_vehicles, army, count_standing(AIRCRAFT))
+            } else {
+                decision::wave_ready_with_air(main_vehicles, army, count_standing(AIRCRAFT))
+            };
             if tier().should_attack(next, army, since_wave, threshold)
-                && decision::wave_ready_with_air(main_vehicles, army, count_standing(AIRCRAFT))
+                && wave_ready
                 && count_standing(REFINERY) > 0
                 && count_standing(WAR_FACTORY) > 0
             {
@@ -698,7 +717,7 @@ pub(crate) fn collect_army(army: &mut [Techno; 96]) -> usize {
     let mut len = collect(INFANTRY2, army, len);
     // Opening scouts stay on their fog-probe legs instead of being
     // recalled by defend/wave orders (frame < 9000 only).
-    if i64::from(frame()) < 18000 || ld(&OPEN_CRATE_UNIT) != 0 {
+    if i64::from(frame()) < if SCOUT_EXT_ON { 27000 } else { 18000 } || ld(&OPEN_CRATE_UNIT) != 0 {
         let mut write = 0;
         for read in 0..len {
             if !is_open_scout(army[read]) && army[read].0 != ld(&OPEN_CRATE_UNIT) {
@@ -773,10 +792,15 @@ pub(crate) fn idle_regroup(yard_cell: Cell, frame: i64) {
             continue;
         }
         let mission = get(unit, Prop::Mission).unwrap_or(-1);
-        if mission != Mission::Guard as i64
-            && mission != Mission::AreaGuard as i64
-            && mission != Mission::Stop as i64
-        {
+        let idle_mission = mission == Mission::Guard as i64
+            || mission == Mission::AreaGuard as i64
+            || mission == Mission::Stop as i64;
+        // Idle engage: a unit that finished its attack-move and
+        // stands still with enemies at its feet is not in a
+        // guard mission, so the old filter skipped it (Logan:
+        // troops stand still while the enemy attacks). Not-moving
+        // units may engage; rally regroup stays guard-only.
+        if !idle_mission && !(IDLE_ENGAGE_ON && get(unit, Prop::Moving).unwrap_or(1) == 0) {
             continue;
         }
         let Ok(cell) = get(unit, Prop::Cell).map(Cell) else {
@@ -788,7 +812,8 @@ pub(crate) fn idle_regroup(yard_cell: Cell, frame: i64) {
         if get(unit, Prop::NearbyEnemyCount).unwrap_or(0) > 0 {
             let _ = me().order(&Order::attack_move(&[unit], cell));
             engaged += 1;
-        } else if frame % 900 < 45 && distance2(cell, rally) > 225 {
+            st(&IDLE_ENGAGED, ld(&IDLE_ENGAGED) + 1);
+        } else if idle_mission && frame % 900 < 45 && distance2(cell, rally) > 225 {
             let _ = me().order(&Order::attack_move(&[unit], rally));
             moved += 1;
         }

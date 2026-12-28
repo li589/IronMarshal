@@ -48,7 +48,11 @@ pub(crate) fn opening(yard_cell: Cell, frame: i64, current: Mode) {
     // --- Scout legs (frame < 9000): midpoint toward nearest start,
     // perpendicular midpoint, then home. Avoid conflict: visible
     // enemies beside a scout send it home early.
-    if OPEN_SCOUT_ON && frame < 18000 && current != Mode::Defend && ld(&OPEN_SCOUT_LEG) < 6 {
+    if OPEN_SCOUT_ON
+        && frame < if SCOUT_EXT_ON { 27000 } else { 18000 }
+        && current != Mode::Defend
+        && ld(&OPEN_SCOUT_LEG) < if SCOUT_EXT_ON { 9 } else { 6 }
+    {
         // Assign: produced dog/brute first, one starting infantry.
         let mut cands = [Techno(NO_HANDLE); 8];
         let mut clen = collect(SCOUT_UNIT, &mut cands, 0);
@@ -105,10 +109,15 @@ pub(crate) fn opening(yard_cell: Cell, frame: i64, current: Mode) {
             }
             let (yx, yy) = (i64::from(yard_cell.x()), i64::from(yard_cell.y()));
             let (sx, sy) = (i64::from(start_cell.x()), i64::from(start_cell.y()));
+            // Scout extension: legs used to end ~3256 frames in
+            // on amazon (6 legs, targets within 18 cells of home)
+            // -- Logan: no opening fog probe. Later cycles push
+            // farther toward the nearest start (55% -> 75% -> 85%).
+            let frac = if SCOUT_EXT_ON { 55 } else { 55 };
             let target = match next_leg % 3 {
                 0 => Cell::at(
-                    (yx + (sx - yx) * 55 / 100).clamp(2, 249) as u16,
-                    (yy + (sy - yy) * 55 / 100).clamp(2, 249) as u16,
+                    (yx + (sx - yx) * frac / 100).clamp(2, 249) as u16,
+                    (yy + (sy - yy) * frac / 100).clamp(2, 249) as u16,
                 ),
                 1 => Cell::at(
                     (yx + (sx - yx) / 3 - (sy - yy) / 3).clamp(2, 249) as u16,
@@ -274,7 +283,7 @@ pub(crate) fn opening(yard_cell: Cell, frame: i64, current: Mode) {
         }
     }
     // --- Neutral buildings: tech capture + garrison candidates.
-    if OPEN_NEUTRAL_ON && frame < 24000 {
+    if OPEN_NEUTRAL_ON && frame < if NEUTRAL_EXT_ON { 40000 } else { 24000 } {
         // Captured check: target now owned by us.
         if ld(&OPEN_CAPTURE_TARGET) != 0 {
             let target = Techno(ld(&OPEN_CAPTURE_TARGET));
@@ -384,10 +393,11 @@ pub(crate) fn opening(yard_cell: Cell, frame: i64, current: Mode) {
         };
         if !tech.is_none()
             && !engineer.is_none()
-            && ld(&OPEN_CAPTURE_DISPATCH) < 2
-            && army_size() >= 22
-            && distance2(Cell(tech_cell), yard_cell) <= 42 * 42
-            && frame - ld(&OPEN_CAPTURE_FRAME) >= 4500
+            && ld(&OPEN_CAPTURE_DISPATCH) < if NEUTRAL_EXT_ON { 3 } else { 2 }
+            && army_size() >= if NEUTRAL_EXT_ON { 20 } else { 22 }
+            && distance2(Cell(tech_cell), yard_cell)
+                <= if NEUTRAL_EXT_ON { 50 * 50 } else { 42 * 42 }
+            && frame - ld(&OPEN_CAPTURE_FRAME) >= if NEUTRAL_EXT_ON { 3000 } else { 4500 }
             && current != Mode::Defend
             && me()
                 .order(&Order::capture_building(&[engineer], tech))
