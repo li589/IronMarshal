@@ -59,6 +59,13 @@ pub(crate) const IDLE_ENGAGE_ON: bool = false;
 pub(crate) const LAB_PACK_DELAY_ON: bool = true;
 pub(crate) const RELOC_CAP3_ON: bool = false;
 pub(crate) const DEST_ANTI_PINGPONG_ON: bool = false;
+/// Zombie-recovery switches (2026-12-28): yard lost but production
+/// buildings standing -- keep training/strategizing from the
+/// survivors and queue a replacement MCV first. Allied depot
+/// before lab is a separate ablation (depot unlocks MCV).
+pub(crate) const ZOMBIE_ON: bool = true;
+pub(crate) const ALLIED_DEPOT_FIRST_ON: bool = false;
+pub(crate) const POSTLAB_COMP_ON: bool = false;
 /// The dispatch key of the bot's one trigger.
 pub(crate) const ON_REFUSED: i32 = 1;
 /// A scouted start counts as reached within this many cells.
@@ -233,6 +240,10 @@ pub(crate) static LAB_QUEUE_FRAME: AtomicI64 = AtomicI64::new(-100000);
 pub(crate) static PACK_DELAYS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static PREV_YARD_CELL: AtomicI64 = AtomicI64::new(0);
 pub(crate) static MCV_UNSTICK: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ZOMBIE_VISITS: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ZOMBIE_MCV_QUEUED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ZOMBIE_ENG_QUEUED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ZOMBIE_ANCHOR: AtomicI64 = AtomicI64::new(0);
 pub(crate) static MCV_STUCK_CELL: AtomicI64 = AtomicI64::new(0);
 pub(crate) static MCV_STUCK_SINCE: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ALLY_EVALS: AtomicI64 = AtomicI64::new(0);
@@ -984,6 +995,70 @@ pub(crate) fn tick() {
     if yard.is_none() {
         if ld(&RELOCATE_CELL) != 0 && relocate_move() {
             return;
+        }
+        if count_standing(MCV) > 0 {
+            deploy();
+            return;
+        }
+        // Zombie seat (Allied brutal 27015: yard wiped 27-30k,
+        // war/barracks/refinery/lab/radar still standing, army 12,
+        // credits piling to 11752 -- tick() only called deploy(),
+        // which has no MCV to deploy, so every surviving factory
+        // idled and the seat died as buildings 0 / objects 0
+        // limbo). Without a yard no new buildings can queue, but
+        // existing factories still produce: train (replacement
+        // MCV first when war+depot survive), defend with strategy
+        // anchored on a surviving building, place any ready
+        // building. Only when nothing productive stands is the
+        // seat truly dead.
+        if ZOMBIE_ON {
+            let mut anchor = Cell(0);
+            for slot in [WAR_FACTORY, BARRACKS, REFINERY, LAB, RADAR, DEPOT, POWER] {
+                let b = owned(house, ty(slot));
+                if !b.is_none() {
+                    if let Ok(cell) = get(b, Prop::Cell).map(Cell) {
+                        anchor = cell;
+                        break;
+                    }
+                }
+            }
+            if anchor.0 != 0 {
+                st(&ZOMBIE_VISITS, ld(&ZOMBIE_VISITS) + 1);
+                st(&ZOMBIE_ANCHOR, anchor.0);
+                if ld(&ZOMBIE_VISITS) == 1 {
+                    Line::new()
+                        .text("ironmarshal: zombie recovery anchor ")
+                        .num(i64::from(anchor.x()))
+                        .text(",")
+                        .num(i64::from(anchor.y()))
+                        .text(" war/bar/ref/lab/depot ")
+                        .num(count_standing(WAR_FACTORY))
+                        .text("/")
+                        .num(count_standing(BARRACKS))
+                        .text("/")
+                        .num(count_standing(REFINERY))
+                        .text("/")
+                        .num(count_standing(LAB))
+                        .text("/")
+                        .num(count_standing(DEPOT))
+                        .log();
+                }
+                train();
+                if get(house, Prop::Factory_Building_Ready).unwrap_or(0) != 0
+                    || get(house, Prop::Factory_Defense_Ready).unwrap_or(0) != 0
+                {
+                    build(anchor);
+                }
+                let visit = ld(&VISITS);
+                st(&VISITS, visit + 1);
+                // Ops throttle: zombie strategy every 4th visit
+                // (Death1 seat stopped on ops budget at 53716
+                // with every-2nd-visit strategy stacked on train).
+                if visit % 4 == 3 && budget_left() > 200_000 {
+                    strategy(anchor);
+                }
+                return;
+            }
         }
         deploy();
         return;
