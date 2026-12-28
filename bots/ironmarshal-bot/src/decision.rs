@@ -485,10 +485,10 @@ pub fn pick_vehicle(
     // never aligned and support stayed 0 all match (amazon1/7,
     // Death1 combined lines). Same lesson as air/naval gates: the
     // ratio + main-core floor is the discipline, not a money pile.
-    let support_money = if side == 0 { 0 } else { 1200 };
+    let support_money = if side == 2 { 1200 } else { 0 };
     // Main floor 8 also never held (veh peaked 7 on amazon): Soviet
     // floor 6 so one V3 joins before the first wave core dies.
-    let support_main = if side == 0 { 6 } else { 8 };
+    let support_main = if side == 2 { 8 } else { 6 };
     if money >= support_money && own_main >= support_main && own_support * support_div < own_main {
         return VehiclePick::Support;
     }
@@ -502,7 +502,7 @@ pub fn pick_vehicle(
     // amazon1/7 and Death1 -- money >= 2000 never aligns with a
     // standing lab. Gate 0; lab + 1-per-2-main ratio is discipline.
     let adv_gate = if side == 1 {
-        700
+        0
     } else if side == 0 {
         0
     } else {

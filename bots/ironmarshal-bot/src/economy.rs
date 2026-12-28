@@ -136,11 +136,18 @@ pub(crate) fn build(yard_cell: Cell) {
     // target and the new yard stands naked under the next wave).
     if ld(&RELOCATIONS) > 0 && i64::from(frame()) - ld(&RELOCATE_ARRIVED_FRAME) < 18000 {
         let air_threat = i64::from(frame()) - ld(&AIR_INTEL_FRAME) < 12000;
-        let rebuild: [(usize, i64); 5] = [
+        // Allied lab chain (allied-lab round): radar dies in the
+        // first relocation and the rebuild list never restored
+        // it, so GATECH (radar prerequisite) never stood and
+        // Prism/Mirage stayed 0 all match. Allied rebuild adds
+        // radar -> lab after war factory.
+        let rebuild: [(usize, i64); 7] = [
             (POWER, 1),
             (REFINERY, 2),
             (AA_DEFENSE, if air_threat { 2 } else { 0 }),
             (BARRACKS, 1),
+            (RADAR, if ld(&SIDE) == 1 { 1 } else { 0 }),
+            (LAB, if ld(&SIDE) == 1 { 1 } else { 0 }),
             (WAR_FACTORY, 2),
         ];
         for (slot, target) in rebuild {
