@@ -141,15 +141,37 @@ pub(crate) fn build(yard_cell: Cell) {
         // it, so GATECH (radar prerequisite) never stood and
         // Prism/Mirage stayed 0 all match. Allied rebuild adds
         // radar -> lab after war factory.
-        let rebuild: [(usize, i64); 7] = [
-            (POWER, 1),
-            (REFINERY, 2),
-            (AA_DEFENSE, if air_threat { 2 } else { 0 }),
-            (BARRACKS, 1),
-            (RADAR, if ld(&SIDE) == 1 { 1 } else { 0 }),
-            (LAB, if ld(&SIDE) == 1 { 1 } else { 0 }),
-            (WAR_FACTORY, 2),
-        ];
+        // Lab-survival: Allied lab was queued at 20611 in the
+        // brutal cell but the second relocation packed the yard
+        // before it stood, and at the new site refinery-2 /
+        // barracks queued ahead of radar/lab while 7791 credits
+        // sat idle -- lab never stood, Prism/Mirage 0 all match.
+        // Allied rebuild now restores power -> refinery -> radar
+        // -> lab before the second refinery / war factory.
+        let allied = ld(&SIDE) == 1;
+        let rebuild: [(usize, i64); 8] = if LAB_FIRST_ON && allied {
+            [
+                (POWER, 1),
+                (REFINERY, 1),
+                (AA_DEFENSE, if air_threat { 2 } else { 0 }),
+                (BARRACKS, 1),
+                (RADAR, 1),
+                (LAB, 1),
+                (WAR_FACTORY, 2),
+                (REFINERY, 2),
+            ]
+        } else {
+            [
+                (POWER, 1),
+                (REFINERY, 2),
+                (AA_DEFENSE, if air_threat { 2 } else { 0 }),
+                (BARRACKS, 1),
+                (RADAR, if allied { 1 } else { 0 }),
+                (LAB, if allied { 1 } else { 0 }),
+                (WAR_FACTORY, 2),
+                (REFINERY, 2),
+            ]
+        };
         for (slot, target) in rebuild {
             if target == 0 || ty(slot).is_none() || count_near(slot, yard_cell) >= target {
                 continue;
@@ -187,6 +209,9 @@ pub(crate) fn build(yard_cell: Cell) {
                 st(&REBUILD_SLOT, slot as i64);
                 st(&REBUILD_FRAME, i64::from(frame()));
                 if house.order(&Order::queue_production(ty(slot))).is_ok() {
+                    if slot == LAB {
+                        st(&LAB_QUEUED, ld(&LAB_QUEUED) + 1);
+                    }
                     Line::new()
                         .text("ironmarshal: crisis rebuild queue slot ")
                         .num(slot as i64)
@@ -1355,6 +1380,26 @@ pub(crate) fn bridge_doctrine(yard_cell: Cell, frame: i64, current: Mode) {
     // Urgent repair: a formed army waiting on a broken bridge
     // (Logan extreme 2) bypasses the cooldown and mild risk;
     // only enemies actually on the deck block it.
+    // Bridge-repair memory: dispatch count alone lied (8
+    // dispatches in the Allied brutal cell, engineer re-tasked
+    // every 450-1350 frames before reaching the hut). Track the
+    // target, count actual capture, and do not re-dispatch the
+    // same hut while the engineer is en route.
+    if BRIDGE_MEM_ON && ld(&BRIDGE_TARGET) != 0 {
+        let target = Techno(ld(&BRIDGE_TARGET));
+        if get(target, Prop::Owner).unwrap_or(-1) == me().0 {
+            st(&BRIDGE_CAPTURED, ld(&BRIDGE_CAPTURED) + 1);
+            st(&BRIDGE_TARGET, 0);
+            Line::new()
+                .text("ironmarshal: bridge hut captured count ")
+                .num(ld(&BRIDGE_CAPTURED))
+                .log();
+        } else if frame - ld(&BRIDGE_TARGET_FRAME) < 2700 {
+            return;
+        } else {
+            st(&BRIDGE_TARGET, 0);
+        }
+    }
     let urgent = len >= 18 && enemy_deck < 3;
     let repair_risky = enemy_deck >= 3
         || (!urgent && current == Mode::Defend && ld(&THREAT_NEAR) >= 6)
@@ -1406,6 +1451,13 @@ pub(crate) fn bridge_doctrine(yard_cell: Cell, frame: i64, current: Mode) {
                             .is_ok()
                     {
                         st(&BRIDGE_REPAIR_FRAME, frame);
+                        // Memory only for real bridge huts: blocking
+                        // re-dispatch for other neutrals starved the
+                        // opening oil capture (Allied 27508 vs 29626).
+                        if is_hut {
+                            st(&BRIDGE_TARGET, hut.0);
+                            st(&BRIDGE_TARGET_FRAME, frame);
+                        }
                         st(&BRIDGE_REPAIRS, ld(&BRIDGE_REPAIRS) + 1);
                         if urgent {
                             st(&BRIDGE_URGENT, ld(&BRIDGE_URGENT) + 1);
