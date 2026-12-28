@@ -185,6 +185,15 @@ pub(crate) static BRIDGE_BLOW_FRAME: AtomicI64 = AtomicI64::new(-100000);
 pub(crate) static BRIDGE_REPAIRS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static BRIDGE_REPAIR_FRAME: AtomicI64 = AtomicI64::new(-100000);
 /// Congestion-negotiation counters (2026-12-28 playtest package).
+/// Ally-negotiation state (shared intent interface): publish /
+/// seen / yield / join counters and the freshest ally intent.
+pub(crate) static INTENT_PUB: AtomicI64 = AtomicI64::new(0);
+pub(crate) static INTENT_SEEN: AtomicI64 = AtomicI64::new(0);
+pub(crate) static INTENT_YIELD: AtomicI64 = AtomicI64::new(0);
+pub(crate) static INTENT_JOIN: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ALLY_INTENT_KIND: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ALLY_INTENT_CELL: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ALLY_INTENT_FRAME: AtomicI64 = AtomicI64::new(-100000);
 pub(crate) static BRIDGE_HUT_SKIPS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static BRIDGE_URGENT: AtomicI64 = AtomicI64::new(0);
 pub(crate) static MCV_UNSTICK: AtomicI64 = AtomicI64::new(0);

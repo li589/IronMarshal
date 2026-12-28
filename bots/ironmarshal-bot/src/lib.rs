@@ -32,7 +32,7 @@ pub(crate) use state::*;
 pub(crate) use strategy::*;
 pub(crate) use tactics::*;
 pub(crate) use vera20k_sdk::prelude::*;
-pub(crate) use vera20k_sdk::{Global, NO_HANDLE, get};
+pub(crate) use vera20k_sdk::{Global, NO_HANDLE, get, set};
 
 vera20k_sdk::on_scenario_start!(start);
 vera20k_sdk::on_frame!(every = 15, tick);

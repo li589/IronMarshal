@@ -306,6 +306,14 @@ pub(crate) struct ExtRuntime {
     /// [`Self::slots`] meanwhile ([`SimExtRuntime::with_ext_module`]), for
     /// the `Bot*` house properties ([`bots`]).
     pub(crate) calling: Vec<bots::CallingBot>,
+    /// IronMarshal ally intents: (house index, packed intent,
+    /// publish frame) per publishing bot house. Like `bot_help`
+    /// this is runtime bookkeeping, not simulation state: it is
+    /// neither saved nor hashed. Publishing is deterministic
+    /// (same bot code, same frames), peers agree without it in
+    /// the hash, and after a save/load each bot republishes
+    /// within one publish cadence while stale entries expire.
+    pub(crate) ally_intents: Vec<(usize, i64, u32)>,
 }
 
 impl ExtRuntimeBackend for ExtRuntime {
@@ -659,7 +667,10 @@ impl Host<'_, '_> {
             let own = match (decode_ref(reference)?, name) {
                 (
                     Some(Ref::House(_)),
-                    "ControlDomains" | "InstantProduction" | "IgnorePrerequisites",
+                    "ControlDomains"
+                    | "InstantProduction"
+                    | "IgnorePrerequisites"
+                    | "IronMarshalAllyIntent",
                 ) => self.is_seat_house(reference),
                 (Some(Ref::Object(id)), "Mission") => self.owns_object(id),
                 (Some(Ref::Object(_)), "Enabled") => !self.others_trigger(reference),
@@ -675,6 +686,28 @@ impl Host<'_, '_> {
         if let Some(Ref::House(index)) = decode_ref(reference)? {
             match name {
                 "ControlDomains" => return self.write_control_domains(index, value),
+                "IronMarshalAllyIntent" => {
+                    // Packed intent: kind * 1_000_000 + x * 1000 + y,
+                    // kind 1..=3, x/y map cells; 0 clears. Anything
+                    // else is refused, never stored.
+                    let kind = value / 1_000_000;
+                    let x = (value / 1000) % 1000;
+                    let y = value % 1000;
+                    if value != 0 && !(1..=3).contains(&kind) || x > 511 || y > 511 {
+                        return Ok(Status::Refused);
+                    }
+                    let now = self.sim.session().binary_frame();
+                    let runtime = ext_runtime_mut(self.sim.ext_modules_mut());
+                    match runtime
+                        .ally_intents
+                        .iter_mut()
+                        .find(|(house, _, _)| *house == index)
+                    {
+                        Some(entry) => *entry = (index, value, now),
+                        None => runtime.ally_intents.push((index, value, now)),
+                    }
+                    return Ok(Status::Ok);
+                }
                 "IgnorePrerequisites" | "InstantProduction" => {
                     let written = self.write_house_controls(index, name, value);
                     if value != 0 && matches!(written, Ok(Status::Ok)) {
@@ -831,6 +864,7 @@ impl Host<'_, '_> {
             overlay_registry: self.overlay_registry,
             gate: None,
             bridge_lock: self.sim.bridge_lock_state(),
+            viewer_house: self.seat_house(),
         }
     }
 }
@@ -887,6 +921,10 @@ pub struct Reader<'a> {
     pub(crate) gate: Option<&'a dyn ReadGate>,
     /// IronMarshal bridge-lock state for the read-only bottleneck props.
     pub(crate) bridge_lock: Option<&'a crate::sim::pathfinding::BridgeLockState>,
+    /// The calling bot's house index, for ally-gated reads
+    /// (`IronMarshalAllyIntent`); `None` for client/module reads,
+    /// which then read no intent at all.
+    pub(crate) viewer_house: Option<usize>,
 }
 
 /// What a client may see of a `find` (RFC 10, "Client reads"; appendix 8.2
@@ -1612,6 +1650,7 @@ const READABLE: &[&str] = &[
     // Houses.
     "IronMarshalContested",
     "IronMarshalBottleneckWait",
+    "IronMarshalAllyIntent",
     "TechLevel",
     "Country",
     "ControlDomains",
@@ -1939,6 +1978,36 @@ impl Reader<'_> {
             "IronMarshalBottleneckWait" => self
                 .bridge_lock
                 .map_or(0, |lock| lock.bottleneck_summary().1),
+            // Ally intent: only the publishing house itself and
+            // houses allied with it (both directions, matching
+            // the bot faction rule) read a live intent; everyone
+            // else, and stale entries, read 0. Fair play: intent
+            // is what an allied human would say in team chat, and
+            // enemies never see it.
+            "IronMarshalAllyIntent" => {
+                let Some(viewer) = self.viewer_house else {
+                    return (0, Status::Ok);
+                };
+                let Some(viewer_id) = self.houses.order().get(viewer).copied() else {
+                    return (0, Status::Ok);
+                };
+                if viewer != index
+                    && !(self.alliances.is_allied(self.interner, viewer_id, id)
+                        && self.alliances.is_allied(self.interner, id, viewer_id))
+                {
+                    return (0, Status::Ok);
+                }
+                let now = self.session.binary_frame();
+                ext_runtime(self.ext_modules)
+                    .and_then(|runtime| {
+                        runtime
+                            .ally_intents
+                            .iter()
+                            .find(|(house, _, _)| *house == index)
+                    })
+                    .filter(|(_, _, frame)| now.saturating_sub(*frame) <= 900)
+                    .map_or(0, |(_, packed, _)| *packed)
+            }
             "Index" => index as i64,
             "Money" => i64::from(house.economy().available_money()),
             "PowerOutput" => i64::from(output),

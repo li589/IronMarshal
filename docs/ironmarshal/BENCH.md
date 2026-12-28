@@ -2534,3 +2534,36 @@ All 27653 (baseline 27053), Yur alive b5 spent62738
 37521, chaotic regression noted), amazon normal b24/27/24
 spent 76770/83073/72070. audit all zero, stopped=no,
 ops_max <= 427407.
+
+## 2026-12-28 ally-negotiation (shared intent interface)
+
+Host interface (append-only): house property
+`IronMarshalAllyIntent`, packed `kind*1_000_000 + x*1000 + y`
+(kind1 wave target, kind2 yard/rally cell, kind3 reserved
+chokepoint; 0 clears). Bot writes only its own house
+(allowlisted, format-validated, frame-stamped in ExtRuntime
+like bot_help: not saved, not hashed, deterministic publish,
+900f expiry, republished every 300f after load). Reads gated
+in host: viewer must be mutually allied with the target house
+(or itself); enemies and client/module readers get 0 -- team
+voice, not intel. No sim state, fingerprint or audit change.
+
+Bot: publish wave/yard intent every 300f, read ally intents,
+rally regroup scoring yields within 10 cells of an ally yard
+intent, joint-wave timing counted. Counters intent
+pub/seen/yield/join logged every 3000f.
+
+Ablation (Death 4v4 seed1): assist-wave ordering on ally
+target 60000 -> 43475 all defeated (stripped home defense,
+fed piecemeal) -- removed; negotiation informs, wave layer
+keeps target choice. Publish/read/yield only: Death1 60000
+two seats alive (C3 b12 spent149193, C2 b4; baseline limbo
+b0), Death7 31640 baseline-identical. intent pub/seen
+40/40 by tick12016; yield/join 0 in bench (regroup rarely
+lands within 10 of ally yard on Death; mechanism live,
+trigger unproven in bench, playtest counters will tell).
+
+Final (wasm 03812e4e): Sov alive b18 spent65750, All 27653,
+Yur alive b5 spent62738, amazon normal b24/27/24 spent
+76770/83073/72070 -- all baseline-identical (1v1 inert, no
+ally). audit all zero, stopped=no, ops_max <= 427404.
