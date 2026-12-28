@@ -211,6 +211,7 @@ pub(crate) fn build(yard_cell: Cell) {
                 if house.order(&Order::queue_production(ty(slot))).is_ok() {
                     if slot == LAB {
                         st(&LAB_QUEUED, ld(&LAB_QUEUED) + 1);
+                        st(&LAB_QUEUE_FRAME, i64::from(frame()));
                     }
                     Line::new()
                         .text("ironmarshal: crisis rebuild queue slot ")

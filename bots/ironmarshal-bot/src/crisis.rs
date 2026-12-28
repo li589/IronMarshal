@@ -120,7 +120,15 @@ pub(crate) fn crisis_dest(yard_cell: Cell, peak: Cell) -> Option<(Cell, bool)> {
                 }
                 None => 0,
             };
-            let score = peak_d2.min(6400) * 2 + yard_d2 + ally_bonus;
+            let pingpong = if DEST_ANTI_PINGPONG_ON
+                && ld(&PREV_YARD_CELL) != 0
+                && distance2(dest, Cell(ld(&PREV_YARD_CELL))) < 625
+            {
+                8000
+            } else {
+                0
+            };
+            let score = peak_d2.min(6400) * 2 + yard_d2 + ally_bonus - pingpong;
             if score > top[7].0 {
                 top[7] = (score, dest.0, ally_bonus > 0);
                 let mut i = 7;
@@ -335,12 +343,20 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
             st(&CRISIS_DAMAGE_EVALS, ld(&CRISIS_DAMAGE_EVALS) + 1);
         }
     }
+    // Cap-3 variant: decision gates hard-cap at 2 relocations;
+    // the adapter enforces the real cap below, so feed the gates
+    // a clamped count when the allied third relocation is on.
+    let reloc_gate = if RELOC_CAP3_ON && ld(&SIDE) == 1 {
+        ld(&RELOCATIONS).min(1)
+    } else {
+        ld(&RELOCATIONS)
+    };
     let damage_crisis = decision::damage_crisis_relocate(
         ld(&DAMAGE_LOSS_900),
         enemy_power,
         ld(&THREAT_NEAR),
         frame,
-        ld(&RELOCATIONS),
+        reloc_gate,
         ld(&SIDE),
     );
     // Perception probe: every 3000 frames (Allied only), log every crisis input
@@ -489,7 +505,7 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
     }
     let aa_defense = aa_near + count_standing(AA_DEFENSE) * 10 + count_standing(DEFENSE) * 4;
     let air_crisis =
-        decision::air_crisis_relocate(air_near, air_power, aa_defense, frame, ld(&RELOCATIONS));
+        decision::air_crisis_relocate(air_near, air_power, aa_defense, frame, reloc_gate);
     // Army home and overwhelmed, either enemy on the yard (peak
     // within 25, yard taking fire) or two-plus enemy houses
     // converging within 55: recall cannot save the yard, so pack
@@ -507,7 +523,7 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
         yard_hp,
         enemy_dist,
         frame,
-        ld(&RELOCATIONS),
+        reloc_gate,
     );
     let relocate = air_crisis
         || doomed
@@ -521,7 +537,7 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
             30,
             true,
             frame,
-            ld(&RELOCATIONS),
+            reloc_gate,
             overwhelmed_home,
             ld(&ENEMY_HOUSES_NEAR) >= 3 && enemy_dist <= 25,
         );
@@ -603,7 +619,42 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
     {
         return false;
     }
-    if !relocate || ld(&RELOCATIONS) >= 2 {
+    let reloc_cap = if RELOC_CAP3_ON && ld(&SIDE) == 1 {
+        3
+    } else {
+        2
+    };
+    if !relocate || ld(&RELOCATIONS) >= reloc_cap {
+        return false;
+    }
+    // Lab-in-queue pack delay (relocation-timing round): the
+    // Allied lab queued at ~20611 in the brutal cell and the
+    // second relocation packed the yard at 22666 with yard_hp
+    // still 100 and defense 120 vs enemy 84 -- the damage
+    // channel fired on building loss while the yard itself was
+    // untouched, and GATECH/Prism/Mirage never stood. While a
+    // lab is in the building queue and the yard is healthy, hold
+    // the pack until the lab stands or 3600f pass since queueing;
+    // a doomed/air crisis or a yard under 70 HP still packs now.
+    if LAB_PACK_DELAY_ON
+        && ld(&SIDE) == 1
+        && count_standing(LAB) == 0
+        && frame - ld(&LAB_QUEUE_FRAME) < 3600
+        && yard_hp >= 70
+        && !doomed
+        && !air_crisis
+    {
+        st(&PACK_DELAYS, ld(&PACK_DELAYS) + 1);
+        if frame % 3000 < 45 {
+            Line::new()
+                .text("ironmarshal: crisis pack delayed lab queue age ")
+                .num(frame - ld(&LAB_QUEUE_FRAME))
+                .text(" delays ")
+                .num(ld(&PACK_DELAYS))
+                .text(" yard_hp ")
+                .num(yard_hp)
+                .log();
+        }
         return false;
     }
     // Safe destination: seen ore away from the enemy peak,
@@ -687,6 +738,7 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
         );
         let _ = me().order(&Order::move_to(&[unit], ring));
     }
+    st(&PREV_YARD_CELL, yard_cell.0);
     st(&RELOCATE_CELL, dest.0);
     st(&RELOCATE_YARD_SOLD, 0);
     st(&RELOCATE_SINCE, frame);

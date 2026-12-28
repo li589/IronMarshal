@@ -2693,3 +2693,39 @@ in-game overlay visual check by playtest.
   37217, scout extension and wave/idle variants ablated
   harmful, bridge_captured 0 in amazon cell (1 in an
   intermediate variant), 4v4 brutal still not won.
+
+## Relocation timing (2026-12-28, feature/relocation-timing)
+- Diagnosis (Allied 1v1 brutal amazon, baseline defeated 37217):
+  lab queued 20551 in crisis rebuild, second relocation packed
+  the yard at 22666 with yard_hp still 100 and defense 120 vs
+  enemy 84 -- the building-damage channel fired on building
+  loss while the yard itself was untouched, GATECH never stood,
+  Prism/Mirage 0 all match, credits 24789 unspent at defeat.
+- Kept: lab-in-queue pack delay (Allied only). While the lab is
+  in the building queue (queue frame recorded), lab not standing,
+  <3600f since queueing, yard_hp >= 70, not doomed/air crisis,
+  the pack is held; counter PACK_DELAYS + throttled log. In the
+  brutal cell the lab stood between 22666 and 22936, pack then
+  proceeded, Allied ran the full 40000 (buildings 0 / objects 0
+  limbo at horizon, spent 62799 vs 81120 baseline -- survival
+  is limbo-grade, not a functioning base; recorded honestly).
+- Ablated: allied third relocation (cap 3) identical 40000
+  limbo, third pack never triggers (army/no-pack gates);
+  destination anti-pingpong penalty (dest within 25 cells of
+  previous yard -8000) defeated 35550; extended delay holding
+  5400f past lab standing defeated 33316. Both left off behind
+  toggles RELOC_CAP3_ON / DEST_ANTI_PINGPONG_ON.
+- Acceptance (wasm 787895c4 pre-format): 1v1 brutal Soviet
+  alive b23 spent68850 baseline-identical, Allied alive 40000
+  limbo b0 spent62799 (baseline defeated 37217), Yuri alive b5
+  spent61855 baseline-identical; amazon normal b24/29/24
+  spent76770/85542/72070 baseline-identical; 4v4 Death seed1
+  60000 one limbo seat, seed7 31606 -- both identical to a
+  same-day main baseline rerun of Death1 (the older "two seats
+  alive" line predates lab-survival; no regression this round,
+  delay never triggers in Death1, no lab queue log); audit all
+  zero, stopped=no, ops_max <= 425528; flat120 default-off
+  84/4/112 final_hash cd280674714a981d ironmarshal_sim=0.
+- Left: Allied survival is limbo-grade (b0 at horizon), lab
+  stands but Prism/Mirage still 0, 4v4 brutal still not won,
+  zombie-seat recovery / post-lab composition next.
