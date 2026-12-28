@@ -2618,7 +2618,7 @@ Ablation (Sov/All/Yur brutal + amz7 normal, Death 4v4):
   defense-tier off: Sov b18/65750 baseline vs final b23/68850
   (tiers are the Soviet gain).
 
-Final (wasm 1280c7ce, host exe 7f791001): Sov alive b23
+Final (wasm 1280c7ce, host exe 529cf6ab): Sov alive b23
 spent68850, All defeated 27653 baseline-identical, Yur alive
 b5 spent61855, amazon normal b24/29/24 spent76770/85542/72070,
 Death1 60000 two seats alive (C2 b4 spent32430, C3 b12
