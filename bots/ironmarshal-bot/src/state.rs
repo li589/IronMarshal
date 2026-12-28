@@ -324,6 +324,32 @@ pub(crate) static OPEN_NEUTRAL_PROBE: AtomicI64 = AtomicI64::new(0);
 /// Neutral tech building type refs (oil, machine shop, hospital,
 /// airport, bridge hut) resolved in start().
 pub(crate) static TECH_TYPES: [AtomicI64; 5] = [const { AtomicI64::new(0) }; 5];
+/// Crisis perception probe (allied-crisis round): scan truncation,
+/// nearest visible enemy combat distance, own-building HP sum and
+/// its loss since the previous probe sample.
+pub(crate) static SCAN_OBJECTS: AtomicI64 = AtomicI64::new(0);
+pub(crate) static SCAN_TRUNCATED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static SCAN_TRUNC_EVALS: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ENEMY_MIN_DIST: AtomicI64 = AtomicI64::new(-1);
+pub(crate) static ENEMY_NEAR_COUNT: AtomicI64 = AtomicI64::new(0);
+pub(crate) static BLDG_COUNT_PREV: AtomicI64 = AtomicI64::new(-1);
+/// Building-damage crisis channel: cumulative building HP-percent
+/// damage (missing-HP growth + 100 per building lost), sampled
+/// every 150 frames into an 8-slot ring for a 900-frame loss rate.
+/// Cost-based enemy/defense power misreads both ways (19
+/// conscripts read power 19 while killing a building; a 35-unit
+/// infantry-heavy army reads defense 144 against 3 Apocs), but
+/// buildings actually losing HP is ground truth the ratio gates
+/// cannot argue with.
+pub(crate) static DAMAGE_CUM: AtomicI64 = AtomicI64::new(0);
+pub(crate) static DAMAGE_PREV_MISSING: AtomicI64 = AtomicI64::new(-1);
+pub(crate) static DAMAGE_RING: [AtomicI64; 8] = [const { AtomicI64::new(-1) }; 8];
+pub(crate) static DAMAGE_SAMPLE_FRAME: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static DAMAGE_LOSS_900: AtomicI64 = AtomicI64::new(0);
+pub(crate) static CRISIS_DAMAGE_EVALS: AtomicI64 = AtomicI64::new(0);
+pub(crate) static CRISIS_DAMAGE_TRIGGERS: AtomicI64 = AtomicI64::new(0);
+pub(crate) static DEST_PLACEABLE: AtomicI64 = AtomicI64::new(0);
+pub(crate) static DEST_UNVALIDATED: AtomicI64 = AtomicI64::new(0);
 
 pub(crate) fn me() -> House {
     House(ld(&ME))

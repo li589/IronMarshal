@@ -440,3 +440,17 @@ Release packaging should cover all of them:
   scout reissue/dog priority, shipyard open-water stricter gate,
   crate radius, neutral capture army gate, base pack-up frequency,
   bot-to-bot congestion negotiation (yield/divert/bridge).
+- Allied crisis perception (2026-12-28, feature/allied-crisis):
+  probe proved enemy_power 0 was sight-radius contact + cost-
+  power mispricing (19 conscripts power19 killing a building;
+  3 Apocs 44-59 vs inflated defense 133-147), intel memory
+  never established, scan never truncated. Kept Allied-only
+  yard-local building-damage loss-rate relocation trigger
+  (loss900 >= 80 + enemy present, cooldown bypass, counters
+  dmg_trig 2): Allied Brutal 26905 -> 27053, spent 32016 ->
+  46838, still defeated -- survival target missed, army
+  composition/lab access is the next lever, not crisis
+  sensing. Soviet/Yuri/amazon-normal baseline-identical;
+  Death1 limbo same, Death7 37521 (baseline 38270). Next:
+  Allied lab/Prism-Mirage access after relocation, dest
+  deployability on unseen ground, zombie-seat recovery.

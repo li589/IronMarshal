@@ -2437,3 +2437,66 @@ seat1 limbo buildings0/objects0 not defeated -- not a win),
 seed7 all defeated 38270 (baseline 33404); amazon normal seeds
 1/7/13 alive buildings25/27/24 spent76770/83073/72070.
 Audit zero, stopped=no, ops_max <=387387.
+
+## Allied crisis perception (2026-12-28, feature/allied-crisis)
+
+Diagnosis (probe counters/logs, amazon seed1 Allied vs Brutal,
+baseline defeated 26905, credits 10143 unspent): enemy_power
+reading 0 at the 3000-frame log cadence was not a scan bug --
+scan truncation never fired (<= 30 visible enemy objects, cap
+128), but visible-enemy power gives no early warning: contact
+appears at 6-17 cells (sight radius), so the 45-cell ring reads
+0 until the base is under fire, and enemy intel memory was
+never established all match (INTEL_FRAME never set, peak age
+grew to thousands between contacts). Cost-based power misreads
+both ways: 19 conscripts read enemy_power 19 (below the 32
+eval gate, threat 19) while removing 104 building HP-percent
+and a building in 600 frames (12315-12915); then 3 Apocs read
+44-59 against a cost-inflated defense of 133-147 (infantry/AA
+counted at full cost against armor, army engaged elsewhere),
+so every ratio gate held and the yard died ~17000 at yard_hp
+100 in the last probe sample. After yard loss the seat is a
+zombie (deploy fallback refused, credits pile).
+
+Kept: Allied-only building-damage crisis channel. Yard-local
+(<= 30 cells) building HP sampled every 150 frames; cumulative
+damage (missing-HP growth + 100 per building lost) in an
+8-slot ring gives a 900-frame loss rate; loss >= 80 with an
+enemy present (power >= 12 or threat >= 4) relocates
+regardless of the cost-power ratio and bypasses the
+9000-frame second-relocation cooldown. Counter proof: damage
+triggers 2 (relocate 12765 dest 107,64 after infantry damage
+loss900 148; relocate2 21615 loss900 106 bypassing cooldown,
+dest 80,22), MCV arrived both times, spent 32016 -> 46838,
+credits left 10143 -> 3847, defeated 26905 -> 27053. Target
+missed: still no Allied 40000 survival -- the relocated army
+(Grizzly/IFV/GI, lab never stands, veh2/support/air 0) loses
+the trade to Apoc/Rhino mass (enemy power total 172 by
+26700). Crisis destination also gains Placeable-anchor
+validation with counters (0 validated / 2 unvalidated on this
+cell: far destinations are unseen ground, fallback kept).
+
+Ablated and reverted: damage gate on all sides (Soviet alive
+40000 -> defeated 22254, Yuri alive -> 30580 deploy-stalled;
+hence Allied-only, sampler/probe also Allied-only so Soviet/
+Yuri/amazon-normal reproduce baseline item-identical);
+global (non-yard-local) damage scope 28642 but loss900 pinned
+by the abandoned old base and second relocation fired back
+west -- local scope kept for correctness over the chaotic
+single-cell gain; power>=32 defend recall 22013; destination
+range cap 45 cells 19024 (dest 7,84 deploy-stall); damage
+threshold 50 identical (loss jumps 48 -> 148 between
+samples); Allied crisis-rebuild radar+lab neutral (spent
++200, same death; rebuild list never reaches them).
+
+Acceptance (wasm 591e0384): 1v1 Brutal amazon seed1 Allied
+defeated 27053 (baseline 26905, target missed), Soviet alive
+40000 buildings18 spent65750 and Yuri alive 40000 buildings5
+spent62738 (both baseline-identical); amazon normal seeds
+1/7/13 alive buildings25/27/24 spent76770/83073/72070
+(baseline-identical); 4v4 Death seed1 ticks60000 seat1 limbo
+buildings0/objects0 not defeated (baseline same, not a win),
+seats defeated 31054/36819/37484, seed7 all defeated 37521
+(baseline 38270, -749); audit zero, stopped=no, ops_max
+<= 387744; flat120 default-off 84/4/112 final_hash
+cd280674714a981d ironmarshal_sim=0.
