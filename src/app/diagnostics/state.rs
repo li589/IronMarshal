@@ -24,6 +24,11 @@ pub enum DebugOverlay {
     /// terrain-cost wash: the two answer different questions, and the route is
     /// useful with the cost grid off.
     FootPath,
+    /// IronMarshal diagnostic decision markers for one selected
+    /// bot seat (I toggles, U cycles the seat). Opt-in, default
+    /// off, read-only: rendering reads host bookkeeping the bot
+    /// publishes, never simulation state it can change.
+    IronMarshalDiag,
 }
 
 /// Which debug overlays draw, and the SpeedType the terrain-cost wash reads.
@@ -33,6 +38,14 @@ pub struct DebugOverlays {
     cell_grid: bool,
     heightmap: bool,
     foot_path: bool,
+    ironmarshal_diag: bool,
+    /// Selected IronMarshal bot house index for the diagnostic
+    /// overlay; `None` picks the first publishing seat.
+    diag_house: Option<usize>,
+    /// Toggle/cycle counts: log/test proof the switch and the
+    /// seat selection actually ran.
+    diag_toggles: u64,
+    diag_cycles: u64,
     /// The SpeedType cycled to with `[` / `]`; `None` derives it from the
     /// selected unit.
     terrain_cost_speed_type: Option<SpeedType>,
@@ -46,7 +59,39 @@ impl DebugOverlays {
             DebugOverlay::CellGrid => self.cell_grid,
             DebugOverlay::Heightmap => self.heightmap,
             DebugOverlay::FootPath => self.foot_path,
+            DebugOverlay::IronMarshalDiag => self.ironmarshal_diag,
         }
+    }
+
+    /// Selected diagnostic bot house, if the user cycled to one.
+    pub fn diag_house(&self) -> Option<usize> {
+        self.diag_house
+    }
+
+    /// (toggles, seat cycles) for the diagnostic overlay.
+    pub fn diag_counts(&self) -> (u64, u64) {
+        (self.diag_toggles, self.diag_cycles)
+    }
+
+    /// Cycle the diagnostic seat through `houses` (the bot
+    /// houses currently publishing markers, sorted). Only those
+    /// seats are selectable; returns the new selection.
+    #[cfg(feature = "dev-overlays")]
+    pub fn cycle_diag_house(&mut self, houses: &[usize]) -> Option<usize> {
+        if houses.is_empty() {
+            self.diag_house = None;
+            return None;
+        }
+        let next = match self.diag_house {
+            Some(current) => houses
+                .iter()
+                .position(|&house| house == current)
+                .map_or(houses[0], |i| houses[(i + 1) % houses.len()]),
+            None => houses[0],
+        };
+        self.diag_house = Some(next);
+        self.diag_cycles += 1;
+        Some(next)
     }
 
     /// Flip `overlay` and say whether it now draws; the others keep theirs.
@@ -59,9 +104,13 @@ impl DebugOverlays {
             DebugOverlay::CellGrid => &mut self.cell_grid,
             DebugOverlay::Heightmap => &mut self.heightmap,
             DebugOverlay::FootPath => &mut self.foot_path,
+            DebugOverlay::IronMarshalDiag => &mut self.ironmarshal_diag,
         };
         *switch = !*switch;
         let shown = *switch;
+        if overlay == DebugOverlay::IronMarshalDiag {
+            self.diag_toggles += 1;
+        }
         if overlay == DebugOverlay::TerrainCosts && !shown {
             self.terrain_cost_speed_type = None;
         }
@@ -549,9 +598,7 @@ pub const MAP_PRESENTATION_CLOCK_POLICY: &str = "map-exact-step-presentation-v1"
 pub const MAP_PRESENTATION_INTERVAL_MS: u64 = 22;
 
 impl DiagnosticsState {
-    pub fn new(
-        parity_digest_sink: Option<crate::sim::parity_digest::ParityDigestSink>,
-    ) -> Self {
+    pub fn new(parity_digest_sink: Option<crate::sim::parity_digest::ParityDigestSink>) -> Self {
         Self {
             presentation_clock: PresentationClock::Wall,
             main_menu_logged: false,
@@ -638,10 +685,7 @@ impl DiagnosticsState {
 /// Read committed simulation state on demand. Trigger announcements are
 /// posted inside exact advancement, before its receipt returns to capture;
 /// caching the previous draw's time would timestamp them one tick early.
-pub fn diagnostic_presentation_ms(
-    diag: &DiagnosticsState,
-    committed_tick: u64,
-) -> Option<u64> {
+pub fn diagnostic_presentation_ms(diag: &DiagnosticsState, committed_tick: u64) -> Option<u64> {
     diag.presentation_ms(committed_tick)
 }
 
@@ -663,6 +707,24 @@ mod tests {
         assert!(diagnostics.main_menu_logged);
         diagnostics.log_main_menu_ready("test", || panic!("waited for another frame"));
         assert!(!DiagnosticsState::new(None).main_menu_logged);
+    }
+
+    #[cfg(feature = "dev-overlays")]
+    #[test]
+    fn ironmarshal_diag_overlay_toggles_and_cycles_only_publishing_seats() {
+        let mut overlays = DebugOverlays::default();
+        assert!(!overlays.shows(DebugOverlay::IronMarshalDiag));
+        assert!(overlays.toggle(DebugOverlay::IronMarshalDiag));
+        assert!(overlays.shows(DebugOverlay::IronMarshalDiag));
+        // Only publishing bot houses are selectable, in order,
+        // wrapping; an empty field selects nothing.
+        assert_eq!(overlays.cycle_diag_house(&[2, 5]), Some(2));
+        assert_eq!(overlays.cycle_diag_house(&[2, 5]), Some(5));
+        assert_eq!(overlays.cycle_diag_house(&[2, 5]), Some(2));
+        assert_eq!(overlays.cycle_diag_house(&[]), None);
+        assert_eq!(overlays.diag_counts(), (1, 3));
+        assert!(!overlays.toggle(DebugOverlay::IronMarshalDiag));
+        assert_eq!(overlays.diag_counts(), (2, 3));
     }
 
     #[test]

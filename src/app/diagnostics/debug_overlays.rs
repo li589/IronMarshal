@@ -762,6 +762,152 @@ pub(crate) fn build_foot_path_overlay_instances(
     }
 }
 
+/// IronMarshal diagnostic overlay: decision markers for ONE
+/// selected bot seat (I toggles, U cycles through the houses
+/// publishing markers -- only our bot seats publish, so only
+/// they are selectable). Read-only: markers are host
+/// bookkeeping the bot publishes (`IronMarshalDiag`), never
+/// simulation state, and with the overlay off this is not
+/// called at all. Kinds: 1 wave target, 2 yard, 3 relocate
+/// destination, 4 expansion destination, 5 threat peak,
+/// 6 enemy intel, 7 regroup/sector, 8 mode/army label at the
+/// yard. Rings mark areas, arrows run yard -> destination.
+/// Labels use the GAME.FNT bit font (ASCII codes; the toggle
+/// log carries the Chinese name -- this font has no CJK).
+pub(crate) fn build_ironmarshal_diag_instances(
+    overlays: &DebugOverlays,
+    match_state: PresentationMatch<'_>,
+    bit_font: &crate::render::bit_font::BitFont,
+    sw: f32,
+    sh: f32,
+) -> FootPathInstances {
+    let mut stroke: Vec<SpriteInstance> = Vec::with_capacity(512);
+    let mut nodes: Vec<SpriteInstance> = Vec::with_capacity(32);
+    let mut text: Vec<SpriteInstance> = Vec::with_capacity(128);
+    let view = FootPathView {
+        cam_x: match_state.input.camera_x(),
+        cam_y: match_state.input.camera_y(),
+        sw,
+        sh,
+    };
+    let Some(sim) = match_state
+        .sim_runtime
+        .home_runtime()
+        .map(|rt| &rt.simulation)
+    else {
+        return FootPathInstances {
+            stroke,
+            nodes,
+            text,
+        };
+    };
+    let markers = sim
+        .ext_modules()
+        .ironmarshal_diag_markers(sim.session().binary_frame());
+    if markers.is_empty() {
+        return FootPathInstances {
+            stroke,
+            nodes,
+            text,
+        };
+    }
+    let mut houses: Vec<usize> = markers.iter().map(|(house, _, _, _)| *house).collect();
+    houses.sort_unstable();
+    houses.dedup();
+    let selected = overlays
+        .diag_house()
+        .filter(|house| houses.contains(house))
+        .unwrap_or(houses[0]);
+    let cell_point = |x: i64, y: i64| -> [f32; 2] {
+        let z: u8 = match_state
+            .resolved_terrain()
+            .and_then(|terrain| terrain.cell(x as u16, y as u16))
+            .map_or(0, |cell| cell.level);
+        let (sx, sy) = terrain::iso_to_screen(x as u16, y as u16, z);
+        cell_center(sx, sy)
+    };
+    let yard = markers
+        .iter()
+        .find(|(house, kind, _, _)| *house == selected && *kind == 2)
+        .map(|(_, _, packed, _)| cell_point((packed / 1000) % 1000, packed % 1000));
+    for (house, kind, packed, _) in markers.iter().copied() {
+        if house != selected {
+            continue;
+        }
+        let (x, y) = ((packed / 1000) % 1000, packed % 1000);
+        let (label, tint): (&str, [f32; 3]) = match kind {
+            1 => ("WAVE", [0.98, 0.25, 0.20]),
+            2 => ("YARD", [0.25, 0.90, 0.35]),
+            3 => ("RELOC", [0.98, 0.80, 0.08]),
+            4 => ("EXPAND", [0.25, 0.85, 0.90]),
+            5 => ("THREAT", [0.95, 0.45, 0.10]),
+            6 => ("INTEL", [0.75, 0.35, 0.95]),
+            7 => ("REGROUP", [0.35, 0.55, 0.98]),
+            8 => ("MODE", [0.90, 0.96, 1.0]),
+            _ => continue,
+        };
+        if kind == 8 {
+            // Mode/army label anchored at the yard marker.
+            if let Some(origin) = yard {
+                let mode = ["DEVELOP", "ATTACK", "DEFEND"]
+                    .get(x as usize)
+                    .copied()
+                    .unwrap_or("?");
+                let label = format!("IM h{selected} {mode} A{y}");
+                for (dx, dy, halo) in LABEL_PASSES {
+                    text.extend(bit_font.build_text(
+                        &label,
+                        origin[0] + 10.0 + dx,
+                        origin[1] - 18.0 + dy,
+                        PATH_LABEL_SCALE,
+                        FOOT_PATH_DEPTH,
+                        if dx == 0.0 && dy == 0.0 { tint } else { halo },
+                        NO_CAMERA_OFFSET,
+                    ));
+                }
+            }
+            continue;
+        }
+        if x == 0 && y == 0 {
+            continue;
+        }
+        let point = cell_point(x, y);
+        // Area ring (iso ellipse) around the marker cell.
+        let mut prev: Option<[f32; 2]> = None;
+        for step in 0..=24 {
+            let angle = step as f32 / 24.0 * std::f32::consts::TAU;
+            let ring = [point[0] + angle.cos() * 36.0, point[1] + angle.sin() * 18.0];
+            if let Some(prev) = prev {
+                push_stroke_along(prev, ring, tint, &view, &mut stroke);
+            }
+            prev = Some(ring);
+        }
+        // Arrow from the yard to movement destinations.
+        if matches!(kind, 1 | 3 | 4 | 7) {
+            if let Some(origin) = yard {
+                push_stroke_along(origin, point, tint, &view, &mut stroke);
+            }
+        }
+        push_node(point, tint, &mut nodes);
+        for (dx, dy, halo) in LABEL_PASSES {
+            text.extend(bit_font.build_text(
+                label,
+                point[0] + 8.0 + dx,
+                point[1] - 10.0 + dy,
+                PATH_LABEL_SCALE,
+                FOOT_PATH_DEPTH,
+                if dx == 0.0 && dy == 0.0 { tint } else { halo },
+                NO_CAMERA_OFFSET,
+            ));
+        }
+    }
+    FootPathInstances {
+        stroke,
+        nodes,
+        text,
+    }
+}
+
 #[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;

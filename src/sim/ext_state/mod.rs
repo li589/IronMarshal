@@ -600,6 +600,14 @@ pub struct ExtModules {
     /// Transient spatial-grid and per-frame visibility scratch buffers for
     /// `Simulation::step_ext_module_routines`. Never saved or hashed.
     routine_scratch: routines::RoutineScratch,
+    /// IronMarshal diagnostic markers: (house index, kind,
+    /// packed marker, publish frame) per publishing bot house
+    /// and kind. Pure bookkeeping for the opt-in local overlay:
+    /// never serialized (absent from `SavedExtModules`), never
+    /// hashed, excluded from the presentation clone, and stale
+    /// entries expire on read. Bots republish within one
+    /// cadence after a load.
+    diag_markers: Vec<(usize, i64, i64, u32)>,
 }
 
 /// What a save holds: the modules, the modifiers and the variable values
@@ -697,6 +705,32 @@ impl ExtModules {
     }
 
     /// What the bots did, while a recording captures or plays it.
+    /// Live IronMarshal diagnostic markers (900-frame expiry).
+    pub fn ironmarshal_diag_markers(&self, now: u32) -> Vec<(usize, i64, i64, u32)> {
+        self.diag_markers
+            .iter()
+            .copied()
+            .filter(|(_, _, _, frame)| now.saturating_sub(*frame) <= 900)
+            .collect()
+    }
+
+    /// Store one diagnostic marker (kind 1..=8), or clear the
+    /// house's markers when `packed` is 0.
+    pub fn set_ironmarshal_diag(&mut self, house: usize, kind: i64, packed: i64, now: u32) {
+        if packed == 0 {
+            self.diag_markers.retain(|(h, _, _, _)| *h != house);
+            return;
+        }
+        match self
+            .diag_markers
+            .iter_mut()
+            .find(|(h, k, _, _)| *h == house && *k == kind)
+        {
+            Some(entry) => *entry = (house, kind, packed, now),
+            None => self.diag_markers.push((house, kind, packed, now)),
+        }
+    }
+
     #[inline]
     pub fn recorded_bots(&self) -> &recorded::RecordedBots {
         &self.recorded

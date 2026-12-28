@@ -2567,3 +2567,82 @@ Final (wasm 03812e4e): Sov alive b18 spent65750, All 27653,
 Yur alive b5 spent62738, amazon normal b24/27/24 spent
 76770/83073/72070 -- all baseline-identical (1v1 inert, no
 ally). audit all zero, stopped=no, ops_max <= 427404.
+
+## 2026-12-28 base-region-aa + diagnostic overlay
+
+Diagnosis (baseline wasm 03812e4e): expansion measured distance
+only from the main yard, so amazon normal seed7 landed two
+expansion yards ~14 cells apart (95,70 / 105,60); defense target
+was a flat 2/4/8 with no safety input and the 8 never reached
+(peaks Sov4/All2/Yur0); AA want was blind to queued production
+(peaks 8 vs want 4), Yuri `aa_type 0` (`YGAT` does not resolve;
+`YTNK` is itself the Gatling tank, `LTNK` the Lasher), and the
+Yuri AA floor never queued behind the hoard cap.
+
+Kept: (1) one base per area -- expansion ore pick, waypoint
+fallback, offset deploy cell and deploy-retry ring must all sit
+>= 24 cells from EVERY standing yard (crisis relocation exempt;
+second ore candidate kept so the MCV never idles; a destination
+later invaded by a landed yard is abandoned and re-picked).
+Counters region rej/abandon/min_d2 (amz7: 83/1/689).
+(2) Defense safety tiers -- frontier (threat/intel/power/houses
+near) cap 8, contested 4, safe (9000f quiet + far intel) 2;
+build order skips defense at cap, surplus defense inland turns
+to war factories, frontier anchor target 3, tower placement
+prefers frontier yards. Counters def_cap/skips/frontier.
+(3) AA floor, weak form only -- want `(air/4+2).clamp(2,4)`
+(old formula), floor queues bypass the hoard cap when due
+(veh>=12 or air>=6 or aa<2), gun cap stays 2, skips counted.
+
+Ablation (Sov/All/Yur brutal + amz7 normal, Death 4v4):
+- Full first package (AA floor3/cap6 + pipeline accounting +
+  gun cap1): Sov b23/67209, All 22232 (baseline 27653), Yur b5,
+  amz7 b24 -- AA part harmful.
+- AA off (region+defense): Sov b23/68850, All/Yur baseline-
+  identical, amz7 b29/85542 (baseline b27/83073), Death1 60000
+  two alive baseline-identical.
+- AA-lite (floor2+pipeline+Yuri table LTNK/YTNK): All still
+  22232, Yur b2, amz7 b21. Allied culprit was pipeline/cap:
+  IFV capped at 2 (baseline peak 6, the anti-Rhino core).
+- AA-lite2 (Allied floor4 + 1800f pipeline decay): All 21658,
+  Yur spent 41271 collapse, amz7 b20. Worse.
+- AA-lite3 (pipeline off, old want, bypass + gun cap1, Yuri
+  table): Sov/All/amz7 = AA-off, Yur defeated 39798 -- the
+  Yuri table change alone is harmful, reverted (YTNK Gatling
+  mainline is the AA arm; YGAT left unresolved, noted in code).
+- Gun cap1 alone: Death1 60000 two alive -> 43794 all defeated;
+  conditional cap1 (AA troops>=4): Death1 49274, Death7 34036;
+  bypass-off under conditional cap: Death1 identical 49274 --
+  gun cap is the culprit, bypass innocent. Gun cap back to 2.
+- Region off: amz7 b28/82669 vs final b29/85542 (region helps);
+  defense-tier off: Sov b18/65750 baseline vs final b23/68850
+  (tiers are the Soviet gain).
+
+Final (wasm 1280c7ce, host exe 529cf6ab): Sov alive b23
+spent68850, All defeated 27653 baseline-identical, Yur alive
+b5 spent61855, amazon normal b24/29/24 spent76770/85542/72070,
+Death1 60000 two seats alive (C2 b4 spent32430, C3 b12
+spent149193, baseline-identical), Death7 34036 (baseline
+31640). audit all zero, stopped=no, ops_max <= 409187;
+flat120 default-off final_hash cd280674714a981d sim=0.
+
+Diagnostic overlay (same branch): append-only house property
+`IronMarshalDiag`, packed kind*1_000_000+x*1000+y (1 wave,
+2 yard, 3 relocate, 4 expansion, 5 threat peak, 6 intel,
+7 regroup/sector, 8 mode/army; 0 clears). Bot writes only its
+own house (allowlisted, validated); markers live in
+`ExtModules` pure state -- never serialized, never hashed,
+900f expiry, republished every 300f (diag_pub 1016-1024 by
+tick39016 in 1v1 bench). Wasm reads ally-gated like intent.
+Overlay: I toggles, U cycles ONLY through houses currently
+publishing markers (our bot seats), rings + yard arrows +
+ASCII labels (WAVE/YARD/RELOC/EXPAND/THREAT/INTEL/REGROUP,
+`IM h<house> <mode> A<army>`) on the foot-path channels;
+GAME.FNT has no CJK, so labels are ASCII codes and the toggle
+log carries the Chinese name. Default off, read-only; toggle/
+cycle counters + seat log prove the switch; unit test
+`ironmarshal_diag_overlay_toggles_and_cycles_only_publishing_seats`.
+Left: Allied still defeated 27653, AA floor is the weak bypass
+form (pipeline/cap/gun-cap all ablated harmful), Yuri YGAT and
+aircraft `DISC` (suspected `DISK`) type names unresolved,
+in-game overlay visual check by playtest.

@@ -31,6 +31,16 @@ pub(crate) const OPEN_CRATE_ON: bool = true;
 pub(crate) const OPEN_NEUTRAL_ON: bool = true;
 pub(crate) const OPEN_CLOSE_ON: bool = true;
 pub(crate) const LURE_ON: bool = true;
+/// Base-region / defense-tier / AA-floor ablation switches
+/// (2026-12-28 one-base-per-area round; flip one off per ablation).
+pub(crate) const REGION_ON: bool = true;
+pub(crate) const DEF_TIER_ON: bool = true;
+pub(crate) const AA_FLOOR_ON: bool = true;
+/// AA pipeline accounting ablated harmful (Allied IFV overshoot
+/// was load-bearing; stuck pipeline blocked the floor) -- off.
+pub(crate) const AA_PIPELINE_ON: bool = false;
+/// AA floor hoard-cap bypass ablation switch.
+pub(crate) const AA_BYPASS_ON: bool = true;
 /// The dispatch key of the bot's one trigger.
 pub(crate) const ON_REFUSED: i32 = 1;
 /// A scouted start counts as reached within this many cells.
@@ -364,6 +374,25 @@ pub(crate) static DAMAGE_LOSS_900: AtomicI64 = AtomicI64::new(0);
 pub(crate) static CRISIS_DAMAGE_EVALS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static CRISIS_DAMAGE_TRIGGERS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static DEST_PLACEABLE: AtomicI64 = AtomicI64::new(0);
+/// One-base-per-area / defense safety tier / AA floor counters
+/// (2026-12-28): region rejects+abandons prove the yard-spacing
+/// rule fired, def_cap/skips/frontier prove safety grading, and
+/// aa_floor/pipeline/bypass/gun-skips prove the AA floor and cap.
+pub(crate) static REGION_REJECT: AtomicI64 = AtomicI64::new(0);
+pub(crate) static REGION_ABANDON: AtomicI64 = AtomicI64::new(0);
+pub(crate) static REGION_MIN_D2: AtomicI64 = AtomicI64::new(0);
+pub(crate) static DEF_CAP: AtomicI64 = AtomicI64::new(0);
+pub(crate) static DEF_CAP_SKIPS: AtomicI64 = AtomicI64::new(0);
+pub(crate) static DEF_FRONTIER_ANCHOR: AtomicI64 = AtomicI64::new(0);
+pub(crate) static LAST_THREAT_FRAME: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static AA_FLOOR: AtomicI64 = AtomicI64::new(0);
+pub(crate) static AA_PIPELINE: AtomicI64 = AtomicI64::new(0);
+pub(crate) static AA_STANDING_PREV: AtomicI64 = AtomicI64::new(0);
+pub(crate) static AA_PIPELINE_SINCE: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static AA_FLOOR_BYPASS: AtomicI64 = AtomicI64::new(0);
+pub(crate) static AA_GUN_SKIPS: AtomicI64 = AtomicI64::new(0);
+/// Diagnostic overlay marker publishes (IronMarshalDiag).
+pub(crate) static DIAG_PUB: AtomicI64 = AtomicI64::new(0);
 pub(crate) static DEST_UNVALIDATED: AtomicI64 = AtomicI64::new(0);
 
 pub(crate) fn me() -> House {
@@ -490,6 +519,11 @@ pub(crate) const SIDES: [Side; 3] = [
         scout: "ADOG",
     },
     Side {
+        // Yuri: YTNK is the Gatling Tank (AA-capable main
+        // vehicle; LTNK Lasher as main + YTNK as AA ablated
+        // harmful, Yuri Brutal alive -> defeated 39798). YGAT
+        // does not resolve in this ruleset; the gatling main
+        // mass is Yuri's AA arm.
         mcv: "PCV",
         yard: "YACNST",
         power: "YAPOWR",

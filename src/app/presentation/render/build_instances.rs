@@ -1387,7 +1387,7 @@ pub(super) fn build_debug_instances(
     sw: f32,
     sh: f32,
 ) -> DebugInstances {
-    let foot_path = if overlays.shows(DebugOverlay::FootPath) {
+    let mut foot_path = if overlays.shows(DebugOverlay::FootPath) {
         debug_overlays::build_foot_path_overlay_instances(match_state, bit_font, sw, sh)
     } else {
         debug_overlays::FootPathInstances {
@@ -1396,6 +1396,20 @@ pub(super) fn build_debug_instances(
             text: Vec::new(),
         }
     };
+    // IronMarshal diagnostic markers share the foot-path
+    // channels (same three bound textures); default off.
+    if overlays.shows(DebugOverlay::IronMarshalDiag) {
+        let diag = debug_overlays::build_ironmarshal_diag_instances(
+            overlays,
+            match_state,
+            bit_font,
+            sw,
+            sh,
+        );
+        foot_path.stroke.extend(diag.stroke);
+        foot_path.nodes.extend(diag.nodes);
+        foot_path.text.extend(diag.text);
+    }
     DebugInstances {
         pathgrid: if overlays.shows(DebugOverlay::TerrainCosts) {
             debug_overlays::build_terrain_cost_overlay_instances(overlays, match_state, sw, sh)

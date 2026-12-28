@@ -49,8 +49,8 @@ pub use control_groups::{
 pub use dev_tools::report_black_cell_causes;
 #[cfg(feature = "dev-overlays")]
 pub use dev_tools::{
-    cycle_terrain_cost_speed_type, request_debug_frame_step_if_paused, toggle_debug_overlay,
-    toggle_debug_pause_flags,
+    cycle_ironmarshal_diag_seat, cycle_terrain_cost_speed_type, request_debug_frame_step_if_paused,
+    toggle_debug_overlay, toggle_debug_pause_flags,
 };
 pub use selection::{
     KeyModifiers, SelectionCtx, apply_selection_action_line_policy, apply_selection_mutation,

@@ -670,7 +670,8 @@ impl Host<'_, '_> {
                     "ControlDomains"
                     | "InstantProduction"
                     | "IgnorePrerequisites"
-                    | "IronMarshalAllyIntent",
+                    | "IronMarshalAllyIntent"
+                    | "IronMarshalDiag",
                 ) => self.is_seat_house(reference),
                 (Some(Ref::Object(id)), "Mission") => self.owns_object(id),
                 (Some(Ref::Object(_)), "Enabled") => !self.others_trigger(reference),
@@ -706,6 +707,23 @@ impl Host<'_, '_> {
                         Some(entry) => *entry = (index, value, now),
                         None => runtime.ally_intents.push((index, value, now)),
                     }
+                    return Ok(Status::Ok);
+                }
+                "IronMarshalDiag" => {
+                    // Packed marker: kind * 1_000_000 + x * 1000 + y,
+                    // kind 1..=8, x/y map cells (kind 8: mode/army);
+                    // 0 clears every kind for the house. Anything
+                    // else is refused, never stored.
+                    let kind = value / 1_000_000;
+                    let x = (value / 1000) % 1000;
+                    let y = value % 1000;
+                    if value != 0 && !(1..=8).contains(&kind) || x > 511 || y > 511 {
+                        return Ok(Status::Refused);
+                    }
+                    let now = self.sim.session().binary_frame();
+                    self.sim
+                        .ext_modules_mut()
+                        .set_ironmarshal_diag(index, kind, value, now);
                     return Ok(Status::Ok);
                 }
                 "IgnorePrerequisites" | "InstantProduction" => {
@@ -1651,6 +1669,7 @@ const READABLE: &[&str] = &[
     "IronMarshalContested",
     "IronMarshalBottleneckWait",
     "IronMarshalAllyIntent",
+    "IronMarshalDiag",
     "TechLevel",
     "Country",
     "ControlDomains",
@@ -2007,6 +2026,32 @@ impl Reader<'_> {
                     })
                     .filter(|(_, _, frame)| now.saturating_sub(*frame) <= 900)
                     .map_or(0, |(_, packed, _)| *packed)
+            }
+            // Diagnostic markers: same ally gate as intent; a
+            // wasm reader gets its own/allied house's freshest
+            // marker, everyone else (and client reads) get 0.
+            // The local overlay reads the store directly, not
+            // through this property.
+            "IronMarshalDiag" => {
+                let Some(viewer) = self.viewer_house else {
+                    return (0, Status::Ok);
+                };
+                let Some(viewer_id) = self.houses.order().get(viewer).copied() else {
+                    return (0, Status::Ok);
+                };
+                if viewer != index
+                    && !(self.alliances.is_allied(self.interner, viewer_id, id)
+                        && self.alliances.is_allied(self.interner, id, viewer_id))
+                {
+                    return (0, Status::Ok);
+                }
+                let now = self.session.binary_frame();
+                self.ext_modules
+                    .ironmarshal_diag_markers(now)
+                    .iter()
+                    .filter(|(house, _, _, _)| *house == index)
+                    .max_by_key(|(_, _, _, frame)| *frame)
+                    .map_or(0, |(_, _, packed, _)| *packed)
             }
             "Index" => index as i64,
             "Money" => i64::from(house.economy().available_money()),
