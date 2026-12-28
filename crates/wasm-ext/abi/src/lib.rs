@@ -300,6 +300,10 @@ pub const PROPERTIES: &[&str] = &[
     // IronMarshal: read-only bottleneck state for seat bots (house).
     "IronMarshalContested",
     "IronMarshalBottleneckWait",
+    // IronMarshal: ally intent sharing between seat bots (house).
+    // A bot writes its own house's packed intent; only allied
+    // houses (and itself) read a non-zero value back.
+    "IronMarshalAllyIntent",
 ];
 
 /// `Domain` (appendix 8.3, enum 25): the bits of a house's `ControlDomains`.

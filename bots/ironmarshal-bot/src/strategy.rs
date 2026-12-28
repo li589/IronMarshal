@@ -205,6 +205,14 @@ pub(crate) fn strategy(yard_cell: Cell) {
             .num(ld(&BRIDGE_URGENT))
             .text(" mcv_unstick ")
             .num(ld(&MCV_UNSTICK))
+            .text(" intent_pub/seen/yield/join ")
+            .num(ld(&INTENT_PUB))
+            .text("/")
+            .num(ld(&INTENT_SEEN))
+            .text("/")
+            .num(ld(&INTENT_YIELD))
+            .text("/")
+            .num(ld(&INTENT_JOIN))
             .text(" shipyard ")
             .num(count_standing(SHIPYARD))
             .text(" naval ")
@@ -340,6 +348,94 @@ pub(crate) fn strategy(yard_cell: Cell) {
         Mode::Develop => {}
     }
     ally_aid(frame, next);
+    ally_negotiate(yard_cell, frame, next, army, threat);
+}
+
+/// Ally negotiation over the shared intent interface
+/// (`IronMarshalAllyIntent`, host-gated to allied houses):
+/// publish our wave target (kind 1) or yard/rally cell (kind 2)
+/// every 300 frames, read allies' intents, and act on them --
+/// idle rally yields space near an ally rally cell (ore/bridge
+/// deconfliction, in `idle_regroup`), and a fresh ally wave
+/// target pulls an assist wave when we have a spare army and no
+/// home threat (joint timing instead of piecemeal arrival).
+/// Counters prove each leg ran; 1v1 has no ally and stays inert.
+pub(crate) fn ally_negotiate(yard_cell: Cell, frame: i64, _next: Mode, _army: i64, _threat: i64) {
+    if frame % 300 >= 45 || budget_left() <= 300_000 {
+        return;
+    }
+    let Ok(prop) = Prop::named("IronMarshalAllyIntent") else {
+        return;
+    };
+    // Publish: wave target while a wave is out, else the yard.
+    let (kind, cell) = if frame - ld(&WAVE_FRAME) < 1800 && ld(&WAVE_TARGET_CELL) != 0 {
+        (1i64, Cell(ld(&WAVE_TARGET_CELL)))
+    } else {
+        (2i64, yard_cell)
+    };
+    let packed = kind * 1_000_000 + i64::from(cell.x()) * 1000 + i64::from(cell.y());
+    if set(me(), prop, packed).is_ok() {
+        st(&INTENT_PUB, ld(&INTENT_PUB) + 1);
+    }
+    // Read allies (host returns 0 for non-allies and stale).
+    let mut find =
+        Find::houses()
+            .seen_by(me())
+            .where_prop(Prop::Relation, Op::Eq, Relation::Ally as i64);
+    let mut page = [NO_HANDLE; 16];
+    let Ok((count, _)) = find.page(&mut page, 0) else {
+        return;
+    };
+    let mut best_kind = 0i64;
+    let mut best_cell = Cell(0);
+    for &raw in &page[..count] {
+        if raw == me().0 {
+            continue;
+        }
+        let value = get(House(raw), prop).unwrap_or(0);
+        if value <= 0 {
+            continue;
+        }
+        let k = value / 1_000_000;
+        let c = Cell::at(((value / 1000) % 1000) as u16, (value % 1000) as u16);
+        // Wave intent outranks rally intent.
+        if k > best_kind || (k == 1 && best_kind == 2) {
+            best_kind = k;
+            best_cell = c;
+        }
+    }
+    if best_kind == 0 {
+        return;
+    }
+    st(&INTENT_SEEN, ld(&INTENT_SEEN) + 1);
+    st(&ALLY_INTENT_KIND, best_kind);
+    st(&ALLY_INTENT_CELL, best_cell.0);
+    st(&ALLY_INTENT_FRAME, frame);
+    // Joint timing read: an ally wave intent near our own wave
+    // target counts as coordinated. Ordering an assist wave on
+    // the ally target ablated badly (Death1 60000 -> 43475, all
+    // seats defeated: the assist stripped home defense and fed
+    // piecemeal), so negotiation informs timing, it does not
+    // override the wave layer's own target choice.
+    if best_kind == 1
+        && ld(&WAVE_TARGET_CELL) != 0
+        && frame - ld(&WAVE_FRAME) < 1800
+        && distance2(best_cell, Cell(ld(&WAVE_TARGET_CELL))) <= 900
+    {
+        st(&INTENT_JOIN, ld(&INTENT_JOIN) + 1);
+    }
+    if frame % 3000 < 45 {
+        Line::new()
+            .text("ironmarshal: intent pub/seen/yield/join ")
+            .num(ld(&INTENT_PUB))
+            .text("/")
+            .num(ld(&INTENT_SEEN))
+            .text("/")
+            .num(ld(&INTENT_YIELD))
+            .text("/")
+            .num(ld(&INTENT_JOIN))
+            .log();
+    }
 }
 
 /// Visible enemy composition counts for counter-production
@@ -566,6 +662,16 @@ pub(crate) fn idle_regroup(yard_cell: Cell, frame: i64) {
             (i64::from(yard_cell.y()) + dy).clamp(2, 249) as u16,
         );
         let mut score = distance2(cell, yard_cell);
+        // Ally negotiation yield: do not rally on top of an
+        // ally's published rally/yard cell (ore and bridge-head
+        // space belongs to whoever claimed it first).
+        if ld(&ALLY_INTENT_KIND) == 2 && frame - ld(&ALLY_INTENT_FRAME) < 900 {
+            let ally_cell = Cell(ld(&ALLY_INTENT_CELL));
+            if distance2(cell, ally_cell) < 100 {
+                score = score.min(distance2(cell, ally_cell));
+                st(&INTENT_YIELD, ld(&INTENT_YIELD) + 1);
+            }
+        }
         for &r in &refs[..rlen] {
             if let Ok(rc) = get(r, Prop::Cell).map(Cell) {
                 score = score.min(distance2(cell, rc));

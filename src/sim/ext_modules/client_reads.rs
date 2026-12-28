@@ -441,6 +441,7 @@ impl ClientView<'_> {
             overlay_registry: Some(rules.overlay_registry()),
             gate: None,
             bridge_lock: self.runtime.simulation.bridge_lock_state(),
+            viewer_house: None,
         }
     }
 
@@ -744,14 +745,13 @@ fn object_read(
     }
     let reader = view.reader();
     if name == "NearbyEnemyCount" {
-        let count =
-            reader.nearby_enemy_count(entity, |other, other_status| {
-                match sight(view, other, other_status) {
-                    Sight::Unseen => None,
-                    Sight::AsItself => Some(other.owner()),
-                    Sight::Disguised { house, .. } => view.sim().houses().order().get(house).copied(),
-                }
-            });
+        let count = reader.nearby_enemy_count(entity, |other, other_status| {
+            match sight(view, other, other_status) {
+                Sight::Unseen => None,
+                Sight::AsItself => Some(other.owner()),
+                Sight::Disguised { house, .. } => view.sim().houses().order().get(house).copied(),
+            }
+        });
         return Ok((count, Status::Ok));
     }
     let Sight::Disguised { worn, house } = seen else {

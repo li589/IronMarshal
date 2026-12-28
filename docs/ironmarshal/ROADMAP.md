@@ -457,3 +457,13 @@ Release packaging should cover all of them:
 
 - 2026-12-28 congestion-negotiation: bridge hut-priority repair + urgent dispatch + MCV unstick kept; wave staging / ore-clear churn / rally avoid-scoring / support-back ablated out. Left: ally negotiation protocol (no shared-state surface), one-base-per-area, defense safety scaling, AA troop floor, navy usage, GI deploy probe, rally bridge/ore avoidance.
 
+
+- 2026-12-28 ally-negotiation: append-only host intent
+  property `IronMarshalAllyIntent` (ally-only read, 900f
+  expiry, not saved/hashed) + bot publish/read, rally yield
+  scoring, joint-wave counter. Assist-wave ordering ablated
+  harmful and removed. Death1 60000 two seats alive vs limbo
+  baseline, Death7/1v1/amazon baseline-identical. Left:
+  yield trigger proof in playtest, chokepoint kind3 use,
+  one-base-per-area, defense safety scaling, AA troop floor,
+  navy usage, GI deploy probe.
