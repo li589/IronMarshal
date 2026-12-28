@@ -429,3 +429,14 @@ Release packaging should cover all of them:
   vera20k.exe 994e2d88. Next: Logan merge decision + playtest
   (stage6 patrol, fingerprint v3 LAN/save), 4v4 Brutal win and
   Soviet/Allied 1v1 Brutal survival remain open (BENCH stage7).
+
+- Soviet/Allied 1v1 Brutal (2026-12-28): Soviet alive 40000 via
+  earlier Soviet engineer gate; Allied still defeated 26905
+  (base wiped with credits unspent, crisis read 0 -- needs
+  defense/crisis sensing work, not parameter tuning; 18 ablations
+  recorded in BENCH). Playtest queue: ore-field/refinery blocking
+  by own+ally units (rally anti-refinery ablated harmful, needs
+  ally negotiation/yield micro), bridge repair on-map engineer,
+  scout reissue/dog priority, shipyard open-water stricter gate,
+  crate radius, neutral capture army gate, base pack-up frequency,
+  bot-to-bot congestion negotiation (yield/divert/bridge).

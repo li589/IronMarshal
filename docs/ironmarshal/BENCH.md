@@ -2402,3 +2402,38 @@ identical in bots target, repo `Bots/`, and fast `Bots/`;
 Smoke amazon seed1 normal,normal 3000 ticks: ticks=3000,
 bot buildings 4 spent 4806, audit zero, stopped=no,
 ops_max 149255. Playtest shortcut points at fast `vera20k.exe`.
+
+## Soviet/Allied 1v1 Brutal survival (2026-12-28, feature/soviet-allied-survival)
+
+Baseline reproduced: Soviet defeated 35920 (refineries 0 by 12016,
+vehicle queue 13, money pinned 1, sell breaker ate radar/barracks/
+power), Allied defeated 26905 (base wiped 15016-17058, credits
+10143 unspent, crisis enemy_power read 0), Yuri alive 40000,
+Death1 4v4 last 53815.
+
+Ablations (all reverted): no-refinery train pause Soviet 24181;
+reserve 45 identical; attack threshold 28 Soviet 21240; AA cap /
+main-core gate identical; infantry cap 6 Soviet 17904 / Allied
+18972; Allied depot/refinery earlier identical; Soviet refinery3
+earlier 24622; crisis ratio 1.0 identical (never triggered);
+queue cap 3 Soviet 29614 / Allied 24342; harvester priority
+Soviet 15622 / Allied 18790; building ToggleRepair Soviet 24181
+(Allied identical, money gate); sell-breaker off Soviet 27781;
+threat units 2 Soviet 22292 / Allied 20177; Allied support gate
+identical; Allied defense4 18290; Allied lab earlier 22897.
+Playtest package (scout reissue, crate radius 30, neutral army
+16/frame 36000, bridge on-map engineer, shipyard water 40/16,
+rally anti-refinery) made Soviet alive but Death1 36207 and
+Yuri 32748 -- reverted; rally anti-refinery alone Allied
+26905 -> 20154-20935, reverted and recorded as scheduling.
+
+Kept (one line): Soviet engineer queue gate money 3000 / army 14
+(other sides keep 6000/18; all-sides early killed Allied 14934).
+Acceptance wasm 315e6793: 1v1 Brutal amazon seed1 Soviet alive
+40000 buildings18 spent65750, Allied defeated 26905 (unchanged,
+target missed), Yuri alive 40000 buildings5 spent62738;
+4v4 Death seed1 ticks 60000 (seats 3/4 defeated 35845/34046,
+seat1 limbo buildings0/objects0 not defeated -- not a win),
+seed7 all defeated 38270 (baseline 33404); amazon normal seeds
+1/7/13 alive buildings25/27/24 spent76770/83073/72070.
+Audit zero, stopped=no, ops_max <=387387.

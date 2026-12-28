@@ -310,3 +310,16 @@ needs placement-only or late-game-gated variant); true water
 connectivity for shipyard/naval exit; intel memory/inference layer
 (enemy economy/army estimate with decay, unseen-start inference).
 Kept as-is per Logan: unit composition and aircraft vs refinery.
+
+Playtest 2026-12-28 queue (counters exist: OPEN_SCOUT_ORDERS/
+REACHED, OPEN_CRATE_DISPATCH/TAKEN, OPEN_CAPTURE_DISPATCH/
+CAPTURED, BRIDGE_REPAIRS, idle regroup moved): own/ally units
+blocking ore fields and refinery aprons (internal safe-zone
+guard too dense), long-unrepaired bridges while army wants to
+attack, scout dog barely moving / early units idle, shipyard in
+meaningless water, base packing up too readily, crates and oil
+derricks not taken proactively. Congestion needs micro and
+bot-to-bot negotiation (yield, divert, bridge-deck negotiation)
+-- scheduling item, not yet implemented. Ablated this round:
+rally anti-refinery spread hurt Allied 1v1; opening/bridge/
+shipyard package hurt 4v4 Death1 (53815 -> 36207) and Yuri.

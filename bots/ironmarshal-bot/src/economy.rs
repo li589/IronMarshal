@@ -1684,7 +1684,7 @@ pub(crate) fn train() {
         if tier().playbook
             && !ty(ENGINEER).is_none()
             && count_standing(ENGINEER) == 0
-            && (money >= 6000 && army >= 18 || eng_early)
+            && ((ld(&SIDE) == 0 && money >= 3000 && army >= 14) || (ld(&SIDE) != 0 && money >= 6000 && army >= 18) || eng_early)
             && i64::from(frame()) - ld(&ENGINEER_QUEUED_FRAME) >= 4500
         {
             if eng_early && money < 6000 {
