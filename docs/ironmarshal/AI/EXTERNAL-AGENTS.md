@@ -78,7 +78,7 @@ D. 计数器缺口：哪些机制没有触发/成功/退出计数，导致"改�
 
 搜索约束：沙箱 grep 全仓约 30 秒超时。只在 bots/ironmarshal-bot/src/ 与
 docs/ironmarshal/ 内搜索，单次搜索设超时，禁止全仓 grep / 无范围 find。
-增量落盘：审查边做边写 docs/ironmarshal/CRITIC-REVIEW-<日期>.md，
+增量落盘：审查边做边写 docs/ironmarshal/AI/CRITIC-REVIEW-<日期>.md，
 每节完成即落盘；最终报告引用该文件。
 验收：每条发现必须有文件:行号+证据；无证据的猜测单独标注"未验证"。
 
