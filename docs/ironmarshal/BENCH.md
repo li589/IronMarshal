@@ -2860,3 +2860,42 @@ in-game overlay visual check by playtest.
   factory survival window is the binding constraint; forced
   pack proves redeploy works but the third site cannot hold),
   Prism/Mirage, 4v4 brutal win.
+
+
+## Third-site hold (2026-12-28, feature/third-site)
+
+Diagnosis (amazon seed1 Allied vs Brutal, baseline limbo b0
+spent62389): forced third pack redeploys at 79,28, functional
+base at 30000 (army16, money2990, war0), enemy peak 21 cells
+away, yard dead by 30796, defeated 33400. Destination widening
+(80 cells / peak 60 / anti-edge) emptied the scan and fell back
+to edge dest 2,73, defeated 32591, reverted. Defense-first
+rebuild list alone identical 33400. Earlier pack (army<=24,
+26325) defeated 32961. Cap4 forced pack 34522, cap4 crisis-only
+fourth pack dest 105,67 (old site) 33184; fourth dest peak>=60
+dest 25,30 defeated 35735; cap5 34456; sell old buildings at
+pack 32415; wave hold after third arrival identical (wave never
+fired). Forced pack converts limbo to defeat in every variant,
+so FORCED_PACK stays off.
+
+Kept (Allied, no ally seen = solo seat only; team seats keep
+baseline behaviour after 4v4 Death1 regressed 58373 -> 41171
+unscoped): relocation cap 4, anti-pingpong destination penalty
+from the third relocation, fourth destination peak>=60,
+defense-first rebuild list (power2/defense2/AA2), wave hold
+12000f after third-or-later arrival. Natural third (27916,
+dest 79,28) and fourth (29776, dest 18,53) relocations fire;
+Allied alive 40000 limbo b0 spent62564 -- functional survival
+still NOT achieved, recorded honestly.
+
+Acceptance (wasm 5b752f06, audit all zero, stopped=no):
+1v1 Brutal Soviet alive b23 spent68850 baseline-identical,
+Allied alive 40000 limbo b0 spent62564 (baseline limbo
+62389), Yuri alive b6 spent76694 baseline-identical; amazon
+normal b24/29/24 spent76770/85542/72070 baseline-identical;
+4v4 Death seed1 all defeated 50740 (baseline 58373), seed7
+36974 (baseline 42030) -- regression recorded, mechanism is
+ally-seen gated off in team seats, wasm ops/layout chaos;
+ops_max <=443066. flat120 default-off 84/4/112 final_hash
+cd280674714a981d ironmarshal_sim=0.
+Left: Allied functional survival, Prism/Mirage, 4v4 win.

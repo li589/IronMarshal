@@ -390,7 +390,16 @@ pub(crate) fn strategy(yard_cell: Cell) {
             } else {
                 decision::wave_ready_with_air(main_vehicles, army, count_standing(AIRCRAFT))
             };
+            // Third-site hold: after the third relocation the
+            // wave left the naked site at 30841 (army26) and the
+            // yard died undefended. No wave for 12000f after a
+            // third-or-later arrival; the army is the defense.
+            let third_hold = ld(&SIDE) == 1
+                && ld(&ALLY_SEEN_MAX) == 0
+                && ld(&RELOCATIONS) >= 3
+                && frame - ld(&RELOCATE_ARRIVED_FRAME) < 12000;
             if tier().should_attack(next, army, since_wave, threshold)
+                && !third_hold
                 && wave_ready
                 && count_standing(REFINERY) > 0
                 && count_standing(WAR_FACTORY) > 0

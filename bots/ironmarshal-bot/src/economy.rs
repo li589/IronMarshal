@@ -149,56 +149,57 @@ pub(crate) fn build(yard_cell: Cell) {
         // Allied rebuild now restores power -> refinery -> radar
         // -> lab before the second refinery / war factory.
         let allied = ld(&SIDE) == 1;
-        let rebuild: [(usize, i64); 9] = if allied && ld(&RELOCATIONS) >= 3 {
-            // MCV-completion: after the forced third pack the new
-            // site rebuilt refineries while barracks/war factory
-            // never stood and the yard died again ~30316 with
-            // 7050 credits idle. Production first, economy second.
-            [
-                (POWER, 1),
-                (BARRACKS, 1),
-                (WAR_FACTORY, 1),
-                (REFINERY, 2),
-                (AA_DEFENSE, if air_threat { 2 } else { 0 }),
-                (RADAR, 1),
-                (LAB, 1),
-                (DEPOT, 1),
-                (WAR_FACTORY, 2),
-            ]
-        } else if LAB_FIRST_ON && allied {
-            [
-                (POWER, 1),
-                (REFINERY, 1),
-                (AA_DEFENSE, if air_threat { 2 } else { 0 }),
-                (BARRACKS, 1),
-                (RADAR, 1),
-                (LAB, 1),
-                (DEPOT, 0),
-                (WAR_FACTORY, 2),
-                (REFINERY, 2),
-            ]
-        } else {
-            [
-                (POWER, 1),
-                (REFINERY, 2),
-                (AA_DEFENSE, if air_threat { 2 } else { 0 }),
-                (BARRACKS, 1),
-                (RADAR, if allied { 1 } else { 0 }),
-                (LAB, if allied { 1 } else { 0 }),
-                // Rules round: depot AFTER lab in rebuild (depot
-                // before lab ablated Allied defeated 33399 twice).
-                (DEPOT, if allied && REBUILD_DEPOT_ON { 1 } else { 0 }),
-                // Zombie round: depot never stood in the Allied
-                // brutal cell (build order puts it after the lab,
-                // crisis rebuild never listed it), so when the
-                // yard died no replacement MCV could ever queue
-                // (MCV prerequisite war+depot) and zombie recovery
-                // had no route back. Rebuild restores depot after
-                // the lab, before the second war factory.
-                (WAR_FACTORY, 2),
-                (REFINERY, 2),
-            ]
-        };
+        let rebuild: [(usize, i64); 9] =
+            if allied && ld(&ALLY_SEEN_MAX) == 0 && ld(&RELOCATIONS) >= 3 {
+                // MCV-completion: after the forced third pack the new
+                // site rebuilt refineries while barracks/war factory
+                // never stood and the yard died again ~30316 with
+                // 7050 credits idle. Production first, economy second.
+                [
+                    (POWER, 2),
+                    (BARRACKS, 1),
+                    (DEFENSE, 2),
+                    (WAR_FACTORY, 1),
+                    (REFINERY, 2),
+                    (AA_DEFENSE, 2),
+                    (RADAR, 1),
+                    (LAB, 1),
+                    (DEPOT, 1),
+                ]
+            } else if LAB_FIRST_ON && allied {
+                [
+                    (POWER, 1),
+                    (REFINERY, 1),
+                    (AA_DEFENSE, if air_threat { 2 } else { 0 }),
+                    (BARRACKS, 1),
+                    (RADAR, 1),
+                    (LAB, 1),
+                    (DEPOT, 0),
+                    (WAR_FACTORY, 2),
+                    (REFINERY, 2),
+                ]
+            } else {
+                [
+                    (POWER, 1),
+                    (REFINERY, 2),
+                    (AA_DEFENSE, if air_threat { 2 } else { 0 }),
+                    (BARRACKS, 1),
+                    (RADAR, if allied { 1 } else { 0 }),
+                    (LAB, if allied { 1 } else { 0 }),
+                    // Rules round: depot AFTER lab in rebuild (depot
+                    // before lab ablated Allied defeated 33399 twice).
+                    (DEPOT, if allied && REBUILD_DEPOT_ON { 1 } else { 0 }),
+                    // Zombie round: depot never stood in the Allied
+                    // brutal cell (build order puts it after the lab,
+                    // crisis rebuild never listed it), so when the
+                    // yard died no replacement MCV could ever queue
+                    // (MCV prerequisite war+depot) and zombie recovery
+                    // had no route back. Rebuild restores depot after
+                    // the lab, before the second war factory.
+                    (WAR_FACTORY, 2),
+                    (REFINERY, 2),
+                ]
+            };
         // Rules round depot insurance inside rebuild: once the lab
         // stands near the yard, queue depot next even if earlier
         // rebuild entries (refinery2/barracks) are still unsatisfied
