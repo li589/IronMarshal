@@ -184,6 +184,12 @@ pub(crate) static BRIDGE_BLOWS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static BRIDGE_BLOW_FRAME: AtomicI64 = AtomicI64::new(-100000);
 pub(crate) static BRIDGE_REPAIRS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static BRIDGE_REPAIR_FRAME: AtomicI64 = AtomicI64::new(-100000);
+/// Congestion-negotiation counters (2026-12-28 playtest package).
+pub(crate) static BRIDGE_HUT_SKIPS: AtomicI64 = AtomicI64::new(0);
+pub(crate) static BRIDGE_URGENT: AtomicI64 = AtomicI64::new(0);
+pub(crate) static MCV_UNSTICK: AtomicI64 = AtomicI64::new(0);
+pub(crate) static MCV_STUCK_CELL: AtomicI64 = AtomicI64::new(0);
+pub(crate) static MCV_STUCK_SINCE: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ALLY_EVALS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ALLY_AIDS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ALLY_AID_FRAME: AtomicI64 = AtomicI64::new(-100000);
