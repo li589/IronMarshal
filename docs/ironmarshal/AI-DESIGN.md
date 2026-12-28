@@ -282,3 +282,31 @@ validation, steal rush timing. Numbers in BENCH
 - 打仗成波次、不添油：兵线很长、单兵作战弊端大。波次出发前 idle 集结到 rally，reserve 均匀抽取留家（车辆也要留），盟友援军集结到最小规模（>=6）再上，骚扰/双路是成建制分队不是添油。
 - 防守是体系不是塔数：电力余量要扛得住掉一两个电厂（margin cap 300、电厂分散放置），家里留坦克，援军集结再上，分基地有防，打进来 idle 单位立即索敌回防。
 - 造兵目的遏制敌方抢地盘；分基地占位置是对的，但占了要守得住、用得上。
+
+## Playtest issues 2026-12-28 (Logan) -- status
+
+Fixed this round: shipyard in bridge pocket (open-water proxy, true
+water-connectivity flood fill still TODO), bridge repair too timid,
+MCV deploy delay, harvester mining at enemy base (intel-memory ore
+penalty), nearby idle units not engaging (300-frame engage cadence),
+scout fog exploration stopping early (18000 frames, 6 legs, 2
+scouts; decisions still need fuller intel memory/inference -- only
+enemy peak/intel cell + decay exist today), disadvantage loop
+no-refinery money stall (sell non-essentials), no tanks home
+(reserve composition), expansion yard naked (anchor power/defense),
+ops stop in micro (budget gate).
+
+Recorded, scheduled, not fixed: early-attacked seat collapses and
+never recovers (situation assessment: when to pack MCV vs hold vs
+sell-and-rebuild needs a recovery utility, not just crisis gates);
+offense too rare and army use poor (wave timing/target utility does
+not judge the enemy attacking army strength, waves dive into the
+base interior and get surrounded -- needs local force ratio at
+target + retreat/rally discipline); ally aid still piecemeal
+(staging rally and proximity selection both ablated worse, needs
+speed-grouped dispatch); power margin/dispersion ablated worse in
+4v4 (towers going dark after plant loss remains a playtest risk,
+needs placement-only or late-game-gated variant); true water
+connectivity for shipyard/naval exit; intel memory/inference layer
+(enemy economy/army estimate with decay, unseen-start inference).
+Kept as-is per Logan: unit composition and aircraft vs refinery.

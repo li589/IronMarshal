@@ -389,6 +389,15 @@ pub struct CongestionField {
     /// order (flat120, 100 a side) batches cleanly. 0 is no
     /// cap (M4c behaviour).
     interface_hold_density: u8,
+    /// Stage 6 player-order exemption: this per-house view
+    /// belongs to an active human player's house, whose
+    /// explicit move/patrol orders are never batch-held
+    /// (player intent outranks traffic batching, the same
+    /// semantics as convoy owner-order cancellation). The
+    /// global field and computer/passive houses' views keep
+    /// the hold, so AI columns still batch and the bench
+    /// matrix (passive harness houses) is unchanged.
+    interface_hold_exempt: bool,
     /// IronMarshal M4e faction awareness: this snapshot is one
     /// house's view -- density/flow stamped from allied units
     /// only, and `contact` stamped (radius 6) from enemy units.
@@ -431,6 +440,7 @@ impl CongestionField {
             interface_hold_trip: 0,
             interface_hold_move_only: false,
             interface_hold_density: 0,
+            interface_hold_exempt: false,
             faction: false,
             contact: vec![0; cells],
             adaptive: false,
@@ -556,6 +566,14 @@ impl CongestionField {
         self.interface_hold_density = density;
     }
 
+    pub fn set_interface_hold_exempt(&mut self, exempt: bool) {
+        self.interface_hold_exempt = exempt;
+    }
+
+    pub fn interface_hold_exempt(&self) -> bool {
+        self.interface_hold_exempt
+    }
+
     pub fn set_adaptive(&mut self, adaptive: bool) {
         self.adaptive = adaptive;
     }
@@ -643,7 +661,11 @@ impl CongestionField {
     /// movement ladders consult this and simply wait out the
     /// phase, like bridge-lock waiters.
     pub fn interface_hold_waiting(&self, cell: (u16, u16), dest: (u16, u16)) -> bool {
-        if !self.adaptive || !self.interface_on || !self.interface_hold {
+        if !self.adaptive
+            || !self.interface_on
+            || !self.interface_hold
+            || self.interface_hold_exempt
+        {
             return false;
         }
         if self.hold_scale_permille() == 0 {
@@ -701,7 +723,7 @@ impl CongestionField {
         to: (u16, u16),
         dest: (u16, u16),
     ) -> bool {
-        if !self.interface_on || !self.interface_hold {
+        if !self.interface_on || !self.interface_hold || self.interface_hold_exempt {
             return false;
         }
         let step = (
@@ -1204,6 +1226,7 @@ impl CongestionState {
         height: u16,
         units: impl Iterator<Item = ((u16, u16), Option<(i8, i8)>, u32)>,
         allied: &dyn Fn(u32, u32) -> bool,
+        hold_exempt: &dyn Fn(u32) -> bool,
     ) {
         let units: Vec<((u16, u16), Option<(i8, i8)>, u32)> = units.collect();
         let make_field = |state: &Self| {
@@ -1256,6 +1279,7 @@ impl CongestionState {
             houses.dedup();
             for house in houses {
                 let mut view = make_field(self);
+                view.set_interface_hold_exempt(hold_exempt(house));
                 view.unit_count = units.len() as u32;
                 for &(cell, heading, other) in &units {
                     if allied(house, other) {
@@ -1405,15 +1429,16 @@ impl IronMarshalConfig {
     }
 
     /// Canonical serialization: fixed field order, integer values,
-    /// `ironmarshal-sim-v2` version prefix (v2: convoy owner-order
-    /// cancellation, 2026-12-26). A semantics change to any
-    /// mechanism bumps the version, never reuses it.
+    /// `ironmarshal-sim-v3` version prefix (v2: convoy owner-order
+    /// cancellation, 2026-12-26; v3: active human player's house
+    /// exempt from the interface batch hold, 2026-12-28).
+    /// A semantics change to any mechanism bumps the version, never reuses it.
     pub fn canonical(&self) -> String {
         fn opt<T: std::fmt::Display>(value: Option<T>) -> String {
             value.map_or_else(|| "-".to_owned(), |value| value.to_string())
         }
         format!(
-            "ironmarshal-sim-v2;alpha={};yield={};clear_beta={};period={};gate={};lane={};budget={};hold={};hold_trip={};hold_move_only={};hold_density={};offset={};pricing_faction={};pricing_adaptive={};t_max={};hold_fire={};setback={};clear={};meter={};disperse={};bridge_faction={};convoy={};priority={};bridge_adaptive={}",
+            "ironmarshal-sim-v3;alpha={};yield={};clear_beta={};period={};gate={};lane={};budget={};hold={};hold_trip={};hold_move_only={};hold_density={};offset={};pricing_faction={};pricing_adaptive={};t_max={};hold_fire={};setback={};clear={};meter={};disperse={};bridge_faction={};convoy={};priority={};bridge_adaptive={}",
             self.congestion_alpha_quarters,
             opt(self.yield_beta_quarters),
             opt(self.clear_beta_quarters),

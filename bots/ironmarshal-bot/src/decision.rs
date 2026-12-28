@@ -70,7 +70,10 @@ pub struct Tier {
     pub advanced_money_gate: i64,
     /// Surplus-money building conversion threshold.
     pub surplus_money: i64,
-    /// Production queue depth kept per factory.
+    /// Production queue depth kept per factory. Stage5 ablated
+    /// 3 and 4: amazon1 spent 78671->104200 / waves 1->3 at 3, but
+    /// Death1 49757->42431 (3) / 40271 (4) -- crisis seats need
+    /// the deep queue. Keep 5.
     pub queue_cap: i64,
     /// Air production gates (money / army).
     pub air_money: i64,
@@ -404,7 +407,16 @@ pub fn pick_vehicle(
         return VehiclePick::Support;
     }
     let support_div = if side == 1 { 4 } else { 6 };
-    if money >= 1200 && own_main >= 8 && own_support * support_div < own_main {
+    // Soviet V3 money gate removed (stage5 diagnosis): credits pin
+    // near zero once production runs, so money >= 1200 and main >= 8
+    // never aligned and support stayed 0 all match (amazon1/7,
+    // Death1 combined lines). Same lesson as air/naval gates: the
+    // ratio + main-core floor is the discipline, not a money pile.
+    let support_money = if side == 0 { 0 } else { 1200 };
+    // Main floor 8 also never held (veh peaked 7 on amazon): Soviet
+    // floor 6 so one V3 joins before the first wave core dies.
+    let support_main = if side == 0 { 6 } else { 8 };
+    if money >= support_money && own_main >= support_main && own_support * support_div < own_main {
         return VehiclePick::Support;
     }
     // Allied advanced (Prism) is fragile and dear: 1 per 3 main
@@ -413,8 +425,13 @@ pub fn pick_vehicle(
     // money pinned under 1100, veh2 0 all match after the lab) --
     // Allied gate is 700 so the lab actually changes the army.
     let adv_div = if side == 1 { 3 } else { 2 };
+    // Soviet Apoc same diagnosis (stage5): veh2 0 all match on
+    // amazon1/7 and Death1 -- money >= 2000 never aligns with a
+    // standing lab. Gate 0; lab + 1-per-2-main ratio is discipline.
     let adv_gate = if side == 1 {
         700
+    } else if side == 0 {
+        0
     } else {
         tier.advanced_money_gate
     };
@@ -718,6 +735,22 @@ pub fn wave_composition_ready(main_vehicles: i64, army: i64) -> bool {
 pub fn wave_ready_with_air(main_vehicles: i64, army: i64, wing: i64) -> bool {
     wave_composition_ready(main_vehicles, army)
         || (wing >= 2 && main_vehicles >= 10 && main_vehicles * 3 >= army - 6)
+}
+
+/// Wave local-odds verdict (stage4): compare the send force
+/// against visible enemy power + defense buildings near the
+/// target. 0 = go, 1 = retarget to the outer ore/intel cell,
+/// 2 = hold and keep gathering. A hoard-sized send (>= 36)
+/// always goes -- holding forever loses to the production cap.
+pub fn wave_local_verdict(own_power: i64, enemy_local: i64, send: i64) -> i64 {
+    // Ablated tighter bands: 1.1x go / retarget band Death1
+    // 49757 -> 47839 (held 1x). Only a near-2x local overmatch
+    // holds; the wave otherwise trades as before.
+    if enemy_local <= 0 || send >= 36 || enemy_local * 5 <= own_power * 9 {
+        0
+    } else {
+        2
+    }
 }
 
 // ---------------------------------------------------- Playbook (M5e-2)

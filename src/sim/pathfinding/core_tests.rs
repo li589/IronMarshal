@@ -607,7 +607,7 @@ fn ironmarshal_any_mechanism_or_parameter_changes_fingerprint() {
         let fingerprint = variant.fingerprint();
         assert_ne!(fingerprint, base);
         assert!(seen.insert(fingerprint), "fingerprints must differ");
-        assert!(variant.canonical().starts_with("ironmarshal-sim-v2;"));
+        assert!(variant.canonical().starts_with("ironmarshal-sim-v3;"));
     }
     // Same configuration, same fingerprint, every time.
     assert_eq!(variants[0].fingerprint(), variants[0].fingerprint());
@@ -641,6 +641,44 @@ fn ironmarshal_config_round_trips_through_states() {
     let restored = BridgeLockState::from_ironmarshal_config(&bridge).unwrap();
     assert_eq!(restored.ironmarshal_config(), bridge);
     assert!(BridgeLockState::from_ironmarshal_config(&IronMarshalConfig::default()).is_none());
+}
+
+#[test]
+fn player_house_view_is_exempt_from_interface_hold() {
+    // Stage 6: an active human player's per-house view never
+    // batch-holds explicit move/patrol orders (the stop-twist-
+    // resume patrol), while other houses keep the hold.
+    let mut field = CongestionField::new(120, 120, 0);
+    field.set_interface(false, 0);
+    field.set_interface_hold(true);
+    field.set_interface_hold_trip(48);
+    field.set_interface_hold_density(26);
+    field.set_faction(true);
+    field.set_adaptive(true);
+    field.unit_count = 300;
+    // Eastbound long trip in the yielding phase: held.
+    assert!(field.interface_hold_blocks((10, 10), (11, 10), (100, 10)));
+    assert!(field.interface_hold_waiting((10, 10), (100, 10)));
+    field.set_interface_hold_exempt(true);
+    assert!(!field.interface_hold_blocks((10, 10), (11, 10), (100, 10)));
+    assert!(!field.interface_hold_waiting((10, 10), (100, 10)));
+
+    // Rebuild marks only the exempt house's view; the global
+    // field (faction off / shared) never exempts.
+    let mut state = CongestionState::new(0);
+    state.set_interface_period(Some(900), 0);
+    state.set_interface_hold(true);
+    state.set_interface_hold_trip(48);
+    state.set_interface_hold_density(26);
+    state.set_faction(true);
+    state.set_adaptive(true);
+    let units = [((10, 10), Some((1, 0)), 1), ((20, 20), Some((1, 0)), 2)];
+    state.rebuild(0, 120, 120, units.into_iter(), &|a, b| a == b, &|house| {
+        house == 1
+    });
+    assert!(state.field_for(1).unwrap().interface_hold_exempt());
+    assert!(!state.field_for(2).unwrap().interface_hold_exempt());
+    assert!(!state.field().unwrap().interface_hold_exempt());
 }
 
 #[test]

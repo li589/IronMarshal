@@ -396,3 +396,36 @@ Release packaging should cover all of them:
 - [x] 中文调试日志（阵营/模式/钱/兵力/建造场/转移/展开重试/波次/威胁，每3000帧）。
 - [ ] 后期经济吞吐（credits 仍堆）、多兵种支援臂协调、4v4 赢冷酷。
 - [ ] trainer、诊断叠层、品牌美术、Linux/Android 验证、存档回放与 LAN 双开实测。
+
+- 2026-12-28 defense/playtest round (feature/defense-power):
+  reserve vehicles, expansion anchor, shipyard open-water, bridge
+  repair, harvester intel ore, idle engage, MCV deploy speed, scout
+  extension, no-refinery stall breaker, micro ops gate. Next:
+  recovery/situation utility, wave local-force judgment + interior
+  dive guard, ally aid speed grouping, power late-game variant,
+  water connectivity, intel memory/inference.
+
+- 2026-12-28 stage2+3 (feature/defense-power): naval chain
+  actually triggers (late shipyard gate, open-water placement,
+  fleet cap), crisis rebuild single-deep queue fixes the
+  disadvantage-loop production switching, no-escort no-pack,
+  deploy scatter deadline, intel ore-penalty decay. Bridge
+  repair any-neutral kept after hut/tech-only ablations;
+  rescout and stable-intel variants reverted. Death1 49757,
+  amazon1/7 and BayOPigs survive with shipyard+sorties (BENCH).
+
+- 2026-12-28 stage4+5 (feature/defense-power): wave local odds,
+  defend-light recall, Soviet V3/Apoc money gates removed;
+  Death1 53815, amazon1/7 survive 40000 (BENCH).
+- 2026-12-28 stage6 (feature/defense-power): active human house
+  exempt from interface hold (patrol stop-twist), fingerprint
+  v2 -> v3, default-off flat120 hash unchanged (BENCH).
+- 2026-12-28 stage7 final test (feature/defense-power, not
+  merged): 1v1 amazon seed1 vs Brutal Soviet defeated 35920 /
+  Yuri alive 40000 / Allied defeated 26905; vs VERA AI defeated
+  19599; 4v4 Death vs Brutal seed1 last 53815, seed7 33404;
+  audit zero, stopped=no, ops_max <= 431173. Deploy smoke
+  amazon 3000 ok, wasm f97b672b identical in three places,
+  vera20k.exe 994e2d88. Next: Logan merge decision + playtest
+  (stage6 patrol, fingerprint v3 LAN/save), 4v4 Brutal win and
+  Soviet/Allied 1v1 Brutal survival remain open (BENCH stage7).

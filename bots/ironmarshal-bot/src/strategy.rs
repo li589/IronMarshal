@@ -40,7 +40,7 @@ pub(crate) fn strategy(yard_cell: Cell) {
         expansion_move(yard_cell, frame);
     }
     sell_blocker(frame);
-    if frame > 6000 && frame % 900 < 45 && budget_left() > 400_000 {
+    if frame > 6000 && frame % 300 < 45 && budget_left() > 400_000 {
         idle_regroup(yard_cell, frame);
     }
     if budget_left() > 300_000 {
@@ -56,7 +56,7 @@ pub(crate) fn strategy(yard_cell: Cell) {
     // (long-lived 4v4 seats, Death1 ops_max 460155) skip this
     // visit's rotation instead of stacking toward the hard cap.
     // Squad exit checks run again next strategy visit.
-    if budget_left() > 280_000 {
+    if budget_left() > 350_000 {
         playbook(yard_cell, frame, next);
     }
     if next != mode() {
@@ -313,7 +313,7 @@ pub(crate) fn strategy(yard_cell: Cell) {
             // must not veto the recall while a wave is out.
             if threat >= 8 || ld(&ENEMY_POWER_NEAR) >= 64 {
                 defend(yard_cell);
-            } else if !micro(yard_cell, frame, next) {
+            } else if budget_left() <= 350_000 || !micro(yard_cell, frame, next) {
                 defend(yard_cell);
             }
         }
@@ -468,6 +468,7 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
     st(&ENEMY_POWER_INTEL, power_intel);
     if peak_cell != 0 {
         st(&ENEMY_PEAK_CELL, peak_cell);
+        st(&ENEMY_PEAK_FRAME, i64::from(frame()));
     }
     st(&ENEMY_AIR, air);
     if air > 0 {
@@ -476,6 +477,11 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
     }
     st(&ENEMY_INF, inf);
     st(&ENEMY_VEH, veh);
+    // Refinery-preferred stable intel ablated mixed (amazon
+    // buildings 26->21, BayOPigs spent +6902): the moving
+    // harvester proxy apparently steers waves/harass better than
+    // a fixed base anchor. Keep the original cell selection;
+    // decay downstream is the retained intel fix.
     if refinery_cell != 0 {
         st(&INTEL_CELL, refinery_cell);
         st(&INTEL_FRAME, i64::from(frame()));
@@ -493,7 +499,7 @@ pub(crate) fn collect_army(army: &mut [Techno; 96]) -> usize {
     let mut len = collect(INFANTRY2, army, len);
     // Opening scouts stay on their fog-probe legs instead of being
     // recalled by defend/wave orders (frame < 9000 only).
-    if i64::from(frame()) < 9000 || ld(&OPEN_CRATE_UNIT) != 0 {
+    if i64::from(frame()) < 18000 || ld(&OPEN_CRATE_UNIT) != 0 {
         let mut write = 0;
         for read in 0..len {
             if !is_open_scout(army[read]) && army[read].0 != ld(&OPEN_CRATE_UNIT) {
@@ -510,7 +516,9 @@ pub(crate) fn collect_army(army: &mut [Techno; 96]) -> usize {
 /// exit, often parked on the ore field strangling harvesters,
 /// and idle guards do not engage enemies at their feet. Every
 /// 450 frames, home-area idle combat units attack-move to a
-/// rally ring offset chosen away from refineries; an idle unit
+/// rally ring offset chosen away from refineries (stage4 peak-chase
+/// ablated: idle units attack-moving a fresh enemy peak Death1
+/// 53815 -> 43017, waves 0 -- reserve chased and died); an idle unit
 /// with enemies on top of it attack-moves its own cell.
 pub(crate) fn idle_regroup(yard_cell: Cell, frame: i64) {
     let mut refs = [Techno(NO_HANDLE); 8];
@@ -565,13 +573,13 @@ pub(crate) fn idle_regroup(yard_cell: Cell, frame: i64) {
         let Ok(cell) = get(unit, Prop::Cell).map(Cell) else {
             continue;
         };
-        if distance2(cell, yard_cell) > 1225 {
+        if distance2(cell, yard_cell) > 2025 {
             continue; // front-line idle is the wave's business
         }
         if get(unit, Prop::NearbyEnemyCount).unwrap_or(0) > 0 {
             let _ = me().order(&Order::attack_move(&[unit], cell));
             engaged += 1;
-        } else if distance2(cell, rally) > 225 {
+        } else if frame % 900 < 45 && distance2(cell, rally) > 225 {
             let _ = me().order(&Order::attack_move(&[unit], rally));
             moved += 1;
         }
@@ -609,6 +617,20 @@ pub(crate) fn defend(yard_cell: Cell) {
         {
             continue;
         }
+        // Stage4 advantage read: a light probe (below the heavy
+        // recall line threat >= 8 / power >= 64) is answered by the
+        // home force only -- distant wave units are not recalled
+        // across the map for a fight the reserve already wins, and
+        // tanks cannot answer an air probe at all. Heavy threat
+        // still recalls everything (strategy heavy branch).
+        if ld(&THREAT_NEAR) < 8
+            && ld(&ENEMY_POWER_NEAR) < 64
+            && get(unit, Prop::Cell)
+                .map(Cell)
+                .is_ok_and(|c| distance2(c, yard_cell) > 2025)
+        {
+            continue;
+        }
         keep[keep_len] = unit;
         keep_len += 1;
     }
@@ -641,13 +663,35 @@ pub(crate) fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
             wave_len += 1;
         }
     }
-    let (army, len) = (wave, wave_len);
+    let (mut army, len) = (wave, wave_len);
     if (len as i64) < threshold {
         return;
     }
+    // Reserve composition: collect_army returns vehicles first and
+    // infantry last, so the old tail reserve kept infantry home
+    // and sent every tank (Logan: no tanks defending). Partition
+    // infantry to the front so the tail reserve is vehicles.
+    {
+        let mut ordered = [Techno(NO_HANDLE); 96];
+        let mut olen = 0usize;
+        // Stage5 support-first partition ablated: Death1
+        // 53815 -> 45119 (AA/support sent, main reserve thinner
+        // in the trade). Keep infantry-front / vehicle-tail.
+        for pass in 0..2 {
+            for &unit in &army[..len] {
+                let t = get(unit, Prop::Type).unwrap_or(0);
+                let infantry = t == ty(INFANTRY).0 || t == ty(INFANTRY2).0;
+                if (pass == 0) == infantry {
+                    ordered[olen] = unit;
+                    olen += 1;
+                }
+            }
+        }
+        army = ordered;
+    }
     let reserve = tier().reserve_count(Mode::Attack, len as i64) as usize;
     let send = len - reserve.min(len);
-    let (focus_building, target) = match visible_enemy_building(yard_cell) {
+    let (mut focus_building, mut target) = match visible_enemy_building(yard_cell) {
         Some((building, cell)) => {
             st(&SCOUT_TARGET, 0);
             (Some(building), cell)
@@ -657,6 +701,99 @@ pub(crate) fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
             None => return,
         },
     };
+    // Stage4 local odds: do not suicide the wave into a defended
+    // base it cannot trade with. Visible enemy combat + defense
+    // buildings within 25 cells of the target vs the send force;
+    // unfavorable -> hit the outer intel/ore cell instead, badly
+    // unfavorable -> hold ~900 frames and keep gathering.
+    {
+        let mut own_power = 0i64;
+        for &unit in &army[..send] {
+            let t = get(unit, Prop::Type).unwrap_or(0);
+            let cost = if t > 0 {
+                get(Techno(t), Prop::Cost).unwrap_or(700)
+            } else {
+                700
+            };
+            own_power +=
+                decision::unit_power(cost, get(unit, Prop::HealthPercent).unwrap_or(100), 100);
+        }
+        let mut enemy_local = 0i64;
+        let mut find = Find::objects()
+            .seen_by(me())
+            .where_prop(Prop::Visible, Op::Eq, 1)
+            .where_prop(Prop::Relation, Op::Eq, Relation::Enemy as i64);
+        let mut page = [NO_HANDLE; 32];
+        let mut after = 0;
+        for _ in 0..4 {
+            let Ok((count, next)) = find.page(&mut page, after) else {
+                break;
+            };
+            for &raw in &page[..count] {
+                let unit = Techno(raw);
+                let Ok(cell) = get(unit, Prop::Cell).map(Cell) else {
+                    continue;
+                };
+                if distance2(cell, target) > 625 {
+                    continue;
+                }
+                let category = get(unit, Prop::Category).unwrap_or(-1);
+                let unit_type = get(unit, Prop::Type).unwrap_or(0);
+                let is_defense = (0..SIDES.len()).any(|side| {
+                    ld(&TYPES[side][DEFENSE]) == unit_type
+                        || ld(&TYPES[side][AA_DEFENSE]) == unit_type
+                });
+                if category == Category::Infantry as i64
+                    || category == Category::Vehicle as i64
+                    || category == Category::Aircraft as i64
+                    || is_defense
+                {
+                    let cost = if unit_type > 0 {
+                        get(Techno(unit_type), Prop::Cost).unwrap_or(700)
+                    } else {
+                        700
+                    };
+                    let power = decision::unit_power(
+                        cost,
+                        get(unit, Prop::HealthPercent).unwrap_or(100),
+                        100,
+                    );
+                    enemy_local += if is_defense { power * 2 } else { power };
+                }
+            }
+            if next == 0 {
+                break;
+            }
+            after = next;
+        }
+        let verdict = decision::wave_local_verdict(own_power, enemy_local, send as i64);
+        if verdict != 0 {
+            let intel = Cell(ld(&INTEL_CELL));
+            let intel_ok = verdict == 1
+                && ld(&INTEL_CELL) != 0
+                && frame - ld(&INTEL_FRAME) <= decision::INTEL_VALID_FRAMES * 2
+                && distance2(intel, target) > 900;
+            if intel_ok {
+                Line::new()
+                    .text("ironmarshal: wave retarget outer own ")
+                    .num(own_power)
+                    .text(" enemy_local ")
+                    .num(enemy_local)
+                    .log();
+                target = intel;
+                focus_building = None;
+            } else {
+                Line::new()
+                    .text("ironmarshal: wave held own ")
+                    .num(own_power)
+                    .text(" enemy_local ")
+                    .num(enemy_local)
+                    .log();
+                st(&WAVE_FRAME, frame - tier().wave_cooldown + 900);
+                return;
+            }
+        }
+    }
     // M5e-2 dual-route: flank (<=35%) to the intel cell when gates
     // pass; otherwise the whole wave stays one deathball.
     let mut main_send = send;

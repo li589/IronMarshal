@@ -2167,3 +2167,238 @@ ironmarshal_sim=0. cargo check wasm32 passed.
 - 中文调试日志：状态行每 3000 帧输出中文（阵营/模式/钱/兵力/建造场/转移次数/展开重试/波次），节流不刷屏，ops 仅复用已有计数。
 
 恢复收口复验（2026-12-28，提交 d9d8bbed22 已推，wasm sha256 1cf91bca）：amazon seed1 watchers=1 normal,normal 40000 存活 buildings=19 spent=59825 audit全零 ops_max=278436；4v4 Death seed1 watchers=1 全灭 46451（基线45960）audit全零 ops_max=373771；flat120 crossing 默认关 arrived84 dead4 final_stuck112 final_hash=cd280674714a981d ironmarshal_sim=0。实际保留=fix8（缓冲96+32分批、idle集结、队列随重工、建造场上限、展开等待/散开、中文日志）；电力余量/reserve均匀/援军集结/分基地锚点全包变差未保留，记遗留。
+
+## Defense/power/aid + playtest round 2026-12-28 (feature/defense-power)
+
+Diagnosis: wave reserve was the collect-order tail (infantry), every
+tank was sent; expansion yard got no power/defense (global counts +
+home anchor); shipyard water check counted 8 float cells (bridge
+pocket trapped the fleet); bridge repair blocked by Defend mode,
+4500 lockout, 40-cell radius, one 16-object page; harvesters sent
+to ore by the remembered enemy base; idle regroup every 900 frames;
+MCV deploy scatter delayed first attempts; scout stopped at 9000
+frames / 3 legs / 1 unit; amazon seed7 refineries lost, money 2, a
+queued building stalled paying and blocked the refinery rebuild for
+30000 frames (disadvantage loop).
+
+Kept: reserve partition (vehicles stay home), expansion anchor
+power+2 defenses placed at neediest yard, shipyard open-water proxy
+(>=24 float cells, >=8 beyond 20 cells), bridge repair low-risk
+gate (enemy deck <3, threat <6, blow lockout 1800, radius 60, 4
+pages), harvester ore enemy-intel penalty, idle engage cadence 300
+(rally still 900) radius 45, MCV deploy scatter later + faster ring
+escalation, scout 18000 frames / 6 legs / 2 units, sell
+non-essentials to break the no-refinery money stall, micro ops gate
+(budget_left <= 350k skips micro; a seat stopped at 24031 on ops
+before this).
+
+Ablated and reverted (Death1): defense-aware power margin +
+dispersion (37685 alone), early home response (39124 alone), ally
+aid staging rally (arrived 0/N, 35196), proximity aid selection
+(37545), full package (42098). Reserve alone 44014/38121 vs
+baseline 46451/34874.
+
+Acceptance (wasm 3185b883): Death1 4v4 vs brutal 49037 (baseline
+46451), Death7 28462 (baseline 34874, worse, recorded), amazon
+seed1 28 buildings spent 82124, seed7 25/78423 (was 7/20998 stall),
+seed13 19/75799, all survive 40000; audit zero, stopped=no,
+ops_max <= 433095; flat120 default-off 84/4/112 final_hash
+cd280674714a981d ironmarshal_sim=0. 4v4 vs brutal still not won.
+
+## Stage 2+3 shipyard/bridge/disadvantage/intel/scout (2026-12-28, feature/defense-power)
+
+Baseline trigger audit (stage1 wasm 3185b883): shipyard/naval
+sortie 0 on amazon, BayOPigs and Carville -- the money gates
+(shipyard 5000, naval 4000) never align because credits pin near
+zero once production runs. Bridge repair fired 5 (BayOPigs),
+5 (Carville), 12 (Death1 4v4). Opening scout orders/reached
+14/6 amazon and Death seats, 14/2 BayOPigs, 14/4 Carville.
+
+Kept, single-item ablated:
+- Naval chain late gate: shipyard frame>=28500 + money>=1000
+  (was money>=5000, no frame gate), naval money>=1500 (was
+  4000), capital >=2500, one naval queue per visit with fleet
+  cap counting capital ships (same-visit queue overshot to 6
+  destroyers). Early variants ablated worse: shipyard at ~13000
+  amazon 28->22 buildings, BayOPigs lost its expansion yard;
+  frame>=24000 Death1 43206 (naval diverted a crisis seat);
+  frame>=33000 Death1 49205 but BayOPigs sortie 0 by 40000.
+  At 28500: amazon1 shipyard+2 sorties (ships 3->4, from 73,56
+  toward intel), BayOPigs shipyard+1 sortie, Death1 49757.
+- Shipyard placement scores candidates by distance to far
+  float cells (>20 from yard), so the yard lands by open water
+  not a bridge pocket; no open-water proof (WATER_NEAR<8) means
+  no naval production. BayOPigs buildings 26->27 in that step.
+- Crisis rebuild single-deep (disadvantage-loop root): the
+  rebuild alternated power/refinery/barracks queue orders every
+  visit (same-slot throttle fell through to the next slot, rich
+  two-deep queue), switching/resetting building production --
+  Death1 seat3 logged 62 refinery + 52 barracks + 16 power
+  queue orders with ~9600 credits idle and pow/bar/ref/war all
+  0 for 3000+ frames. Now busy queue or same-slot throttle
+  waits; priority power -> refinery -> AA -> barracks -> war,
+  window 12000->18000 frames (deploy eats ~3000). Rebuild queue
+  logs 15 total on Death1; seat3 recovered to pow2/ref2/bar1/
+  war1 by 36015 in the isolated run.
+- No escort, no pack-up: army<8 and yard not doomed / HP>=50
+  does not relocate (MCV would die unescorted); doomed yard
+  still packs. Deploy deadline: escort scatter twice as often
+  past 12 deploy tries. Both neutral on Death1 (49757, no-pack
+  0 triggers -- guard for the playtest case).
+- Intel decay: harvester ore penalties (intel cell / enemy
+  peak) full for 9000 frames then linear to zero at 18000
+  (intel penalty previously never expired); naval sortie only
+  targets intel/peak younger than 18000; ENEMY_PEAK_FRAME
+  tracked. Neutral item-identical on amazon1/BayOPigs.
+
+Ablated and reverted: bridge-hut-only repair (BayOPigs repair
+5->0, spent 76634->68828, no sortie), tech-only repair
+(BayOPigs 24 buildings, expansion lost), refinery-preferred
+stable intel cell (amazon 26->21 buildings), fast intel decay
+10800 horizon and peak-age-keyed ore penalty (amazon 21
+buildings / 68600 spent), mid-game dog rescout on stale intel
+(triggered 1x per map but amazon sortie 2->0, BayOPigs
+shipyard 1->0, buildings_lost 5). Bridge repair therefore
+keeps capturing any neutral building: the early tech captures
+pay for the engineer, and repair trigger rate is healthy.
+
+Acceptance (wasm 760f60d6): amazon seed1 alive 26 buildings
+spent 78671 (stage1 28/82124), seed7 alive 23/78219 (25/78423),
+BayOPigs seed1 alive 28/78574 (baseline 28/78967) shipyard 1
+sortie 1 bridge repairs 5 scout 14/2; Death1 4v4 vs brutal
+49757 (stage1 49037), bridge repairs 12, scout orders 28,
+relocations 5, rebuild queues 15, audit zero, stopped=no,
+ops_max<=433158; flat120 default-off 84/4/112 final_hash
+cd280674714a981d ironmarshal_sim=0. Still no 4v4 win.
+
+## Stage 4+5 wave odds / defend-light / Soviet gates (2026-12-28, feature/defense-power)
+
+Diagnosis: amazon1/7 and Death1 combined lines show Soviet
+support 0 and veh2 (Apoc) 0 all match, AA standing 8 (want <= 4,
+pipeline not counted), main veh 0-7, infantry 16+6, one wave in
+40000 frames on amazon -- money gates (V3 1200, Apoc 2000) never
+align with credits pinned near zero, and the deep vehicle queue
+locks composition picks. Wave launch had no local-odds read;
+defend recalled the whole map for light probes.
+
+Kept, single-item ablated (Death1 4v4 vs brutal, baseline 49757):
+- Wave local odds: visible enemy combat + defense buildings
+  (x2) within 25 cells of the target vs send-force power; hold
+  ~900 frames only on a near-2x local overmatch (send >= 36
+  always goes). Tighter 1.1x/retarget band 47839, reverted;
+  1.8x hold 52379 (held 5x).
+- Defend-light advantage read: below heavy recall (threat < 8,
+  power_near < 64) distant (>45 cells) units are not recalled;
+  home force answers the probe. 52379 -> 53815.
+- Soviet V3 gate money 1200 -> 0, main floor 8 -> 6; Apoc gate
+  2000 -> 0 (lab + ratio kept). Neutral item-identical on
+  amazon1/Death1 alone (queue admission is the binding
+  constraint), kept as the diagnosed gate fix.
+
+Ablated and reverted: AA queue throttle 1/1350 frames (amazon
+waves 1 -> 4, support 4, but Death1 35618 -- brutal air needs
+the AA pipeline); queue_cap 5 -> 3 (amazon spent 78671 ->
+104200, buildings 31, waves 3, Death1 42431) and 5 -> 4
+(Death1 40271) -- crisis seats need the deep queue; idle
+peak-chase (Death1 43017, waves 0); harvester flee home
+(45600, 30 flees); support/AA-first wave partition (45119);
+rich_spend 6000/8000 -> 4000/6000 and Kirov refineries 3 -> 2
+(both neutral item-identical, reverted).
+
+Acceptance (wasm f97b672b): amazon seed1 alive 26 buildings
+spent 78671, seed7 alive 23/77484 (stage3 23/78219); Death1
+4v4 vs brutal 53815 (stage3 49757, +4058), wave held 9x,
+audit zero, stopped=no, ops_max <= 431173; flat120 default-off
+final_hash cd280674714a981d ironmarshal_sim=0. Still no 4v4 win.
+
+## Stage 6 patrol hold exemption (2026-12-28, feature/defense-power)
+
+Patrol stop-twist-resume root cause: a long player Move/Patrol is
+inside the interface batch hold's scope (preset trip 48, gate 0), so
+in the yielding phase its advancing step is refused while lateral /
+backward steps stay legal -- the tank stops, twists, then continues
+at the phase flip, even with no opposing column to batch against.
+
+Fix (player intent outranks traffic batching, same semantics as
+convoy owner-order cancellation): the per-house congestion view of
+an active human player's house (`owner_is_human` and not
+multiplay-passive) is marked `interface_hold_exempt`;
+`interface_hold_blocks` and `interface_hold_waiting` both stand
+down for that view. Computer/bot houses keep the hold, so AI mass
+columns still batch. Bench crossing/march houses are passive
+harness houses, so they keep the hold and the matrix is unchanged
+by construction. Trade-off recorded: human-vs-human mass crossings
+lose batching (upstream behaviour) -- accepted, humans manage
+their own columns. AI held-column lateral shuffle is unchanged
+(small-column re-path shuffle measured helpful; not touched).
+
+Opt-in semantics changed, so the compatibility fingerprint version
+bumped `ironmarshal-sim-v2` -> `ironmarshal-sim-v3`; preset
+fingerprint now `5ec4f0697d0bbcd9`. Default-off identity stays 0.
+
+Matrix spot check (3600 tick, seed 0x5EED0001, arrivals/dead/stuck
+and waiting item-identical to VALIDATION-2026-12-26-FINAL; opt-in
+final_hash differs only via the v3 fingerprint fold):
+
+| cell | result | waiting |
+|---|---|---|
+| flat120 off | 84/4/112, hash `cd280674714a981d`, sim=0 | 8874 |
+| flat120 adaptive | 135/11/54 | 8910 |
+| flat120 adaptive+faction | 106/6/88 | 7935 |
+| Potomac allied adaptive+faction | 74/0/26 | 1764 |
+| BayOPigs allied adaptive+faction | 99/0/1 | 5757 |
+| Death march400 adaptive+faction | - | 10987 |
+| Death march2000 adaptive+faction | - | 318122 |
+
+Unit tests: `player_house_view_is_exempt_from_interface_hold`
+(blocks+waiting stand down, rebuild marks only the exempt house,
+global field never exempts) plus ironmarshal fingerprint/preset
+and owner-order tests, 6 passed (`--lib` scope; doctest step hits
+the known rustdoc symlink WinError 448 in the SSH session).
+
+## Stage 7 final test + deploy smoke (2026-12-28, feature/defense-power)
+
+Setup: sim-bench skirmish, watchers 1, bot seat 1 (1v1) /
+seats 1-4 (4v4), bot tier normal. 1v1 amazon seed1 computers 2
+ticks 40000, difficulty `normal,hard` (Brutal) or `normal,vera`
+(VERA AI commander seat); Soviet is the default country
+(Russians), Yuri `--countries Yuri,Russia`, Allied
+`--countries America,Russia`. 4v4 Death computers 8, teams
+1,1,1,1,2,2,2,2, difficulty normal x4 / hard x4, ticks 60000.
+Wasm `f97b672b` (stage4+5 bot, unchanged by stage6), exe built
+2026-12-28 05:10 (stage6 code, before the 05:12 docs commit).
+
+| cell | result | buildings | spent | units_lost/buildings_lost | audit | ops_max | stopped |
+|---|---|---|---|---|---|---|---|
+| amazon seed1 Soviet (default) vs Brutal, 40000 | defeated 35920 | 0 | 24285 | 47/6 | 0 | 219156 | no |
+| amazon seed1 Yuri (`Yuri,Russia`) vs Brutal, 40000 | alive 40000 | 5 | 62738 | 65/7 | 0 | 329498 | no |
+| amazon seed1 Allied (`America,Russia`) vs Brutal, 40000 | defeated 26905 | 0 | 32016 | 57/13 | 0 | 227233 | no |
+| amazon seed1 Soviet vs VERA AI, 40000 | defeated 19599 | 0 | 18837 | 35/5 | 0 | 204393 | no |
+| Death seed1 4v4 vs Brutal, 60000 | all defeated, last 53815 | 0/seat | 28622/105469/57315/61476 | 57/141/93/106, 12/27/11/12 | 0 | 431173 | no |
+| Death seed7 4v4 vs Brutal, 60000 | all defeated, last 33404 | 0/seat | 20453/52601/56582/30601 | 38/99/78/68, 8/14/13/4 | 0 | 312675 | no |
+
+Enemy lines: Soviet cell Brutal buildings 38 spent 109728
+lost 31/0; Yuri cell 36/105414/35/0; Allied cell
+31/75730/38/0; VERA cell buildings 30 spent 87592 lost 14/0.
+Death seed1 last-seat 53815 reproduces the stage4+5 baseline
+exactly; seed7 33404. Audit zero and stopped=no in every cell,
+ops_max <= 431173 (under the 450k soft cap).
+
+Honest result: still no 4v4 win vs Brutal on either seed.
+1v1 vs Brutal only Yuri survived to 40000 (5 buildings);
+Soviet defeated 35920 and Allied 26905 -- Soviet 1v1 Brutal
+was alive 40000 buildings 8 spent 49926 in the team-play era,
+so the overnight stages traded single-seat Brutal survival for
+4v4/normal gains; recorded, not tuned in this stage. 1v1 vs
+VERA AI defeated 19599.
+
+Deploy smoke (game not running): wasm sha256
+`f97b672b6430df2a5d82a4b513a1c431dadd81f8f009c2c0dc7a806f38f4ad2e`
+identical in bots target, repo `Bots/`, and fast `Bots/`;
+`vera20k.exe` sha256
+`994e2d882e98beb59c6cbacd12f94025d0aab350a5bc3f111d427595f4e67d03`,
+`sim-bench.exe` sha256
+`d9a9dcc0027089da0a43faaafa705d7d3efb8b28ab0803d259cc3c16c7c13fd1`.
+Smoke amazon seed1 normal,normal 3000 ticks: ticks=3000,
+bot buildings 4 spent 4806, audit zero, stopped=no,
+ops_max 149255. Playtest shortcut points at fast `vera20k.exe`.
