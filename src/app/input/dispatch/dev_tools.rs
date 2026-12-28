@@ -122,8 +122,37 @@ pub fn toggle_debug_overlay(overlays: &mut DebugOverlays, overlay: DebugOverlay)
             "Debug height map overlay",
             "ON (brighter = higher elevation, blue = bridge deck)",
         ),
+        DebugOverlay::IronMarshalDiag => (
+            "IronMarshal diagnostic overlay",
+            "ON (selected bot seat decision markers; U cycles seat)",
+        ),
     };
     log::info!("{name}: {}", if shown { on } else { "OFF" });
+}
+
+/// Cycle the IronMarshal diagnostic seat through the bot
+/// houses currently publishing markers. Only those seats are
+/// selectable; logs the selected house and the counters.
+#[cfg(feature = "dev-overlays")]
+pub fn cycle_ironmarshal_diag_seat(overlays: &mut DebugOverlays, sim_runtime: &SimHost) {
+    let mut houses: Vec<usize> = sim_runtime
+        .home_runtime()
+        .map(|rt| {
+            rt.simulation
+                .ext_modules()
+                .ironmarshal_diag_markers(rt.simulation.session().binary_frame())
+        })
+        .unwrap_or_default()
+        .iter()
+        .map(|(house, _, _, _)| *house)
+        .collect();
+    houses.sort_unstable();
+    houses.dedup();
+    let selected = overlays.cycle_diag_house(&houses);
+    let (toggles, cycles) = overlays.diag_counts();
+    log::info!(
+        "IronMarshal diagnostic seat: {selected:?} (publishing houses {houses:?}, toggles {toggles}, cycles {cycles})"
+    );
 }
 
 #[cfg(feature = "dev-overlays")]

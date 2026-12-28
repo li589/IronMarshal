@@ -304,6 +304,12 @@ pub const PROPERTIES: &[&str] = &[
     // A bot writes its own house's packed intent; only allied
     // houses (and itself) read a non-zero value back.
     "IronMarshalAllyIntent",
+    // IronMarshal: diagnostic decision markers for the opt-in
+    // overlay (house). A bot writes its own house's packed
+    // marker per kind; only allied houses (and itself) read
+    // back, and the local overlay renders one selected bot
+    // seat. Runtime bookkeeping only: not saved, not hashed.
+    "IronMarshalDiag",
 ];
 
 /// `Domain` (appendix 8.3, enum 25): the bits of a house's `ControlDomains`.

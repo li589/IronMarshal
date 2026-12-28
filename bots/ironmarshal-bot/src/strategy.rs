@@ -296,6 +296,32 @@ pub(crate) fn strategy(yard_cell: Cell) {
             .num(ld(&RELOCATIONS))
             .log();
         Line::new()
+            .text("ironmarshal: region rej/abandon/min_d2 ")
+            .num(ld(&REGION_REJECT))
+            .text("/")
+            .num(ld(&REGION_ABANDON))
+            .text("/")
+            .num(ld(&REGION_MIN_D2))
+            .text(" def_cap/skips/frontier ")
+            .num(ld(&DEF_CAP))
+            .text("/")
+            .num(ld(&DEF_CAP_SKIPS))
+            .text("/")
+            .num(ld(&DEF_FRONTIER_ANCHOR))
+            .text(" aa_floor/pipe/bypass/gunskip ")
+            .num(ld(&AA_FLOOR))
+            .text("/")
+            .num(ld(&AA_PIPELINE))
+            .text("/")
+            .num(ld(&AA_FLOOR_BYPASS))
+            .text("/")
+            .num(ld(&AA_GUN_SKIPS))
+            .text(" aa_type ")
+            .num(ty(ANTI_AIR).0)
+            .text(" diag_pub ")
+            .num(ld(&DIAG_PUB))
+            .log();
+        Line::new()
             .text("ironmarshal: airline evals ")
             .num(ld(&AIR_EVALS))
             .text(" block_money ")
@@ -349,6 +375,7 @@ pub(crate) fn strategy(yard_cell: Cell) {
     }
     ally_aid(frame, next);
     ally_negotiate(yard_cell, frame, next, army, threat);
+    diag_publish(yard_cell, frame, next, army);
 }
 
 /// Ally negotiation over the shared intent interface
@@ -435,6 +462,52 @@ pub(crate) fn ally_negotiate(yard_cell: Cell, frame: i64, _next: Mode, _army: i6
             .text("/")
             .num(ld(&INTENT_JOIN))
             .log();
+    }
+}
+
+/// Diagnostic overlay markers (`IronMarshalDiag`, host-gated
+/// to allied houses like ally intent): publish decision cells
+/// every 300 frames for the opt-in local overlay (I toggles,
+/// U cycles the selected bot seat). Kinds: 1 wave target,
+/// 2 yard, 3 relocate destination, 4 expansion destination,
+/// 5 threat peak, 6 enemy intel, 7 regroup/sector, 8 mode/
+/// army. Read-only bookkeeping on the host -- not saved, not
+/// hashed, and publishing changes no orders.
+pub(crate) fn diag_publish(yard_cell: Cell, frame: i64, mode: Mode, army: i64) {
+    if frame % 300 >= 45 || budget_left() <= 300_000 {
+        return;
+    }
+    let Ok(prop) = Prop::named("IronMarshalDiag") else {
+        return;
+    };
+    let wave = if frame - ld(&WAVE_FRAME) < 1800 {
+        ld(&WAVE_TARGET_CELL)
+    } else {
+        0
+    };
+    let markers: [(i64, Cell); 7] = [
+        (1, Cell(wave)),
+        (2, yard_cell),
+        (3, Cell(ld(&RELOCATE_CELL))),
+        (4, Cell(ld(&EXPAND_CELL))),
+        (5, Cell(ld(&ENEMY_PEAK_CELL))),
+        (6, Cell(ld(&INTEL_CELL))),
+        (7, Cell(ld(&REGROUP_CELL))),
+    ];
+    for (kind, cell) in markers {
+        let packed = kind * 1_000_000 + i64::from(cell.x()) * 1000 + i64::from(cell.y());
+        if set(me(), prop, packed).is_ok() {
+            st(&DIAG_PUB, ld(&DIAG_PUB) + 1);
+        }
+    }
+    let mode_code = match mode {
+        Mode::Develop => 0,
+        Mode::Attack => 1,
+        Mode::Defend => 2,
+    };
+    let packed = 8_000_000 + mode_code * 1000 + army.clamp(0, 511);
+    if set(me(), prop, packed).is_ok() {
+        st(&DIAG_PUB, ld(&DIAG_PUB) + 1);
     }
 }
 
@@ -577,6 +650,9 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
     st(&ENEMY_MIN_DIST, min_dist);
     st(&ENEMY_NEAR_COUNT, near_count);
     st(&THREAT_NEAR, threat);
+    if threat > 0 || power_near > 0 {
+        st(&LAST_THREAT_FRAME, i64::from(frame()));
+    }
     st(&ENEMY_HOUSES_NEAR, enemy_owner_count as i64);
     st(&ENEMY_POWER_NEAR, power_near);
     st(&ENEMY_AIR_POWER_NEAR, air_power_near);

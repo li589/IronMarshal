@@ -4,6 +4,40 @@
 
 use crate::*;
 
+/// Minimum squared distance from a cell to every standing own
+/// yard (one-base-per-area check). i64::MAX when no yard stands.
+pub(crate) fn yard_min_dist2(cell: Cell) -> i64 {
+    let mut yards = [Techno(NO_HANDLE); 4];
+    let ylen = collect(YARD, &mut yards, 0);
+    let mut best = i64::MAX;
+    for &yard in &yards[..ylen] {
+        if let Ok(ycell) = get(yard, Prop::Cell).map(Cell) {
+            best = best.min(distance2(cell, ycell));
+        }
+    }
+    best
+}
+
+/// Current defense safety cap for this seat (see
+/// decision::defense_cap). Stored for the status log.
+pub(crate) fn current_defense_cap(yard_cell: Cell) -> i64 {
+    let intel_dist = if ld(&INTEL_CELL) != 0 && i64::from(frame()) - ld(&INTEL_FRAME) < 18000 {
+        isqrt(distance2(Cell(ld(&INTEL_CELL)), yard_cell))
+    } else {
+        -1
+    };
+    let cap = decision::defense_cap(
+        ld(&OPEN_NEAREST_START),
+        intel_dist,
+        ld(&THREAT_NEAR),
+        ld(&ENEMY_POWER_NEAR),
+        ld(&ENEMY_HOUSES_NEAR),
+        i64::from(frame()) - ld(&LAST_THREAT_FRAME),
+    );
+    st(&DEF_CAP, cap);
+    cap
+}
+
 // ----------------------------------------------------------------- Build
 
 pub(crate) fn build(yard_cell: Cell) {
@@ -186,12 +220,25 @@ pub(crate) fn build(yard_cell: Cell) {
                     .log();
                 return;
             }
-            if count_near(DEFENSE, expansion) < 2
+            // Frontline expansion site gets a third tower;
+            // interior/safe sites keep two (safety grading).
+            let frontier = DEF_TIER_ON
+                && (ld(&THREAT_NEAR) > 0
+                    || ld(&ENEMY_POWER_NEAR) > 0
+                    || (ld(&OPEN_NEAREST_START) > 0 && ld(&OPEN_NEAREST_START) <= 40)
+                    || (ld(&INTEL_CELL) != 0
+                        && distance2(Cell(ld(&INTEL_CELL)), expansion)
+                            < distance2(Cell(ld(&INTEL_CELL)), yard_cell)));
+            let anchor_def_target = if frontier { 3 } else { 2 };
+            if count_near(DEFENSE, expansion) < anchor_def_target
                 && (ld(&SIDE) == 2 || count_standing(RADAR) > 0)
                 && get(house, Prop::Factory_Defense_Queued).unwrap_or(0) == 0
                 && money >= 1000
                 && house.order(&Order::queue_production(ty(DEFENSE))).is_ok()
             {
+                if count_near(DEFENSE, expansion) >= 2 {
+                    st(&DEF_FRONTIER_ANCHOR, ld(&DEF_FRONTIER_ANCHOR) + 1);
+                }
                 Line::new()
                     .text("ironmarshal: expansion anchor defense queued")
                     .log();
@@ -310,17 +357,26 @@ pub(crate) fn build(yard_cell: Cell) {
     // enemy air is real (bench ablation: unconditional AA cannons
     // delayed lab/economy and lost the amazon cell; Kirov groups in
     // live 4v4 are exactly the remembered-air case).
+    // AA gun cap stays 2: a hard cap of one ablated Death1
+    // 60000 two-alive -> 43794 all-defeated, and the
+    // conditional cap (1 once AA troops >= 4) still cost
+    // Death1 -> 49274 with the bypass ablated innocent
+    // (identical with bypass off). The kept AA delta is the
+    // floor bypass below; gun skips are counted at the cap.
+    let aa_gun_cap = 2;
     if tier().playbook
         && !ty(AA_DEFENSE).is_none()
         && count_standing(RADAR) > 0
-        && count_standing(AA_DEFENSE) < 2
         && i64::from(frame()) - ld(&AIR_INTEL_FRAME) < 9000
         && ld(&AIR_INTEL_COUNT) >= 4
         && get(house, Prop::Factory_Defense_Queued).unwrap_or(0) == 0
         && get(house, Prop::Money).unwrap_or(0) >= 1500
     {
-        let _ = house.order(&Order::queue_production(ty(AA_DEFENSE)));
-        return;
+        if count_standing(AA_DEFENSE) < aa_gun_cap {
+            let _ = house.order(&Order::queue_production(ty(AA_DEFENSE)));
+            return;
+        }
+        st(&AA_GUN_SKIPS, ld(&AA_GUN_SKIPS) + 1);
     }
     let order = build_order();
     let mut counts = [0i64; 19];
@@ -344,6 +400,11 @@ pub(crate) fn build(yard_cell: Cell) {
             count_standing(REFINERY),
             count_standing(WAR_FACTORY),
             count_standing(DEFENSE),
+            if DEF_TIER_ON {
+                current_defense_cap(yard_cell)
+            } else {
+                10
+            },
         );
         let slot = match kind {
             1 => REFINERY,
@@ -371,6 +432,27 @@ pub(crate) fn build(yard_cell: Cell) {
         return;
     };
     let (slot, slot_target) = order[entry];
+    // Safety grading: a safe/contested seat stops queueing
+    // static defense at its cap and moves to the next building
+    // (economy/production, i.e. troops) instead. Frontline
+    // seats keep the full build-order targets.
+    if DEF_TIER_ON && slot == DEFENSE && counts[entry] >= current_defense_cap(yard_cell) {
+        st(&DEF_CAP_SKIPS, ld(&DEF_CAP_SKIPS) + 1);
+        if let Some(next) =
+            (entry + 1..order.len()).find(|&i| counts[i] < targets[i] && order[i].0 != DEFENSE)
+        {
+            let (nslot, _) = order[next];
+            let nbusy = if nslot == DEFENSE || nslot == AA_DEFENSE {
+                get(house, Prop::Factory_Defense_Queued).unwrap_or(0)
+            } else {
+                get(house, Prop::Factory_Building_Queued).unwrap_or(0)
+            };
+            if nbusy == 0 {
+                let _ = house.order(&Order::queue_production(ty(nslot)));
+            }
+        }
+        return;
+    }
     // Playtest: power plants were overbuilt. Above the margin cap the
     // POWER entry is skipped (low power still jumps the order above).
     if slot == POWER {
@@ -531,16 +613,39 @@ pub(crate) fn place(building: TypeRef, yard_cell: Cell) {
         let ylen = collect(YARD, &mut yards, 0);
         let mut best_yard = yard_cell;
         let mut best_near = i64::MAX;
+        // Safety grading for towers: the frontier yard (farthest
+        // from home) may hold 4 nearby, an interior yard only 2;
+        // prefer an eligible frontier yard over balancing towers
+        // evenly across safe ground. AA/power keep balancing.
+        let mut frontier_yard = yard_cell;
+        let mut frontier_d2 = 0i64;
         for &yard in &yards[..ylen] {
             if let Ok(cell) = get(yard, Prop::Cell).map(Cell) {
-                let near = count_near(slot, cell);
-                if near < best_near {
-                    best_near = near;
-                    best_yard = cell;
+                let d2 = distance2(cell, yard_cell);
+                if d2 > frontier_d2 {
+                    frontier_d2 = d2;
+                    frontier_yard = cell;
                 }
             }
         }
-        best_yard
+        let graded = DEF_TIER_ON && slot == DEFENSE && frontier_d2 > 400;
+        if graded && count_near(DEFENSE, frontier_yard) < 4 {
+            frontier_yard
+        } else {
+            for &yard in &yards[..ylen] {
+                if let Ok(cell) = get(yard, Prop::Cell).map(Cell) {
+                    let near = count_near(slot, cell);
+                    if graded && cell.0 != frontier_yard.0 && near >= 2 {
+                        continue;
+                    }
+                    if near < best_near {
+                        best_near = near;
+                        best_yard = cell;
+                    }
+                }
+            }
+            best_yard
+        }
     } else {
         yard_cell
     };
@@ -873,6 +978,22 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
         }
         return;
     }
+    // One base per area: if a yard has since landed inside the
+    // chosen region (crisis redeploy is exempt and stays), the
+    // expansion destination is annexed ground -- abandon it and
+    // pick a new area instead of deploying beside that yard.
+    if REGION_ON
+        && ld(&EXPAND_CELL) != 0
+        && !decision::yard_region_ok(yard_min_dist2(Cell(ld(&EXPAND_CELL))))
+    {
+        st(&REGION_ABANDON, ld(&REGION_ABANDON) + 1);
+        st(&EXPAND_CELL, 0);
+        Line::new()
+            .text("ironmarshal: expansion region annexed, repick count ")
+            .num(ld(&REGION_ABANDON))
+            .log();
+        return;
+    }
     let mcv = owned(me(), ty(MCV));
     if mcv.is_none() {
         return;
@@ -891,6 +1012,8 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
         let mut after = 0;
         let mut best: Option<Cell> = None;
         let mut best_utility = i64::MIN;
+        let mut second: Option<Cell> = None;
+        let mut second_utility = i64::MIN;
         for _ in 0..4 {
             let Ok((count, next)) = find.page(&mut page, after) else {
                 break;
@@ -901,12 +1024,25 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
                 if !(576..=2500).contains(&d2) {
                     continue;
                 }
+                // One base per area: ore inside an existing
+                // yard's region is that base's field, not a new
+                // expansion area (distance to home alone let a
+                // second yard annex the first expansion).
+                if REGION_ON && !decision::yard_region_ok(yard_min_dist2(cell)) {
+                    st(&REGION_REJECT, ld(&REGION_REJECT) + 1);
+                    continue;
+                }
                 // Ore density is not readable per cell here; band
                 // distance to ~34 cells is the utility.
                 let utility = decision::expansion_utility(1, (d2 - 1156).abs(), 0);
                 if utility > best_utility {
+                    second = best;
+                    second_utility = best_utility;
                     best_utility = utility;
                     best = Some(cell);
+                } else if utility > second_utility {
+                    second_utility = utility;
+                    second = Some(cell);
                 }
             }
             if next == 0 {
@@ -923,6 +1059,7 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
                     let d2 = distance2(cell, yard_cell);
                     if (900..=3600).contains(&d2)
                         && (ld(&INTEL_CELL) == 0 || distance2(cell, Cell(ld(&INTEL_CELL))) >= 900)
+                        && (!REGION_ON || decision::yard_region_ok(yard_min_dist2(cell)))
                     {
                         best = Some(cell);
                         break;
@@ -930,19 +1067,36 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
                 }
             }
         }
-        match best {
-            Some(cell) => {
-                // Deploy beside the ore, not on it: ore cells refuse
-                // MCV deployment (seed1 MCV sat on 30,92 retrying).
-                // Rotate the offset quadrant on each retry.
-                let tries = ld(&EXPAND_TRIES);
-                st(&EXPAND_TRIES, tries + 1);
-                let offsets = [(5i64, 5i64), (-5, 5), (5, -5), (-5, -5), (7, 0), (0, 7)];
-                let (dx, dy) = offsets[(tries % 6) as usize];
+        // Deploy beside the ore, not on it: ore cells refuse MCV
+        // deployment (seed1 MCV sat on 30,92 retrying). Rotate
+        // the offset quadrant on each retry, but the deploy cell
+        // itself must stay outside every yard's region; if all
+        // offsets of the best field annex a yard, fall back to
+        // the second field instead of idling the MCV.
+        let tries = ld(&EXPAND_TRIES);
+        let offsets = [(5i64, 5i64), (-5, 5), (5, -5), (-5, -5), (7, 0), (0, 7)];
+        let mut chosen: Option<Cell> = None;
+        for cand in [best, second].into_iter().flatten() {
+            for k in 0..6i64 {
+                let (dx, dy) = offsets[((tries + k) % 6) as usize];
                 let cell = Cell::at(
-                    (i64::from(cell.x()) + dx).clamp(2, 249) as u16,
-                    (i64::from(cell.y()) + dy).clamp(2, 249) as u16,
+                    (i64::from(cand.x()) + dx).clamp(2, 249) as u16,
+                    (i64::from(cand.y()) + dy).clamp(2, 249) as u16,
                 );
+                if !REGION_ON || decision::yard_region_ok(yard_min_dist2(cell)) {
+                    chosen = Some(cell);
+                    break;
+                }
+                st(&REGION_REJECT, ld(&REGION_REJECT) + 1);
+            }
+            if chosen.is_some() {
+                break;
+            }
+        }
+        match chosen {
+            Some(cell) => {
+                st(&EXPAND_TRIES, tries + 1);
+                st(&REGION_MIN_D2, yard_min_dist2(cell));
                 st(&EXPAND_CELL, cell.0);
                 st(&EXPAND_DEPLOY_TRIES, 0);
                 st(&EXPAND_SINCE, frame);
@@ -1023,7 +1177,14 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
                 (i64::from(dest.x()) + dx).clamp(2, 249) as u16,
                 (i64::from(dest.y()) + dy).clamp(2, 249) as u16,
             );
-            let _ = me().order(&Order::move_to(&[mcv], cell));
+            // Deploy-retry ring must not drift into an existing
+            // yard's region either; deploy in place that try.
+            if REGION_ON && !decision::yard_region_ok(yard_min_dist2(cell)) {
+                st(&REGION_REJECT, ld(&REGION_REJECT) + 1);
+                let _ = me().order(&Order::deploy_mcv(&[mcv]));
+            } else {
+                let _ = me().order(&Order::move_to(&[mcv], cell));
+            }
             st(&EXPAND_DEPLOY_FRAME, frame + 600);
             Line::new()
                 .text("ironmarshal: expansion deploy retry move tries ")
@@ -1227,10 +1388,7 @@ pub(crate) fn bridge_doctrine(yard_cell: Cell, frame: i64, current: Mode) {
                     }
                     continue;
                 }
-                if is_hut
-                    && own_deck > 0
-                    && get(hut, Prop::HealthPercent).unwrap_or(100) >= 100
-                {
+                if is_hut && own_deck > 0 && get(hut, Prop::HealthPercent).unwrap_or(100) >= 100 {
                     st(&BRIDGE_HUT_SKIPS, ld(&BRIDGE_HUT_SKIPS) + 1);
                     continue;
                 }
@@ -1592,6 +1750,28 @@ pub(crate) fn naval_sortie(frame: i64) {
 
 // ----------------------------------------------------------------- Train
 
+/// Effective enemy-air expectation for AA composition:
+/// remembered air for a long window, else a standing floor
+/// once radar/airforce stands.
+pub(crate) fn eff_air_count(radar: bool) -> i64 {
+    if i64::from(frame()) - ld(&AIR_INTEL_FRAME) < 9000 {
+        ld(&ENEMY_AIR).max(ld(&AIR_INTEL_COUNT))
+    } else if radar {
+        1
+    } else {
+        ld(&ENEMY_AIR)
+    }
+}
+
+/// AA floor due: effective AA below the floor and the pick
+/// would actually be AA (main-core guard respected).
+pub(crate) fn aa_floor_due(aa_eff: i64, veh: i64, radar: bool) -> bool {
+    let eff_air = eff_air_count(radar);
+    eff_air > 0
+        && aa_eff < decision::aa_want(eff_air, ld(&SIDE))
+        && (veh >= 12 || eff_air >= 6 || aa_eff < 2)
+}
+
 pub(crate) fn train() {
     let house = me();
     let army = army_size();
@@ -1717,7 +1897,9 @@ pub(crate) fn train() {
         if tier().playbook
             && !ty(ENGINEER).is_none()
             && count_standing(ENGINEER) == 0
-            && ((ld(&SIDE) == 0 && money >= 3000 && army >= 14) || (ld(&SIDE) != 0 && money >= 6000 && army >= 18) || eng_early)
+            && ((ld(&SIDE) == 0 && money >= 3000 && army >= 14)
+                || (ld(&SIDE) != 0 && money >= 6000 && army >= 18)
+                || eng_early)
             && i64::from(frame()) - ld(&ENGINEER_QUEUED_FRAME) >= 4500
         {
             if eng_early && money < 6000 {
@@ -1762,8 +1944,29 @@ pub(crate) fn train() {
         let mut harvesters = count_standing(HARVESTER);
         let refineries = count_standing(REFINERY);
         let want = tier().harvester_target_side(ld(&SIDE), refineries);
+        // AA pipeline accounting (same lesson as aircraft):
+        // standing count alone is blind to queued AA, so the
+        // queue overshot the want (8 standing vs want 4 on
+        // amazon) and the floor was never a floor. Effective AA
+        // = standing + queued-not-delivered.
+        if AA_FLOOR_ON && AA_PIPELINE_ON {
+            let standing_aa = count_standing(ANTI_AIR);
+            if standing_aa > ld(&AA_STANDING_PREV) {
+                let delivered = standing_aa - ld(&AA_STANDING_PREV);
+                st(&AA_PIPELINE, (ld(&AA_PIPELINE) - delivered).max(0));
+            }
+            st(&AA_STANDING_PREV, standing_aa);
+            // A queued AA that never delivers (async refusal /
+            // blocked vehicle queue) must not block the floor
+            // for 12000 frames (amazon7: aa=0, pipe=2 stuck):
+            // decay one pipeline slot per 1800 frames.
+            if ld(&AA_PIPELINE) > 0 && i64::from(frame()) - ld(&AA_PIPELINE_SINCE) > 1800 {
+                st(&AA_PIPELINE, ld(&AA_PIPELINE) - 1);
+                st(&AA_PIPELINE_SINCE, i64::from(frame()));
+            }
+        }
         let (mut aa, mut veh, mut veh2, lab, radar) = (
-            count_standing(ANTI_AIR),
+            count_standing(ANTI_AIR) + if AA_PIPELINE_ON { ld(&AA_PIPELINE) } else { 0 },
             count_standing(VEHICLE),
             count_standing(VEHICLE2),
             count_standing(LAB) > 0,
@@ -1815,17 +2018,19 @@ pub(crate) fn train() {
                 // harvesters+vqueued<want test starved harvesters
                 // whenever combat filled the queue.
                 HARVESTER
-            } else if tier().may_train_combat(army + vqueued) || rich_spend {
+            } else if tier().may_train_combat(army + vqueued)
+                || rich_spend
+                || (AA_FLOOR_ON && AA_BYPASS_ON && aa_floor_due(aa, veh, radar))
+            {
                 // Playtest: AA was barely built. Remember enemy air
                 // for a long window and keep a standing AA floor
                 // once radar/airforce stands, not only reactively.
-                let eff_air = if i64::from(frame()) - ld(&AIR_INTEL_FRAME) < 9000 {
-                    ld(&ENEMY_AIR).max(ld(&AIR_INTEL_COUNT))
-                } else if radar {
-                    1
-                } else {
-                    ld(&ENEMY_AIR)
-                };
+                // The floor also bypasses the hoard cap: Yuri
+                // brutal sat at army 38-48 with aa=0 all match
+                // because infantry inflated the army past the cap
+                // before radar stood.
+                let eff_air = eff_air_count(radar);
+                st(&AA_FLOOR, decision::aa_want(eff_air, ld(&SIDE)));
                 match decision::pick_vehicle(
                     tier(),
                     ld(&SIDE),
@@ -1838,6 +2043,7 @@ pub(crate) fn train() {
                     support,
                     lab,
                     money,
+                    AA_FLOOR_ON,
                 ) {
                     decision::VehiclePick::AntiAir if !ty(ANTI_AIR).is_none() => ANTI_AIR,
                     decision::VehiclePick::Advanced => VEHICLE2,
@@ -1865,6 +2071,17 @@ pub(crate) fn train() {
                 ANTI_AIR => {
                     aa += 1;
                     st(&QUEUED_AA, ld(&QUEUED_AA) + 1);
+                    if AA_FLOOR_ON {
+                        if AA_PIPELINE_ON && ld(&AA_PIPELINE) == 0 {
+                            st(&AA_PIPELINE_SINCE, i64::from(frame()));
+                        }
+                        if AA_PIPELINE_ON {
+                            st(&AA_PIPELINE, ld(&AA_PIPELINE) + 1);
+                        }
+                        if !tier().may_train_combat(army) && !rich_spend {
+                            st(&AA_FLOOR_BYPASS, ld(&AA_FLOOR_BYPASS) + 1);
+                        }
+                    }
                 }
                 VEHICLE => veh += 1,
                 VEHICLE2 => veh2 += 1,

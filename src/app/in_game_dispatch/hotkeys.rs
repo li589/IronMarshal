@@ -1813,8 +1813,10 @@ fn handle_dev_hotkey_pressed(
         }
         KeyCode::F5 => {
             // Diagnostic shortcut shares the retail browser and modal owner.
-            let rules_source =
-                crate::app::shell_rules::RulesSource::of(frontend.chrome.shell_route(), frontend.chrome.screen());
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                frontend.chrome.shell_route(),
+                frontend.chrome.screen(),
+            );
             crate::app::App::open_saved_game_browser(
                 platform,
                 config,
@@ -1865,6 +1867,18 @@ fn handle_dev_hotkey_pressed(
             crate::app::input::dispatch::toggle_debug_overlay(
                 &mut diag.overlays,
                 DebugOverlay::FootPath,
+            );
+        }
+        KeyCode::KeyI => {
+            crate::app::input::dispatch::toggle_debug_overlay(
+                &mut diag.overlays,
+                DebugOverlay::IronMarshalDiag,
+            );
+        }
+        KeyCode::KeyU => {
+            crate::app::input::dispatch::cycle_ironmarshal_diag_seat(
+                &mut diag.overlays,
+                &match_state.sim_runtime,
             );
         }
         KeyCode::BracketRight => {

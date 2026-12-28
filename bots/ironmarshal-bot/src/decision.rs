@@ -236,6 +236,7 @@ impl Tier {
         refineries: i64,
         war_factories: i64,
         defenses: i64,
+        defense_cap: i64,
     ) -> i64 {
         if money < self.surplus_money {
             return 0;
@@ -244,8 +245,12 @@ impl Tier {
             1
         } else if war_factories < 6 {
             2
-        } else if defenses < 10 {
+        } else if defenses < defense_cap.min(10) {
             4
+        } else if defense_cap < 10 && war_factories < 8 {
+            // Interior/safe seat: surplus goes to vehicle
+            // production speed (troops), not more static defense.
+            2
         } else {
             5
         }
@@ -350,6 +355,71 @@ pub fn target_utility(dist2: i64, health_percent: i64, kind_bonus: i64) -> i64 {
 
 // ------------------------------------------------------------- Composition
 
+/// AA troop floor/cap (2026-12-28): once any air is expected
+/// (adapter passes eff_air >= 1 after radar) keep at least 2
+/// AA-capable vehicles standing+queued; remembered air scales
+/// 1 per 4 aircraft up to a hard cap of 4. (Floor 3 / cap 6
+/// ablated harmful on every key cell -- Allied Brutal
+/// 27653 -> 22232 -- and was reverted to this lite form; the
+/// pipeline accounting, hoard-cap bypass and AA-gun cap are
+/// the kept deltas. Yuri note: YTNK is the Gatling Tank and
+/// LTNK the Lasher; the side table had YTNK as main vehicle
+/// and a non-existent YGAT as anti-air, so Yuri queued zero
+/// AA all match.) AA guns are capped
+/// separately in the adapter -- troops move with the army, guns
+/// do not. The pipeline-blind queue overshot to 8 standing AA
+/// on amazon (want was 4) before pipeline accounting.
+pub fn aa_want(enemy_air: i64, side: i64) -> i64 {
+    if enemy_air <= 0 {
+        return 0;
+    }
+    let _ = side;
+    (enemy_air / 4 + 2).clamp(2, 4)
+}
+
+/// Defense safety grading (2026-12-28): static-defense target
+/// cap by how exposed the seat is. Frontline (contact, multi-
+/// house convergence, or remembered enemy base within 45 cells)
+/// keeps the full 8; a safe/interior seat (no threat for 9000
+/// frames, enemy intel far or unknown, nearest other start
+/// beyond 40) caps at 2 and spends on troops/economy instead;
+/// everything else is contested at 4. Nearest-start alone cannot
+/// grade amazon (33 to an empty start, enemy ~74 away), so it
+/// only gates the safe tier, never forces frontline.
+pub fn defense_cap(
+    nearest_start: i64,
+    intel_dist: i64,
+    threat: i64,
+    power_near: i64,
+    houses_near: i64,
+    frames_since_threat: i64,
+) -> i64 {
+    if threat >= 6 || power_near >= 32 || houses_near >= 2 || (0..=45).contains(&intel_dist) {
+        8
+    } else if threat == 0
+        && power_near == 0
+        && houses_near < 2
+        && frames_since_threat >= 9000
+        && (intel_dist < 0 || intel_dist > 60)
+        && nearest_start > 40
+    {
+        2
+    } else {
+        4
+    }
+}
+
+/// One base per area (2026-12-28): an expansion yard must land
+/// at least 24 cells from every standing own yard, so a second
+/// MCV claims a new area instead of annexing the first
+/// expansion (amazon seed7: yards at 95,70 and 105,60, ~14
+/// cells apart). Crisis relocation is exempt -- survival first.
+pub const YARD_REGION_MIN_DIST2: i64 = 24 * 24;
+
+pub fn yard_region_ok(min_dist2_to_yards: i64) -> bool {
+    min_dist2_to_yards >= YARD_REGION_MIN_DIST2
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum VehiclePick {
     Main,
@@ -375,6 +445,7 @@ pub fn pick_vehicle(
     own_support: i64,
     lab: bool,
     money: i64,
+    aa_floor_on: bool,
 ) -> VehiclePick {
     // Bot-hardening AA discipline: the combined-arms ratio fielded
     // AA as 13-27 of 32-60 queued vehicles across amazon seeds --
@@ -384,7 +455,9 @@ pub fn pick_vehicle(
     // remembered air scales AA at 1 per 4 aircraft, cap 6, and
     // the main core (12) is rebuilt before AA beyond the floor
     // unless a real air group (>= 6) is remembered.
-    let want_aa = if enemy_air > 0 {
+    let want_aa = if aa_floor_on {
+        aa_want(enemy_air, side)
+    } else if enemy_air > 0 {
         (enemy_air / 4 + 2).min(4)
     } else {
         0

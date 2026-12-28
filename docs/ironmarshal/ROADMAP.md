@@ -467,3 +467,17 @@ Release packaging should cover all of them:
   yield trigger proof in playtest, chokepoint kind3 use,
   one-base-per-area, defense safety scaling, AA troop floor,
   navy usage, GI deploy probe.
+
+- 2026-12-28 base-region-aa + diagnostic overlay: one base
+  per area (>=24 cells from every yard, crisis exempt),
+  defense safety tiers (frontier 8 / contested 4 / safe 2,
+  inland surplus to war factories), AA floor weak form
+  (hoard-cap bypass only; pipeline accounting, IFV cap, gun
+  cap1 and Yuri table change all ablated harmful and
+  reverted, BENCH). Sov b18->b23, amz7 b27->b29, Death1 60000
+  two alive kept, Death7 31640->34036, Allied still 27653.
+  Diagnostic overlay: `IronMarshalDiag` append-only markers,
+  I toggle / U cycle publishing bot seats only, rings/arrows/
+  ASCII labels, default off, not saved/hashed. Left: Allied
+  survival, AA floor stronger form, Yuri YGAT/DISC names,
+  navy usage, GI deploy probe, overlay playtest visual check.
