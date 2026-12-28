@@ -481,3 +481,5 @@ Release packaging should cover all of them:
   ASCII labels, default off, not saved/hashed. Left: Allied
   survival, AA floor stronger form, Yuri YGAT/DISC names,
   navy usage, GI deploy probe, overlay playtest visual check.
+
+- Allied lab (2026-12-28): crisis rebuild restores radar->lab for Allied; prism/mirage money gates zero. Allied brutal 27653->29447, lab still not standing; placement/survival next.

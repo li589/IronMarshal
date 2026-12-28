@@ -2646,3 +2646,11 @@ Left: Allied still defeated 27653, AA floor is the weak bypass
 form (pipeline/cap/gun-cap all ablated harmful), Yuri YGAT and
 aircraft `DISC` (suspected `DISK`) type names unresolved,
 in-game overlay visual check by playtest.
+
+## Allied lab round (2026-12-28, feature/allied-lab)
+- Playtest deploy first: main ceef522c65 (PR #64 base-region-aa), exe 53294456, wasm 3881992e, amazon3000 smoke stopped=no audit zero.
+- Diagnosis (1v1 brutal Allied amazon, defeated 27653): GATECH never stood at any status line; veh2/support 0 all match. Radar dies in first relocation (~13k), crisis rebuild list had no radar/lab, build-order war2 entry blocks lab, so Prism/Mirage unreachable.
+- Ablations: lab before war2 22032 (reverted); prism/mirage money gates zero alone identical 27653 (lab absent); rebuild radar/lab after war2 identical (never reached); rebuild radar->lab before war2 29447 (radar restored ~19k, lab queued, still not standing at status lines); lab right after radar in build order 17938 (reverted).
+- Kept: allied crisis rebuild radar->lab before war-factory target; allied prism gate 700->0, mirage money 1200->0, mirage main floor 8->6 (inert this cell, same lesson as Soviet gates).
+- Acceptance wasm 098a2669: 1v1 brutal Soviet alive b23/68850, Allied defeated 29447 (baseline 27653, spent 57844), Yuri alive b5/61855; amazon normal b24/29/24 spent 76770/85542/72070; 4v4 Death seed1 60000 two seats alive (one limbo-ish b4), seed7 all defeated 31640 (baseline 34036, chaotic regression noted); audit zero, ops_max <=462680; flat120 default-off 84/4/112 final_hash cd280674714a981d ironmarshal_sim=0.
+- Allied still not surviving; lab still not standing in brutal cell. Next lever: lab placement/survival after rebuild queue, or earlier radar protection.
