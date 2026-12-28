@@ -2814,3 +2814,49 @@ in-game overlay visual check by playtest.
   bench trigger, Prism/Mirage, 4v4 brutal win.
   Deployed wasm a4cfb5a7 (rustfmt + allow-attr only vs bench
   02c95d2e), smoke amazon 3000 stopped=no audit zero.
+
+## MCV completion (2026-12-28, feature/mcv-complete)
+- Diagnosis (Allied 1v1 brutal amazon, baseline alive 40000 limbo
+  b0 spent61790): depot queued 25801 in crisis rebuild, stood by
+  27015, yard hp100 at 27015 wiped by 27916, zombie replacement
+  MCV queued 27931 behind a 5-deep vehicle queue, war factory
+  died before completion, money 5 at 27015. Crisis evaluation
+  early-returns at enemy_power<32, so no pack verdict fired while
+  the yard was being wiped under a zero read.
+- Kept: MCV queue priority (burst cancel_production of vehicle
+  types ahead of the replacement MCV -- host CancelProductionByType
+  is all=false, one queued unit per order -- plus infantry/vehicle
+  queue freeze while it is pending), Allied insurance MCV (after
+  2 relocations, depot+war standing, army<=24, queue before the
+  yard falls; queued 26956 army13), war-factory guard+repair
+  while pending. Counters MCV_QUEUE_CANCELS /
+  INSURANCE_MCV_QUEUED / MCV_GUARDS. Allied cell still limbo b0
+  spent62389 credits15730 (baseline 61790/14785) -- MCV still
+  does not complete before the war factory dies, functional
+  survival NOT achieved, recorded honestly.
+- Ablated harmful/off: sell lab+radar + cancel infantry to fund
+  the MCV defeated 31933; depot preempting the building queue
+  after 2 relocations defeated 32454; forced third pack (Allied,
+  depot standing, army<=22/16, cap 3, crisis early-return
+  exemption) packs at 26325/26895, MCV redeploys and a functional
+  base stands at 30000 (pow3/ref3/lab1 army20 money7050), but
+  the seat is then defeated ~32961-33400 -- limbo converted to
+  defeat, off. Fourth forced pack dest edge-stuck defeated
+  33390. Allied depot-insurance money/defend gate relaxation
+  identical (surplus path never reached behind crisis rebuild),
+  reverted. Post-third-pack rebuild production-first kept in
+  code (relocations>=3 list) but unreachable with forced pack
+  off.
+- Acceptance (wasm c558f4a8): 1v1 brutal Soviet alive b23
+  spent68850 baseline-identical, Allied alive 40000 limbo b0
+  spent62389, Yuri alive b6 spent76694 baseline-identical;
+  amazon normal b24/29/24 spent76770/85542/72070
+  baseline-identical; 4v4 Death seed1 all defeated 58373
+  (baseline 58367), seed7 all defeated 42030 (baseline 40717);
+  audit all zero, stopped=no, ops_max <= 487504 (Death1 seat2,
+  over 450k soft cap, under 500k hard); flat120 default-off
+  84/4/112 final_hash cd280674714a981d ironmarshal_sim=0.
+- Left: Allied functional survival (MCV build duration vs war
+  factory survival window is the binding constraint; forced
+  pack proves redeploy works but the third site cannot hold),
+  Prism/Mirage, 4v4 brutal win.

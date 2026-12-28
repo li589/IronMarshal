@@ -76,6 +76,33 @@ pub(crate) const RULES_REDIRECT_ON: bool = true;
 pub(crate) const DEPOT_INSURANCE_ON: bool = true;
 pub(crate) const REBUILD_DEPOT_ON: bool = true;
 pub(crate) const POSTLAB_COMP_ON: bool = false;
+/// MCV-completion switches (2026-12-28, feature/mcv-complete):
+/// zombie replacement MCV queued behind a deep vehicle queue and
+/// the war factory died before it completed (Allied brutal limbo).
+/// MCV_PRIORITY: cancel queued vehicles ahead of the replacement
+/// MCV and freeze infantry/vehicle queueing while it is pending.
+pub(crate) const MCV_PRIORITY_ON: bool = true;
+/// MCV_INSURANCE: Allied seat after 2+ relocations with depot
+/// standing and a weak army queues the replacement MCV before
+/// the yard falls (zombie queue at 27931 was ~2000f too late:
+/// war factory died before completion even with queue priority).
+pub(crate) const MCV_INSURANCE_ON: bool = true;
+/// MCV_FUND: when the insurance/zombie MCV queues with credits
+/// pinned near zero, cancel the infantry queue and sell lab+radar
+/// so pay-as-you-build production is not money-starved.
+pub(crate) const MCV_FUND_ON: bool = false; // ablated: defeated 31933
+/// DEPOT_PREEMPT: after 2+ relocations, depot insurance cancels
+/// the building queue ahead of it instead of waiting for a free
+/// queue (depot queued 25801, MCV 26956, war died ~28500).
+pub(crate) const DEPOT_PREEMPT_ON: bool = false; // ablated: defeated 32454
+/// MCV_GUARD: while the insurance/zombie MCV is pending, army
+/// guards the war factory and repair is toggled on it.
+pub(crate) const MCV_GUARD_ON: bool = true;
+/// FORCED_PACK: Allied after 2 relocations, depot standing, army
+/// weak -- pack the existing yard and flee instead of queueing a
+/// replacement MCV that cannot complete before the war factory
+/// dies (yard hp100 at 27015, wiped by 27916).
+pub(crate) const FORCED_PACK_ON: bool = false; // ablated: limbo -> defeated ~33k
 /// The dispatch key of the bot's one trigger.
 pub(crate) const ON_REFUSED: i32 = 1;
 /// A scouted start counts as reached within this many cells.
@@ -256,6 +283,12 @@ pub(crate) static ZOMBIE_ENG_QUEUED: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ZOMBIE_ANCHOR: AtomicI64 = AtomicI64::new(0);
 pub(crate) static RULE_REDIRECTS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static DEPOT_INSURANCE_QUEUED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static MCV_QUEUE_CANCELS: AtomicI64 = AtomicI64::new(0);
+pub(crate) static INSURANCE_MCV_QUEUED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static MCV_FUND_SELLS: AtomicI64 = AtomicI64::new(0);
+pub(crate) static MCV_GUARD_FRAME: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static MCV_GUARDS: AtomicI64 = AtomicI64::new(0);
+pub(crate) static FORCED_PACKS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static MCV_STUCK_CELL: AtomicI64 = AtomicI64::new(0);
 pub(crate) static MCV_STUCK_SINCE: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ALLY_EVALS: AtomicI64 = AtomicI64::new(0);

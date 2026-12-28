@@ -517,3 +517,12 @@ Release packaging should cover all of them:
   queues, war dies before completion -- still limbo b0.
   Sov/amazon baseline-identical, Death1 58367 / Death7 40717.
   Left: MCV completion, redirect trigger, Prism/Mirage, 4v4 win.
+
+- MCV completion (2026-12-28): MCV queue priority (burst cancel
+  + queue freeze), Allied insurance MCV before yard loss,
+  war-factory guard/repair. Allied still limbo b0 spent62389;
+  fund-by-selling 31933, depot preempt 32454, forced third pack
+  (functional base at 30000, then defeated ~33k) all ablated
+  harmful/off. Sov/Yuri/amazon baseline-identical, Death1
+  58373 / Death7 42030. Left: Allied functional survival
+  (third-site holding / MCV build window), Prism/Mirage, 4v4 win.

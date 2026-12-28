@@ -149,7 +149,23 @@ pub(crate) fn build(yard_cell: Cell) {
         // Allied rebuild now restores power -> refinery -> radar
         // -> lab before the second refinery / war factory.
         let allied = ld(&SIDE) == 1;
-        let rebuild: [(usize, i64); 9] = if LAB_FIRST_ON && allied {
+        let rebuild: [(usize, i64); 9] = if allied && ld(&RELOCATIONS) >= 3 {
+            // MCV-completion: after the forced third pack the new
+            // site rebuilt refineries while barracks/war factory
+            // never stood and the yard died again ~30316 with
+            // 7050 credits idle. Production first, economy second.
+            [
+                (POWER, 1),
+                (BARRACKS, 1),
+                (WAR_FACTORY, 1),
+                (REFINERY, 2),
+                (AA_DEFENSE, if air_threat { 2 } else { 0 }),
+                (RADAR, 1),
+                (LAB, 1),
+                (DEPOT, 1),
+                (WAR_FACTORY, 2),
+            ]
+        } else if LAB_FIRST_ON && allied {
             [
                 (POWER, 1),
                 (REFINERY, 1),
@@ -190,6 +206,31 @@ pub(crate) fn build(yard_cell: Cell) {
         // lab in the list) is never reached, which is exactly how
         // the Allied seat ended zombie with depot 0. Depot before
         // lab ablated harmful (33399), so lab-standing is the gate.
+        if allied
+            && REBUILD_DEPOT_ON
+            && DEPOT_PREEMPT_ON
+            && ld(&RELOCATIONS) >= 2
+            && ld(&DEPOT_INSURANCE_QUEUED) == 0
+            && count_standing(LAB) >= 1
+            && count_standing(DEPOT) == 0
+            && get(house, Prop::Factory_Building_Queued).unwrap_or(0) != 0
+        {
+            for _ in 0..3 {
+                for cancel_slot in [POWER, REFINERY, BARRACKS, RADAR, WAR_FACTORY] {
+                    if !ty(cancel_slot).is_none() {
+                        let _ = house.order(&Order::cancel_production(ty(cancel_slot)));
+                    }
+                }
+            }
+            if house.order(&Order::queue_production(ty(DEPOT))).is_ok() {
+                st(&DEPOT_INSURANCE_QUEUED, ld(&DEPOT_INSURANCE_QUEUED) + 1);
+                Line::new()
+                    .text("ironmarshal: depot preempt queued frame ")
+                    .num(i64::from(frame()))
+                    .log();
+                return;
+            }
+        }
         if allied
             && REBUILD_DEPOT_ON
             && count_standing(LAB) >= 1
@@ -1929,6 +1970,33 @@ pub(crate) fn train() {
     let house = me();
     let army = army_size();
     let money = get(house, Prop::Money).unwrap_or(0);
+    // MCV-completion: a zombie replacement MCV is in the vehicle
+    // queue (queued <2700f ago, yard/MCV still absent). Freeze
+    // infantry/vehicle queueing so credits fund the MCV instead
+    // of draining into the queues ahead of / behind it.
+    let mcv_pending = MCV_PRIORITY_ON
+        && ZOMBIE_ON
+        && ((ld(&ZOMBIE_MCV_QUEUED) > 0 && count_standing(YARD) == 0)
+            || ld(&INSURANCE_MCV_QUEUED) > 0)
+        && count_standing(MCV) == 0
+        && i64::from(frame()) - ld(&EXPAND_QUEUED_FRAME) < 2700;
+    if MCV_GUARD_ON && mcv_pending && i64::from(frame()) - ld(&MCV_GUARD_FRAME) >= 450 {
+        let war = owned(house, ty(WAR_FACTORY));
+        if !war.is_none() {
+            st(&MCV_GUARD_FRAME, i64::from(frame()));
+            let mut army_units = [Techno(NO_HANDLE); 96];
+            let army_len = collect_army(&mut army_units);
+            if army_len > 0 {
+                let _ = house.order(&Order::guard(&army_units[..army_len], war));
+            }
+            let _ = house.order(&Order::new(Command::ToggleRepair, 0, 0, &[war]));
+            st(&MCV_GUARDS, ld(&MCV_GUARDS) + 1);
+            Line::new()
+                .text("ironmarshal: mcv guard war factory units ")
+                .num(army_len as i64)
+                .log();
+        }
+    }
     // Expansion saving (bot-hardening): while an expansion MCV is
     // due but unaffordable, combat queues stay shallow so money
     // can pile instead of being drained the tick it arrives.
@@ -1990,6 +2058,9 @@ pub(crate) fn train() {
         let mut infantry2 = count_standing(INFANTRY2);
         let mut queued = get(house, Prop::Factory_Infantry_Queued).unwrap_or(0);
         for _ in 0..8 {
+            if mcv_pending {
+                break;
+            }
             if queued >= queue_cap
                 || infantry + infantry2 + queued >= cap
                 || !tier().may_train_combat(army)
@@ -2179,6 +2250,17 @@ pub(crate) fn train() {
                 // Queued MCV is not standing yet; throttle so the
                 // queue loop does not stack replacement MCVs.
                 && i64::from(frame()) - ld(&EXPAND_QUEUED_FRAME) >= 2700;
+            let insurance_mcv = MCV_INSURANCE_ON
+                && tier().playbook
+                && ld(&SIDE) == 1
+                && ld(&RELOCATIONS) == 2
+                && count_standing(YARD) == 1
+                && count_standing(MCV) == 0
+                && count_standing(DEPOT) > 0
+                && count_standing(WAR_FACTORY) > 0
+                && army <= 24
+                && ld(&INSURANCE_MCV_QUEUED) == 0
+                && i64::from(frame()) - ld(&EXPAND_QUEUED_FRAME) >= 2700;
             let yard_cap = if ld(&MAP_SPAN) >= 180 { 3 } else { 2 };
             let expand = count_standing(YARD) < yard_cap
                 && (insurance
@@ -2195,12 +2277,81 @@ pub(crate) fn train() {
                             count_standing(DEPOT) > 0
                                 || (ld(&SIDE) == 2 && count_standing(LAB) > 0),
                         ));
-            let slot = if zombie_mcv {
+            if mcv_pending && !zombie_mcv && !insurance_mcv {
+                break;
+            }
+            let slot = if zombie_mcv || insurance_mcv {
+                if MCV_PRIORITY_ON {
+                    // Clear the vehicle queue ahead of the MCV:
+                    // it sat behind 22 queued vehicles while the
+                    // war factory was being wiped (Allied brutal).
+                    // CancelProductionByType is all=false in the
+                    // host: one queued unit per order, so burst.
+                    for _ in 0..10 {
+                        for cancel_slot in [HARVESTER, VEHICLE, ANTI_AIR, VEHICLE2, SUPPORT] {
+                            if !ty(cancel_slot).is_none()
+                                && house
+                                    .order(&Order::cancel_production(ty(cancel_slot)))
+                                    .is_ok()
+                            {
+                                st(&MCV_QUEUE_CANCELS, ld(&MCV_QUEUE_CANCELS) + 1);
+                            }
+                        }
+                    }
+                    Line::new()
+                        .text("ironmarshal: mcv priority cancels ")
+                        .num(ld(&MCV_QUEUE_CANCELS))
+                        .text(" vqueued ")
+                        .num(vqueued)
+                        .log();
+                }
+                if MCV_FUND_ON && money < 3000 {
+                    for _ in 0..10 {
+                        for cancel_slot in [INFANTRY, INFANTRY2, ENGINEER, HERO] {
+                            if !ty(cancel_slot).is_none()
+                                && house
+                                    .order(&Order::cancel_production(ty(cancel_slot)))
+                                    .is_ok()
+                            {
+                                st(&MCV_QUEUE_CANCELS, ld(&MCV_QUEUE_CANCELS) + 1);
+                            }
+                        }
+                    }
+                    let mut sell_list = [Techno(NO_HANDLE); 8];
+                    let mut sell_len = 0usize;
+                    for slot in [LAB, RADAR] {
+                        let mut found = [Techno(NO_HANDLE); 4];
+                        let n = collect(slot, &mut found, 0);
+                        for &building in &found[..n] {
+                            if sell_len < sell_list.len() {
+                                sell_list[sell_len] = building;
+                                sell_len += 1;
+                            }
+                        }
+                    }
+                    if sell_len > 0 && house.order(&Order::sell(&sell_list[..sell_len])).is_ok() {
+                        st(&MCV_FUND_SELLS, ld(&MCV_FUND_SELLS) + sell_len as i64);
+                        Line::new()
+                            .text("ironmarshal: mcv fund sold ")
+                            .num(sell_len as i64)
+                            .text(" money ")
+                            .num(money)
+                            .log();
+                    }
+                }
                 st(&EXPAND_QUEUED_FRAME, i64::from(frame()));
-                st(&ZOMBIE_MCV_QUEUED, ld(&ZOMBIE_MCV_QUEUED) + 1);
-                Line::new()
-                    .text("ironmarshal: zombie replacement mcv queued")
-                    .log();
+                if zombie_mcv {
+                    st(&ZOMBIE_MCV_QUEUED, ld(&ZOMBIE_MCV_QUEUED) + 1);
+                    Line::new()
+                        .text("ironmarshal: zombie replacement mcv queued")
+                        .log();
+                } else {
+                    st(&INSURANCE_MCV_QUEUED, ld(&INSURANCE_MCV_QUEUED) + 1);
+                    Line::new()
+                        .text("ironmarshal: insurance mcv queued army ")
+                        .num(army)
+                        .log();
+                }
                 MCV
             } else if expand {
                 st(&EXPAND_QUEUED_FRAME, i64::from(frame()));
@@ -2269,6 +2420,10 @@ pub(crate) fn train() {
                 break;
             }
             vqueued += 1;
+            if MCV_PRIORITY_ON && slot == MCV && count_standing(YARD) <= 1 {
+                // Nothing queues behind the replacement MCV.
+                break;
+            }
             if slot == HARVESTER {
                 harvesters += 1;
             }

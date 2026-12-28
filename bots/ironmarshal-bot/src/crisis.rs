@@ -423,7 +423,22 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
             .num(get(me(), Prop::Money).unwrap_or(0))
             .log();
     }
-    if enemy_power < 32 && air_power < 32 && !damage_crisis {
+    let forced_pack = FORCED_PACK_ON
+        && ld(&SIDE) == 1
+        && ld(&RELOCATIONS) == 2
+        && count_standing(DEPOT) > 0
+        && army <= 16
+        && army >= 8;
+    if forced_pack && ld(&FORCED_PACKS) == 0 {
+        st(&FORCED_PACKS, 1);
+        Line::new()
+            .text("ironmarshal: forced pack army ")
+            .num(army)
+            .text(" frame ")
+            .num(frame)
+            .log();
+    }
+    if enemy_power < 32 && air_power < 32 && !damage_crisis && !forced_pack {
         return false;
     }
     if air_power >= 32 {
@@ -528,6 +543,7 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
     let relocate = air_crisis
         || doomed
         || damage_crisis
+        || forced_pack
         || decision::crisis_relocate(
             enemy_power,
             defense_power,
@@ -615,6 +631,7 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
         && frame - ld(&RELOCATE_ARRIVED_FRAME) < 9000
         && !doomed
         && !damage_crisis
+        && !forced_pack
         && yard_hp >= 50
     {
         return false;
