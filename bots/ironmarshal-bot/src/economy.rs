@@ -40,6 +40,52 @@ pub(crate) fn current_defense_cap(yard_cell: Cell) -> i64 {
 
 // ----------------------------------------------------------------- Build
 
+/// Standing counts in rules-table slot order.
+pub(crate) fn standing_array() -> [i64; decision::RULE_SLOTS] {
+    let mut standing = [0i64; decision::RULE_SLOTS];
+    for (i, v) in standing.iter_mut().enumerate() {
+        *v = count_standing(i);
+    }
+    standing
+}
+
+/// Queue a building slot with prerequisite coverage (stage 2):
+/// a slot whose prereq chain is missing queues the deepest
+/// missing prerequisite instead (counted), never the unreachable
+/// slot itself. Returns true when an order was issued.
+pub(crate) fn queue_building_checked(slot: usize) -> bool {
+    let house = me();
+    let mut target = slot;
+    if STAGE2_REBUILD_PREREQ_ON && RULES_REDIRECT_ON {
+        if let Some(missing) = decision::missing_prereq(slot, ld(&SIDE), &standing_array()) {
+            if missing == MCV || ty(missing).is_none() {
+                return false;
+            }
+            st(&REBUILD_PREREQ_SKIPS, ld(&REBUILD_PREREQ_SKIPS) + 1);
+            target = missing;
+        }
+    }
+    if ty(target).is_none() {
+        return false;
+    }
+    let busy = if target == DEFENSE || target == AA_DEFENSE {
+        get(house, Prop::Factory_Defense_Queued).unwrap_or(0)
+    } else {
+        get(house, Prop::Factory_Building_Queued).unwrap_or(0)
+    };
+    if busy != 0 {
+        return false;
+    }
+    if house.order(&Order::queue_production(ty(target))).is_ok() {
+        if target == LAB && ld(&ALLY_SEEN_MAX) == 0 {
+            st(&LAB_QUEUED, ld(&LAB_QUEUED) + 1);
+            st(&LAB_QUEUE_FRAME, i64::from(frame()));
+        }
+        return true;
+    }
+    false
+}
+
 pub(crate) fn build(yard_cell: Cell) {
     let house = me();
     // Defense structures have their own factory queue (M5f root cause:
@@ -126,6 +172,14 @@ pub(crate) fn build(yard_cell: Cell) {
                 .log();
             return;
         }
+    }
+    // Stage 2 A3: depot insurance success counter (standing edge).
+    {
+        let depot_now = count_standing(DEPOT);
+        if depot_now > ld(&DEPOT_STANDING_PREV) && ld(&DEPOT_INSURANCE_QUEUED) > 0 {
+            st(&DEPOT_INSURANCE_BUILT, ld(&DEPOT_INSURANCE_BUILT) + 1);
+        }
+        st(&DEPOT_STANDING_PREV, depot_now);
     }
     // Crisis-survival rebuild: for a while after a relocation
     // arrival (18000 frames: deploy itself can eat ~3000 of the
@@ -263,6 +317,35 @@ pub(crate) fn build(yard_cell: Cell) {
             if slot == AA_DEFENSE && count_standing(RADAR) == 0 {
                 continue;
             }
+            // Stage 2 A4: rebuild entries whose prerequisite chain
+            // is missing (e.g. DEFENSE before RADAR in the
+            // third-site list) queue the missing prerequisite
+            // instead of async-refusing forever.
+            if STAGE2_REBUILD_PREREQ_ON {
+                if let Some(missing) = decision::missing_prereq(slot, ld(&SIDE), &standing_array())
+                {
+                    if missing != MCV
+                        && get(house, Prop::Factory_Building_Queued).unwrap_or(0) == 0
+                        && get(house, Prop::Money).unwrap_or(0) >= 600
+                    {
+                        st(&REBUILD_SLOT, missing as i64);
+                        st(&REBUILD_FRAME, i64::from(frame()));
+                        if queue_building_checked(slot) {
+                            Line::new()
+                                .text("ironmarshal: rebuild prereq slot ")
+                                .num(slot as i64)
+                                .text(" -> ")
+                                .num(missing as i64)
+                                .text(" skips ")
+                                .num(ld(&REBUILD_PREREQ_SKIPS))
+                                .log();
+                        }
+                        return;
+                    }
+                    st(&REBUILD_PREREQ_SKIPS, ld(&REBUILD_PREREQ_SKIPS) + 1);
+                    continue;
+                }
+            }
             if ld(&REBUILD_SLOT) == slot as i64 && i64::from(frame()) - ld(&REBUILD_FRAME) < 900 {
                 // Wait for this slot, do not fall through to the
                 // next one: alternating power/refinery queue
@@ -283,7 +366,7 @@ pub(crate) fn build(yard_cell: Cell) {
                 st(&REBUILD_SLOT, slot as i64);
                 st(&REBUILD_FRAME, i64::from(frame()));
                 if house.order(&Order::queue_production(ty(slot))).is_ok() {
-                    if slot == LAB {
+                    if slot == LAB && ld(&ALLY_SEEN_MAX) == 0 {
                         st(&LAB_QUEUED, ld(&LAB_QUEUED) + 1);
                         st(&LAB_QUEUE_FRAME, i64::from(frame()));
                     }
@@ -500,7 +583,11 @@ pub(crate) fn build(yard_cell: Cell) {
             count_standing(DEPOT),
             count_standing(MCV),
             count_standing(REFINERY),
-            count_standing(LAB),
+            if STAGE2_DEPOT_RELAX_ON {
+                count_standing(LAB)
+            } else {
+                0
+            },
             i64::from(frame()),
             get(house, Prop::Money).unwrap_or(0),
             army_size(),
@@ -714,6 +801,10 @@ pub(crate) fn build(yard_cell: Cell) {
         }
     }
     if house.order(&Order::queue_production(ty(slot))).is_ok() {
+        if slot == LAB && ld(&ALLY_SEEN_MAX) == 0 {
+            st(&LAB_QUEUED, ld(&LAB_QUEUED) + 1);
+            st(&LAB_QUEUE_FRAME, frame);
+        }
         if ld(&QUEUE_ENTRY) != entry as i64 {
             st(&QUEUE_ENTRY, entry as i64);
             st(&QUEUE_TRIES, 0);
@@ -1975,12 +2066,36 @@ pub(crate) fn train() {
     // queue (queued <2700f ago, yard/MCV still absent). Freeze
     // infantry/vehicle queueing so credits fund the MCV instead
     // of draining into the queues ahead of / behind it.
-    let mcv_pending = MCV_PRIORITY_ON
+    let mcv_claimed = MCV_PRIORITY_ON
         && ZOMBIE_ON
         && ((ld(&ZOMBIE_MCV_QUEUED) > 0 && count_standing(YARD) == 0)
             || ld(&INSURANCE_MCV_QUEUED) > 0)
-        && count_standing(MCV) == 0
         && i64::from(frame()) - ld(&EXPAND_QUEUED_FRAME) < 2700;
+    let mut mcv_pending = mcv_claimed && count_standing(MCV) == 0;
+    if STAGE2_MCV_VALIDATE_ON && mcv_claimed {
+        if count_standing(MCV) > 0 {
+            if ld(&MCV_CONFIRMED_FRAME) != ld(&EXPAND_QUEUED_FRAME) {
+                st(&MCV_QUEUE_COMPLETED, ld(&MCV_QUEUE_COMPLETED) + 1);
+                st(&MCV_CONFIRMED_FRAME, ld(&EXPAND_QUEUED_FRAME));
+            }
+        } else if i64::from(frame()) - ld(&EXPAND_QUEUED_FRAME) >= 60 {
+            let ftype = get(house, Prop::Factory_Vehicle_Type).unwrap_or(0);
+            if ftype == ty(MCV).0 {
+                if ld(&MCV_CONFIRMED_FRAME) != ld(&EXPAND_QUEUED_FRAME) {
+                    st(&MCV_QUEUE_CONFIRMED, ld(&MCV_QUEUE_CONFIRMED) + 1);
+                    st(&MCV_CONFIRMED_FRAME, ld(&EXPAND_QUEUED_FRAME));
+                }
+            } else if get(house, Prop::Factory_Vehicle_Queued).unwrap_or(0) == 0 {
+                st(&MCV_QUEUE_FAILED, ld(&MCV_QUEUE_FAILED) + 1);
+                st(&EXPAND_QUEUED_FRAME, i64::from(frame()) - 2700);
+                mcv_pending = false;
+                Line::new()
+                    .text("ironmarshal: mcv queue failed validation n=")
+                    .num(ld(&MCV_QUEUE_FAILED))
+                    .log();
+            }
+        }
+    }
     if MCV_GUARD_ON && mcv_pending && i64::from(frame()) - ld(&MCV_GUARD_FRAME) >= 450 {
         let war = owned(house, ty(WAR_FACTORY));
         if !war.is_none() {
@@ -2027,6 +2142,23 @@ pub(crate) fn train() {
     // factories speed the same house queue, but a fixed cap of 5
     // left extra factories with nothing to build (playtest: many
     // war factories, few units coming out late game).
+    let saving = if STAGE2_EXPAND_TIMEOUT_ON && saving {
+        if ld(&EXPAND_SAVING_SINCE) < 0 || i64::from(frame()) - ld(&EXPAND_SAVING_SINCE) > 3600 {
+            st(&EXPAND_SAVING_SINCE, i64::from(frame()));
+        }
+        if i64::from(frame()) - ld(&EXPAND_SAVING_SINCE) >= 1800 {
+            st(&EXPAND_SAVING_TIMEOUT, ld(&EXPAND_SAVING_TIMEOUT) + 1);
+            st(&EXPAND_SAVING_SINCE, i64::from(frame()));
+            false
+        } else {
+            true
+        }
+    } else {
+        if !saving {
+            st(&EXPAND_SAVING_SINCE, -100000);
+        }
+        saving
+    };
     let queue_cap = if saving {
         2
     } else if money >= 8000 {
@@ -2202,8 +2334,18 @@ pub(crate) fn train() {
         // the pipeline, and a stuck slot decays after 1800
         // frames (async refusal / blocked queue).
         for (slot, pipe, prev, since) in [
-            (VEHICLE2, &VEH2_PIPELINE, &VEH2_STANDING_PREV, &VEH2_PIPELINE_SINCE),
-            (SUPPORT, &SUPPORT_PIPELINE, &SUPPORT_STANDING_PREV, &SUPPORT_PIPELINE_SINCE),
+            (
+                VEHICLE2,
+                &VEH2_PIPELINE,
+                &VEH2_STANDING_PREV,
+                &VEH2_PIPELINE_SINCE,
+            ),
+            (
+                SUPPORT,
+                &SUPPORT_PIPELINE,
+                &SUPPORT_STANDING_PREV,
+                &SUPPORT_PIPELINE_SINCE,
+            ),
         ] {
             let standing = count_standing(slot);
             if standing > ld(prev) {

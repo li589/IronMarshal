@@ -2936,3 +2936,34 @@ all defeated 55516 (baseline 50740), seed7 40391 (baseline
 cd280674714a981d ironmarshal_sim=0.
 Left: phase 2 MCV/depot dead chains + rebuild prereq cover,
 phase 3 enemy memory table, Yuri regression isolate.
+
+## Comprehensive plan phase 2 (2026-12-29, feature/stage2-mcv)
+
+Stage 2 = MCV/depot dead chains + rebuild prereq cover
+(AI/PLAN.md A2-A5): rebuild loop missing_prereq redirect with
+REBUILD_PREREQ_SKIPS; mcv_pending Factory_Vehicle_Type
+validation (confirmed/failed/completed counters, failed
+unfreezes + retry); depot_insurance_wanted lab-standing relax
+(labs>=1 && money>=400) + DEPOT_INSURANCE_BUILT; LAB_QUEUE_FRAME
+normal-order stamp (solo-seat gated) + crisis pack-delay
+Factory_Building_Type validation; expansion-saving timeout
+switch.
+
+Ablations (Death1): full package 36972 vs baseline 55516.
+Isolation: normal-order LAB stamp triggered pack delay in team
+seats (all-off still 39985; stamp removed -> 55516
+baseline-identical) so stamp is solo-seat gated
+(ALLY_SEEN_MAX==0). Expansion-saving timeout on = 42973,
+kept off. Rebuild/depot/MCV-validate toggles identical in
+Death1 (counters unverified there, mechanism inert).
+
+Acceptance (wasm 94908903, audit all zero, stopped=no,
+ops_max <=437308): 1v1 Brutal Soviet alive b22 spent71025,
+Allied alive 40000 limbo b0 spent62564, Yuri alive b1
+spent50567 -- all baseline-identical; amazon normal
+b24/73475, b28/81925, b24/74516 baseline-identical; 4v4
+Death seed1 all defeated 55516, seed7 40391
+baseline-identical. flat120 default-off 84/4/112 final_hash
+cd280674714a981d ironmarshal_sim=0.
+Left: stage 3 enemy memory table, Allied functional survival,
+counter trigger proof in forced scenarios.

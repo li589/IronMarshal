@@ -666,11 +666,17 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
         && ld(&SIDE) == 1
         && count_standing(LAB) == 0
         && frame - ld(&LAB_QUEUE_FRAME) < 3600
+        && (!STAGE2_LAB_VALIDATE_ON
+            || get(me(), Prop::Factory_Building_Type).unwrap_or(0) == ty(LAB).0
+            || frame - ld(&LAB_QUEUE_FRAME) < 60)
         && yard_hp >= 70
         && !doomed
         && !air_crisis
     {
         st(&PACK_DELAYS, ld(&PACK_DELAYS) + 1);
+        if get(me(), Prop::Factory_Building_Type).unwrap_or(0) == ty(LAB).0 {
+            st(&PACK_DELAY_VALID, ld(&PACK_DELAY_VALID) + 1);
+        }
         if frame % 3000 < 45 {
             Line::new()
                 .text("ironmarshal: crisis pack delayed lab queue age ")

@@ -76,6 +76,14 @@ pub(crate) const RULES_REDIRECT_ON: bool = true;
 pub(crate) const DEPOT_INSURANCE_ON: bool = true;
 pub(crate) const REBUILD_DEPOT_ON: bool = true;
 pub(crate) const POSTLAB_COMP_ON: bool = false;
+/// Stage-2 switches (2026-12-29, AI/PLAN.md): rebuild prereq
+/// coverage, MCV factory validation, depot insurance relax,
+/// lab-queue factory validation + expansion-saving timeout.
+pub(crate) const STAGE2_REBUILD_PREREQ_ON: bool = true;
+pub(crate) const STAGE2_MCV_VALIDATE_ON: bool = true;
+pub(crate) const STAGE2_DEPOT_RELAX_ON: bool = true;
+pub(crate) const STAGE2_LAB_VALIDATE_ON: bool = true;
+pub(crate) const STAGE2_EXPAND_TIMEOUT_ON: bool = false; // ablated Death1 42973 vs 55516
 /// MCV-completion switches (2026-12-28, feature/mcv-complete):
 /// zombie replacement MCV queued behind a deep vehicle queue and
 /// the war factory died before it completed (Allied brutal limbo).
@@ -299,6 +307,17 @@ pub(crate) static SUPPORT_PIPELINE: AtomicI64 = AtomicI64::new(0);
 pub(crate) static SUPPORT_STANDING_PREV: AtomicI64 = AtomicI64::new(0);
 pub(crate) static SUPPORT_PIPELINE_SINCE: AtomicI64 = AtomicI64::new(-100000);
 pub(crate) static DEPOT_INSURANCE_QUEUED: AtomicI64 = AtomicI64::new(0);
+/// Stage-2 counters (AI/PLAN.md).
+pub(crate) static REBUILD_PREREQ_SKIPS: AtomicI64 = AtomicI64::new(0);
+pub(crate) static MCV_QUEUE_CONFIRMED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static MCV_QUEUE_FAILED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static MCV_QUEUE_COMPLETED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static MCV_CONFIRMED_FRAME: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static DEPOT_INSURANCE_BUILT: AtomicI64 = AtomicI64::new(0);
+pub(crate) static DEPOT_STANDING_PREV: AtomicI64 = AtomicI64::new(0);
+pub(crate) static EXPAND_SAVING_SINCE: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static EXPAND_SAVING_TIMEOUT: AtomicI64 = AtomicI64::new(0);
+pub(crate) static PACK_DELAY_VALID: AtomicI64 = AtomicI64::new(0);
 pub(crate) static MCV_QUEUE_CANCELS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static INSURANCE_MCV_QUEUED: AtomicI64 = AtomicI64::new(0);
 pub(crate) static MCV_FUND_SELLS: AtomicI64 = AtomicI64::new(0);

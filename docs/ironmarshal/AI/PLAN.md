@@ -67,3 +67,8 @@ MEM_LOCAL_HOLD。5 种子 A/B，平均存活 +15% 且计数触发才保留。
 
 确定性核心、兼容指纹、寻路默认关、Visible+audit 公平、素材
 不进仓、PR base=li589/IronMarshal main、游戏在跑不覆盖部署。
+
+## 阶段二执行记录（2026-12-29，feature/stage2-mcv）
+A2-A5 已落地；LAB stamp 团队席有害改单席门控，expansion
+超时消融有害保持关。验收全格与阶段一基线逐项相同，
+audit 零，flat120 hash 不变。详见 BENCH phase 2。
