@@ -455,15 +455,34 @@ pub fn pick_vehicle(
     // remembered air scales AA at 1 per 4 aircraft, cap 6, and
     // the main core (12) is rebuilt before AA beyond the floor
     // unless a real air group (>= 6) is remembered.
-    let want_aa = if aa_floor_on {
+    let mut want_aa = if aa_floor_on {
         aa_want(enemy_air, side)
     } else if enemy_air > 0 {
         (enemy_air / 4 + 2).min(4)
     } else {
         0
     };
-    if own_main < 12 && own_anti_air >= 2 && enemy_air < 6 {
-        return VehiclePick::Main;
+    // Comprehensive-plan phase 1 (SIMPLE_SUGGEST A1): the old
+    // `own_main < 12 && own_anti_air >= 2 && enemy_air < 6` early
+    // return of Main made Support/Advanced unreachable whenever
+    // the main core stayed under 12 -- Allied main peaked at 10
+    // vs Brutal, so Prism/Mirage stayed 0 for whole matches even
+    // after the lab stood. Cap AA at the floor of 2 until the
+    // core exists (or a real air group >= 6 is remembered) and
+    // fall through to the support/advanced ratios, which carry
+    // their own main floors (support >= 6, advanced 1-per-3/2).
+    if own_main < 12 && enemy_air < 6 {
+        if lab {
+            want_aa = want_aa.min(2);
+        } else if own_anti_air >= 2 {
+            // Pre-lab keep the old core-first discipline: v1
+            // fallthrough queued 7 V3 before frame 15016 in
+            // every Soviet cell (standing-only support count
+            // re-queued the ratio each visit) and regressed
+            // amazon/Death1. Allied Prism/Mirage and Yuri
+            // advanced are lab-gated anyway.
+            return VehiclePick::Main;
+        }
     }
     if own_anti_air < want_aa {
         return VehiclePick::AntiAir;
@@ -496,7 +515,7 @@ pub fn pick_vehicle(
     // instead of 1 per 2, money stays in Grizzly mass. But the
     // 2000 money gate meant Prism never queued at all (ally seed13:
     // money pinned under 1100, veh2 0 all match after the lab) --
-    // Allied gate is 700 so the lab actually changes the army.
+    // Allied gate is 0 (allied-lab round) so the lab changes the army.
     let adv_div = if side == 1 { 3 } else { 2 };
     // Soviet Apoc same diagnosis (stage5): veh2 0 all match on
     // amazon1/7 and Death1 -- money >= 2000 never aligns with a
@@ -1316,7 +1335,20 @@ pub fn prereqs_of(slot: usize, side: i64) -> &'static [usize] {
         SLOT_WAR_FACTORY | SLOT_RADAR | SLOT_SHIPYARD => &[SLOT_REFINERY],
         SLOT_LAB => &[SLOT_RADAR],
         SLOT_DEPOT => &[SLOT_WAR_FACTORY],
-        SLOT_DEFENSE => &[SLOT_BARRACKS],
+        SLOT_DEFENSE => {
+            // Soviet Tesla / Allied Prism tower need radar to be
+            // buildable (economy.rs defense note); the table
+            // omitted it, so missing_prereq never redirected a
+            // radar-less defense queue and the rebuild loop
+            // deadlocked on async refusals (SIMPLE_SUGGEST B1/A4).
+            // Yuri psychic tower kept barracks-only pending INI
+            // verification.
+            if side == 2 {
+                &[SLOT_BARRACKS]
+            } else {
+                &[SLOT_BARRACKS, SLOT_RADAR]
+            }
+        }
         SLOT_AA_DEFENSE => &[SLOT_RADAR],
         SLOT_SUPER1 | SLOT_SUPER2 => &[SLOT_LAB],
         SLOT_HARVESTER => &[SLOT_REFINERY, SLOT_WAR_FACTORY],

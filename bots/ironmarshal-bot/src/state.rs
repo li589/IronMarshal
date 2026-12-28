@@ -282,6 +282,22 @@ pub(crate) static ZOMBIE_MCV_QUEUED: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ZOMBIE_ENG_QUEUED: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ZOMBIE_ANCHOR: AtomicI64 = AtomicI64::new(0);
 pub(crate) static RULE_REDIRECTS: AtomicI64 = AtomicI64::new(0);
+/// Comprehensive-plan phase 1 counters: advanced/support units
+/// actually queued, and how many of those queued while the main
+/// core was under 12 (the old pick_vehicle short-circuit zone).
+pub(crate) static VEH2_QUEUED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static SUPPORT_QUEUED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static VEH2_BLOCK_MAINCORE: AtomicI64 = AtomicI64::new(0);
+/// Queued-not-delivered advanced/support pipeline (same lesson
+/// as AA pipeline: standing-only counts re-queue the ratio every
+/// visit while units sit in the factory queue -- v1 queued 7 V3
+/// before frame 15016 in every Soviet cell).
+pub(crate) static VEH2_PIPELINE: AtomicI64 = AtomicI64::new(0);
+pub(crate) static VEH2_STANDING_PREV: AtomicI64 = AtomicI64::new(0);
+pub(crate) static VEH2_PIPELINE_SINCE: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static SUPPORT_PIPELINE: AtomicI64 = AtomicI64::new(0);
+pub(crate) static SUPPORT_STANDING_PREV: AtomicI64 = AtomicI64::new(0);
+pub(crate) static SUPPORT_PIPELINE_SINCE: AtomicI64 = AtomicI64::new(-100000);
 pub(crate) static DEPOT_INSURANCE_QUEUED: AtomicI64 = AtomicI64::new(0);
 pub(crate) static MCV_QUEUE_CANCELS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static INSURANCE_MCV_QUEUED: AtomicI64 = AtomicI64::new(0);

@@ -2899,3 +2899,40 @@ ally-seen gated off in team seats, wasm ops/layout chaos;
 ops_max <=443066. flat120 default-off 84/4/112 final_hash
 cd280674714a981d ironmarshal_sim=0.
 Left: Allied functional survival, Prism/Mirage, 4v4 win.
+
+## Comprehensive plan phase 1 (2026-12-29, feature/comprehensive-plan)
+
+Plan: docs/ironmarshal/AI/PLAN.md (from AI/SIMPLE_SUGGEST.md +
+Analysis.pdf). Phase 1 = A1 pick_vehicle short-circuit + B1
+defense prereq radar + counters.
+
+Diagnosis: decision.rs own_main<12 early return Main made
+Support/Advanced unreachable; Allied main peaked 10 vs Brutal so
+Prism/Mirage 0 all match after lab stood. SLOT_DEFENSE prereqs
+omitted RADAR (Tesla/Prism tower need it), rebuild loop could
+deadlock on async refusals.
+
+Ablations: v1 unconditional fallthrough queued 7 V3 before
+15016 in every Soviet cell (standing-only support count
+re-queues ratio each visit): amazon b20/69650, b23/76885,
+b22/71475, Death1 42677 (baseline 50740), reverted shape.
+v2 + veh2/support pipeline accounting (standing+queued,
+1800f decay): Soviet b24/74175, amazon7 b27/85754, Death7
+48564 but Death1 40874, Yuri b1/50567. v3 lab-gated
+fallthrough (pre-lab core-first kept) + pipeline kept.
+
+Acceptance v3 (wasm 94db0c63, audit all zero, stopped=no,
+ops_max <=435149): 1v1 Brutal Soviet alive b22 spent71025
+(baseline b23/68850), Allied alive 40000 limbo b0 spent62564
+baseline-identical (veh2q/supq/blockcore 1/0/1 -- lab stood
+~27015 with veh1, one Prism queued, Mirage main>=6 never
+held; functional survival still NOT achieved), Yuri alive
+b1 spent50567 (baseline b6/76694, regression recorded;
+veh2q/supq 0 all match so pipeline inert there, chaos/layout
+suspect). amazon normal b24/73475, b28/81925, b24/74516
+(baseline b24/76770, b29/85542, b24/72070). 4v4 Death seed1
+all defeated 55516 (baseline 50740), seed7 40391 (baseline
+36974). flat120 default-off 84/4/112 final_hash
+cd280674714a981d ironmarshal_sim=0.
+Left: phase 2 MCV/depot dead chains + rebuild prereq cover,
+phase 3 enemy memory table, Yuri regression isolate.
