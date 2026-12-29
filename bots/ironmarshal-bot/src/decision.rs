@@ -1355,7 +1355,17 @@ pub fn prereqs_of(slot: usize, side: i64) -> &'static [usize] {
         SLOT_INFANTRY | SLOT_INFANTRY2 | SLOT_ENGINEER | SLOT_SCOUT => &[SLOT_BARRACKS],
         SLOT_HERO => &[SLOT_BARRACKS, SLOT_LAB],
         SLOT_VEHICLE | SLOT_ANTI_AIR => &[SLOT_WAR_FACTORY],
-        SLOT_VEHICLE2 | SLOT_SUPPORT => &[SLOT_WAR_FACTORY, SLOT_LAB],
+        SLOT_VEHICLE2 => &[SLOT_WAR_FACTORY, SLOT_LAB],
+        SLOT_SUPPORT => {
+            // Stage-4 audit (B3): Soviet V3 unlocks on radar,
+            // not lab (economy.rs queue guard already encodes
+            // this); Mirage/Magnetron need the lab.
+            if side == 0 {
+                &[SLOT_WAR_FACTORY, SLOT_RADAR]
+            } else {
+                &[SLOT_WAR_FACTORY, SLOT_LAB]
+            }
+        }
         SLOT_AIRCRAFT => {
             // Allied aircraft come from the airforce command
             // (radar slot); Kirov / Floating Disc also need lab.

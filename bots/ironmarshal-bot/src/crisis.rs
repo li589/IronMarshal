@@ -626,6 +626,7 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
     // pack, lose MCV, no economy at all). A doomed yard or one
     // under half HP still packs -- staying is certain death then.
     if relocate && army < 8 && !doomed && yard_hp >= 50 {
+        st(&CRISIS_NOPACK, ld(&CRISIS_NOPACK) + 1);
         if frame % 3000 < 45 {
             Line::new()
                 .text("ironmarshal: crisis no-pack army ")
@@ -653,6 +654,7 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
         && !forced_pack
         && yard_hp >= 50
     {
+        st(&CRISIS_COOLDOWN_BLOCK, ld(&CRISIS_COOLDOWN_BLOCK) + 1);
         return false;
     }
     let reloc_cap = if RELOC_CAP3_ON && ld(&SIDE) == 1 && ld(&ALLY_SEEN_MAX) == 0 {

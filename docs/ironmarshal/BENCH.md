@@ -3061,3 +3061,42 @@ ironmarshal_sim=0.
 Left: team-seat engineer availability (chain harmful there),
 Yuri engineer gate never aligns, Allied functional base
 (b1 lab only), 4v4 win vs Brutal.
+
+## Stage 4 rules audit + counters (2026-12-29, feature/stage4-rules)
+
+Probe: start() now logs every side-table type name the engine
+rules do not resolve (TYPE_UNRESOLVED + side/slot/name). First
+probe found five dead slots beyond the known YGAT: Allied hero
+TANYA, Yuri aircraft DISC, naval/naval2 BOOMER, support MAGNET.
+Candidate probe confirmed real names resolve: TANY, DISK, BSUB,
+TELE (also MIND/CAOS/VIRUS resolve, unused). Fixed side table;
+Yuri anti_air is now empty (no dedicated AA vehicle; aliasing
+YTNK would double-collect in collect_army, gatling main is the
+AA arm). B3: prereqs_of support Soviet = war+radar (V3), Allied/
+Yuri war+lab, matching economy queue guard. B4 shipyard prereq
+kept refinery in table; queue gate additionally requires radar+
+3 refineries+frame28500, so bench never isolates the INI edge;
+recorded unverified in RULES.md. Yuri defense prereq still
+barracks-only, unverified.
+
+Counters (s4 status line): type_unres/rule_redir/qref/ref_other/
+waveblk/waveheld/nopack/coolblk/shiprej/navalq/swq. Trigger
+proof: type_unres 0 all cells after fix; qref 189-282, waveblk
+88-828, waveheld 0-383, nopack Allied brutal 37, coolblk
+165-299, navalq Allied brutal 193 / Soviet 4, swq 0-4.
+rule_redir 0 and shiprej 0 in every cell incl BayOPigs forced
+water cell (shipyard never queued there) -- unverified, honest.
+
+Acceptance wasm c9e4492a (audit zero, stopped=no, ops_max
+<=481203 Death1 over 450k soft cap, under 500k hard):
+1v1 Brutal Soviet alive b22 spent71025 baseline-identical;
+Allied alive 40000 b2 objects17 spent74922 (baseline b1
+spent67948, hero TANY now queueable); Yuri alive b1 spent50567
+baseline-identical (DISK/BSUB/TELE slots live, cell unchanged).
+amazon normal b24/73475, b28/81925, b24/74516 identical.
+4v4 Death seed1 all defeated 51742 (baseline 47419 improved),
+seed7 47471 identical. BayOPigs normal alive b28 spent81135.
+flat120 default-off 84/4/112 final_hash cd280674714a981d sim=0.
+Left: rule_redir/shiprej trigger proof, shipyard+yuri-defense
+INI prereq edges, team-seat engineer, 4v4 win vs Brutal,
+stage 5 navy/deployment/rendering.

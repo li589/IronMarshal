@@ -549,3 +549,8 @@ Release packaging should cover all of them:
   仅1栋实验室）；低门槛/任务预留消融有害关；团队席链有害
   （Death1 55516->47419 计数器/ops轨迹偏移如实记），团队席
   工程师可用性与尤里工程师永不排队遗留。下一阶段四规则核实。
+- 2026-12-29 stage4 rules audit (feature/stage4-rules): type-name
+  probe found TANYA/DISC/BOOMER/MAGNET dead slots, fixed to
+  TANY/DISK/BSUB/TELE, Yuri anti_air empty, V3 prereq radar;
+  s4 counters in status line; Allied brutal b1->b2, Death1
+  47419->51742, amazon/Death7 identical. Next stage5.
