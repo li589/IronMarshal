@@ -1,0 +1,573 @@
+//! Kirov Doctrine ("基洛夫学说"): clean strategy distilled from the measured
+//! winning recipe of the built-in VERA AI (which beats Brutal Original AI
+//! in ~32.7k ticks with 0 buildings lost, 4v4 in ~32.1k ticks).
+//!
+//! Recipe measured via `--ai-report-dir` on VERA AI vs Brutal:
+//! - Engineers capture neutral tech oil wells early (`CAOILD` x3-4) and
+//!   scout dogs (DOG x12) reveal the map -> steady passive oil income
+//!   plus 12 harvesters across 4-6 refineries (credits pile into 5 figures,
+//!   never starved at 0-20).
+//! - Build order reaches radar + LAB to unlock Kirov (`ZEP`, `AIRCRAFT`
+//!   slot), then mass-produces Kirovs with multiple war factories.
+//! - Kirovs fly over static tower walls (prism/tesla + bunkers that stop
+//!   ground waves) and demolish enemy YARD -> war factory -> refinery ->
+//!   power -> remaining structures.
+//!
+//! Engineering notes for this engine:
+//! - `queue_production` executes asynchronously (input delay ~15 ticks),
+//!   so naive polling of `Factory.Vehicle.Queued` re-submits and floods
+//!   the queue to 30. All war-factory production uses strict single-item
+//!   JIT (only order when queue is observed completely empty and >=120f
+//!   since the last order).
+//! - Airship `ZEP` routes to the land Vehicle factory queue; we pull both
+//!   `take_product(KIND_VEHICLE)` and `take_product(KIND_AIRCRAFT)` when
+//!   ready so nothing sits ready on the factory.
+//! - Fair play: `bot_audit` all zero; enemy reads via `Visible` only.
+
+use crate::*;
+
+pub(crate) static KD_BQUEUE_AT: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static KD_LAST_SLOT: AtomicI64 = AtomicI64::new(-1);
+pub(crate) static KD_LAST_SLOT_AT: AtomicI64 = AtomicI64::new(0);
+pub(crate) static KD_SKIP_UNTIL: [AtomicI64; SLOTS] = [const { AtomicI64::new(0) }; SLOTS];
+pub(crate) static KD_BREADY_SINCE: AtomicI64 = AtomicI64::new(-1);
+pub(crate) static KD_DREADY_SINCE: AtomicI64 = AtomicI64::new(-1);
+pub(crate) static KD_VQ_AT: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static KD_INF_Q_AT: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static KD_ENG_Q_AT: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static KD_OIL_SCAN_AT: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static KD_HOME_ORDER_AT: AtomicI64 = AtomicI64::new(0);
+pub(crate) static KD_SW_ARMY_AT: AtomicI64 = AtomicI64::new(0);
+pub(crate) static KD_LAST_ENEMY_BLD: AtomicI64 = AtomicI64::new(0);
+pub(crate) static KD_SCOUT_IDX: AtomicI64 = AtomicI64::new(0);
+pub(crate) static KD_ZEP_OR_DER: AtomicI64 = AtomicI64::new(0);
+pub(crate) static KD_RAIDS: AtomicI64 = AtomicI64::new(0);
+
+fn kd_is_oil(bt: i64) -> bool {
+    let oil_t = ld(&TECH_TYPES[0]);
+    oil_t != 0 && bt == oil_t
+}
+
+fn kd_oil_raids(yard_cell: Cell, frame: i64) {
+    if frame - ld(&KD_OIL_SCAN_AT) < 300 {
+        return;
+    }
+    st(&KD_OIL_SCAN_AT, frame);
+    let house = me();
+
+    // Top up engineers (target 3) through barracks, well clear of infantry queue.
+    let eng_n = count_standing(ENGINEER);
+    let iq = get(house, Prop::Factory_Infantry_Queued).unwrap_or(0);
+    if eng_n < 3
+        && !ty(ENGINEER).is_none()
+        && count_standing(BARRACKS) > 0
+        && iq == 0
+        && frame - ld(&KD_ENG_Q_AT) >= 600
+    {
+        if house.order(&Order::queue_production(ty(ENGINEER))).is_ok() {
+            st(&KD_ENG_Q_AT, frame);
+        }
+    }
+
+    // Find idle engineers (Guard/AreaGuard/Stop).
+    let mut engs = [Techno(NO_HANDLE); 8];
+    let en = collect(ENGINEER, &mut engs, 0).min(8);
+    let mut free_engs = [Techno(NO_HANDLE); 8];
+    let mut fn_n = 0usize;
+    for &e in &engs[..en] {
+        let m = get(e, Prop::Mission).unwrap_or(-1);
+        if m == Mission::Guard as i64 || m == Mission::AreaGuard as i64 || m == Mission::Stop as i64 {
+            if fn_n < free_engs.len() {
+                free_engs[fn_n] = e;
+                fn_n += 1;
+            }
+        }
+    }
+    if fn_n == 0 {
+        return;
+    }
+
+    // Scan neutral buildings for unowned oil wells (Relation::Neutral).
+    let mut find = Find::objects()
+        .seen_by(house)
+        .where_prop(Prop::Category, Op::Eq, Category::Building as i64)
+        .where_prop(Prop::Relation, Op::Eq, Relation::Neutral as i64);
+    let mut page = [NO_HANDLE; 32];
+    let mut oil_cells: [Cell; 12] = [Cell::at(0, 0); 12];
+    let mut oil_objs: [Techno; 12] = [Techno(NO_HANDLE); 12];
+    let mut oil_n = 0usize;
+    let mut after = 0;
+    for _ in 0..3 {
+        let Ok((count, next)) = find.page(&mut page, after) else {
+            break;
+        };
+        for &raw in &page[..count] {
+            let b = Techno(raw);
+            let bt = get(b, Prop::Type).unwrap_or(0);
+            if !kd_is_oil(bt) {
+                continue;
+            }
+            if let Ok(c) = get(b, Prop::Cell).map(Cell) {
+                if oil_n < oil_cells.len() {
+                    // Skip oil wells that already have one of our engineers adjacent/incoming.
+                    let mut claimed = false;
+                    for &e in &engs[..en] {
+                        if let Ok(ec) = get(e, Prop::Cell).map(Cell) {
+                            if distance2(ec, c) <= 36 {
+                                claimed = true;
+                                break;
+                            }
+                        }
+                    }
+                    if !claimed {
+                        oil_cells[oil_n] = c;
+                        oil_objs[oil_n] = b;
+                        oil_n += 1;
+                    }
+                }
+            }
+        }
+        if next == 0 {
+            break;
+        }
+        after = next;
+    }
+    if oil_n == 0 {
+        return;
+    }
+
+    // Assign each free engineer to the nearest distinct unclaimed oil well.
+    let mut used_oil = [false; 12];
+    for ei in 0..fn_n {
+        let eng = free_engs[ei];
+        let Ok(ec) = get(eng, Prop::Cell).map(Cell) else {
+            continue;
+        };
+        let mut best: Option<usize> = None;
+        let mut best_d = i64::MAX;
+        for i in 0..oil_n {
+            if used_oil[i] {
+                continue;
+            }
+            let d = distance2(ec, oil_cells[i]);
+            if d < best_d {
+                best_d = d;
+                best = Some(i);
+            }
+        }
+        if let Some(i) = best {
+            used_oil[i] = true;
+            if house.order(&Order::capture_building(&[eng], oil_objs[i])).is_ok() {
+                // Keep local loops from resending same well in same pass.
+            }
+        }
+    }
+    let _ = yard_cell;
+}
+
+fn kd_scout_dogs(yard_cell: Cell, frame: i64) {
+    let house = me();
+    let dog_ty = ty(SCOUT_UNIT);
+    let dogs_n = count_standing(SCOUT_UNIT);
+    let iq = get(house, Prop::Factory_Infantry_Queued).unwrap_or(0);
+    // Keep ~6 scout dogs for map fog reveal (cheap, never touches heavy queue).
+    if dogs_n < 6
+        && !dog_ty.is_none()
+        && count_standing(BARRACKS) > 0
+        && iq == 0
+        && frame - ld(&KD_INF_Q_AT) >= 900
+    {
+        if house.order(&Order::queue_production(dog_ty)).is_ok() {
+            st(&KD_INF_Q_AT, frame);
+        }
+    }
+    if frame % 300 >= 15 || dogs_n == 0 || dog_ty.is_none() {
+        return;
+    }
+    let mut dogs = [Techno(NO_HANDLE); 12];
+    let dn = collect(SCOUT_UNIT, &mut dogs, 0).min(12);
+    let mut idx = ld(&KD_SCOUT_IDX);
+    for &dog in &dogs[..dn] {
+        let m = get(dog, Prop::Mission).unwrap_or(-1);
+        // Reassign idle dogs or dogs sitting at home to public waypoints.
+        let near_home = get(dog, Prop::Cell)
+            .map(Cell)
+            .is_ok_and(|c| distance2(c, yard_cell) <= 225);
+        if (m == Mission::Guard as i64 || m == Mission::Stop as i64 || m == Mission::AreaGuard as i64 || near_home)
+            && frame - ld(&KD_HOME_ORDER_AT) >= 0
+        {
+            // Pick a waypoint >20 cells from yard.
+            for _ in 0..8 {
+                let n = (idx.rem_euclid(8)) as u32;
+                idx += 1;
+                if let Ok(wp) = get(Waypoint::number(n), Prop::Cell).map(Cell) {
+                    if distance2(wp, yard_cell) > 400 {
+                        let _ = house.order(&Order::move_to(&[dog], wp));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    st(&KD_SCOUT_IDX, idx);
+}
+
+fn kd_build(yard_cell: Cell, frame: i64) {
+    let house = me();
+    // Async-refusal guard: if last queued building never entered queue, skip slot.
+    let last_slot = ld(&KD_LAST_SLOT);
+    if last_slot >= 0 {
+        let el = frame - ld(&KD_LAST_SLOT_AT);
+        if el >= 90 && el <= 600 {
+            if get(house, Prop::Factory_Building_Queued).unwrap_or(0) == 0 {
+                let s = last_slot as usize;
+                if s < SLOTS {
+                    st(&KD_SKIP_UNTIL[s], frame + 3600);
+                }
+                st(&KD_LAST_SLOT, -1);
+            } else {
+                st(&KD_LAST_SLOT, -1);
+            }
+        } else if el > 600 {
+            st(&KD_LAST_SLOT, -1);
+        }
+    }
+
+    if get(house, Prop::Factory_Defense_Ready).unwrap_or(0) != 0 {
+        if ld(&KD_DREADY_SINCE) < 0 {
+            st(&KD_DREADY_SINCE, frame);
+        }
+        let product = TypeRef(get(house, Prop::Factory_Defense_Type).unwrap_or(0));
+        if frame - ld(&KD_DREADY_SINCE) > 1500 {
+            let _ = house.order(&Order::cancel_production(product));
+            st(&KD_DREADY_SINCE, -1);
+        } else {
+            place(product, yard_cell);
+            return;
+        }
+    } else {
+        st(&KD_DREADY_SINCE, -1);
+    }
+    if get(house, Prop::Factory_Building_Ready).unwrap_or(0) != 0 {
+        if ld(&KD_BREADY_SINCE) < 0 {
+            st(&KD_BREADY_SINCE, frame);
+        }
+        let product = TypeRef(get(house, Prop::Factory_Building_Type).unwrap_or(0));
+        if frame - ld(&KD_BREADY_SINCE) > 1500 {
+            let _ = house.order(&Order::cancel_production(product));
+            st(&KD_BREADY_SINCE, -1);
+        } else {
+            place(product, yard_cell);
+            return;
+        }
+    } else {
+        st(&KD_BREADY_SINCE, -1);
+    }
+
+    let bq = get(house, Prop::Factory_Building_Queued).unwrap_or(0);
+    let dq = get(house, Prop::Factory_Defense_Queued).unwrap_or(0);
+    let bt = get(house, Prop::Factory_Building_Type).unwrap_or(0);
+    let po = get(house, Prop::PowerOutput).unwrap_or(0);
+    let pd = get(house, Prop::PowerDrain).unwrap_or(0);
+    let low_power = get(house, Prop::LowPower).unwrap_or(0) != 0;
+    let pow_n = count_standing(POWER);
+
+    // Power closed loop: positive margin always first.
+    if (low_power || po < pd + 30) && pow_n < 14 && !ty(POWER).is_none() {
+        if bq > 0 {
+            if bt != 0 && bt != ty(POWER).0 && frame - ld(&KD_BQUEUE_AT) >= 120 {
+                let _ = house.order(&Order::cancel_production(TypeRef(bt)));
+                st(&KD_BQUEUE_AT, frame);
+            }
+        } else if frame - ld(&KD_BQUEUE_AT) >= 240 {
+            if house.order(&Order::queue_production(ty(POWER))).is_ok() {
+                st(&KD_BQUEUE_AT, frame);
+            }
+        }
+        return;
+    }
+
+    if bq != 0 || frame - ld(&KD_BQUEUE_AT) < 240 {
+        return;
+    }
+
+    // Coherent build order reaching radar + lab early (Kirov prereqs), then
+    // multiple war factories for Kirov speed and refineries for economy.
+    let radar_n = count_standing(RADAR);
+    let order: [(usize, i64); 22] = [
+        (POWER, 1),
+        (REFINERY, 1),
+        (BARRACKS, 1),
+        (WAR_FACTORY, 1),
+        (POWER, 2),
+        (REFINERY, 2),
+        (WAR_FACTORY, 2),
+        (RADAR, 1),
+        (POWER, 3),
+        (DEFENSE, 2),
+        (REFINERY, 3),
+        (LAB, 1),
+        (WAR_FACTORY, 3),
+        (REFINERY, 4),
+        (WAR_FACTORY, 4),
+        (DEFENSE, 3),
+        (REFINERY, 5),
+        (WAR_FACTORY, 5),
+        (WAR_FACTORY, 6),
+        (REFINERY, 6),
+        (POWER, 5),
+        (WAR_FACTORY, 7),
+    ];
+    for &(slot, target) in &order {
+        if target == 0 || count_standing(slot) >= target {
+            continue;
+        }
+        if slot >= SLOTS || frame < ld(&KD_SKIP_UNTIL[slot]) || ty(slot).is_none() {
+            continue;
+        }
+        if slot == DEFENSE {
+            if ld(&SIDE) != 2 && radar_n == 0 {
+                continue;
+            }
+            if dq != 0 {
+                continue;
+            }
+            if house.order(&Order::queue_production(ty(slot))).is_ok() {
+                st(&KD_BQUEUE_AT, frame);
+                st(&KD_LAST_SLOT, slot as i64);
+                st(&KD_LAST_SLOT_AT, frame);
+            }
+            return;
+        }
+        if house.order(&Order::queue_production(ty(slot))).is_ok() {
+            st(&KD_BQUEUE_AT, frame);
+            st(&KD_LAST_SLOT, slot as i64);
+            st(&KD_LAST_SLOT_AT, frame);
+            return;
+        }
+    }
+}
+
+fn kd_train(frame: i64) {
+    let house = me();
+    // Pull ready products from BOTH vehicle and aircraft factories (ZEP
+    // uses the land vehicle queue in stock rules).
+    if get(house, Prop::Factory_Vehicle_Ready).unwrap_or(0) != 0 {
+        let _ = house.order(&Order::take_product(KIND_VEHICLE));
+    }
+    if get(house, Prop::Factory_Aircraft_Ready).unwrap_or(0) != 0 {
+        let _ = house.order(&Order::take_product(KIND_AIRCRAFT));
+    }
+    if count_standing(WAR_FACTORY) == 0 || ty(VEHICLE).is_none() {
+        return;
+    }
+
+    // Strict single-item JIT: never stack orders during input delay.
+    let vq = get(house, Prop::Factory_Vehicle_Queued).unwrap_or(0);
+    let vt = get(house, Prop::Factory_Vehicle_Type).unwrap_or(0);
+    if vq != 0 || vt != 0 || frame - ld(&KD_VQ_AT) < 120 {
+        return;
+    }
+
+    let refineries = count_standing(REFINERY);
+    let cur_harv = count_standing(HARVESTER);
+    let want_harv = (refineries * 3).min(12).max(3);
+    let kirov_unlocked = count_standing(LAB) > 0 && count_standing(RADAR) > 0 && !ty(AIRCRAFT).is_none();
+    let zep_n = if kirov_unlocked { count_standing(AIRCRAFT) } else { 0 };
+    let cur_aa = count_standing(ANTI_AIR);
+    let main_t = count_standing(VEHICLE);
+
+    let chosen = if refineries > 0 && cur_harv < want_harv && !ty(HARVESTER).is_none() {
+        HARVESTER
+    } else if kirov_unlocked && zep_n < 24 {
+        // Kirov doctrine: once unlocked, war factories mass Kirovs.
+        AIRCRAFT
+    } else if main_t < 8 {
+        // Small home defense armor until Kirovs are online.
+        VEHICLE
+    } else if cur_aa < 2 && !ty(ANTI_AIR).is_none() {
+        ANTI_AIR
+    } else {
+        // All prerequisites met and army stocked: still build Kirovs if possible.
+        if kirov_unlocked { AIRCRAFT } else { VEHICLE }
+    };
+    let ct = ty(chosen);
+    if !ct.is_none() && house.order(&Order::queue_production(ct)).is_ok() {
+        st(&KD_VQ_AT, frame);
+        if chosen == ANTI_AIR {
+            st(&QUEUED_AA, ld(&QUEUED_AA) + 1);
+        } else if chosen == VEHICLE {
+            st(&QUEUED_VEHICLES, ld(&QUEUED_VEHICLES) + 1);
+        }
+    }
+}
+
+fn kd_pick_enemy_building(from: Cell) -> Option<(Techno, Cell)> {
+    let mut find = Find::objects()
+        .seen_by(me())
+        .where_prop(Prop::Visible, Op::Eq, 1)
+        .where_prop(Prop::Relation, Op::Eq, Relation::Enemy as i64)
+        .where_prop(Prop::Category, Op::Eq, Category::Building as i64);
+    let mut page = [NO_HANDLE; 32];
+    let mut after = 0;
+    let mut best: Option<(Techno, Cell, i64)> = None;
+    for _ in 0..3 {
+        let Ok((count, next)) = find.page(&mut page, after) else {
+            break;
+        };
+        for &raw in &page[..count] {
+            let b = Techno(raw);
+            let Ok(cell) = get(b, Prop::Cell).map(Cell) else {
+                continue;
+            };
+            let bt = get(b, Prop::Type).unwrap_or(0);
+            let mut w = 4i64;
+            for side in 0..SIDES.len() {
+                for (slot, ws) in [
+                    (YARD, 12i64),
+                    (SUPER1, 11),
+                    (SUPER2, 11),
+                    (WAR_FACTORY, 10),
+                    (REFINERY, 9),
+                    (POWER, 8),
+                    (RADAR, 6),
+                    (BARRACKS, 5),
+                    (LAB, 4),
+                    (DEFENSE, 2),
+                    (AA_DEFENSE, 2),
+                ] {
+                    if ld(&TYPES[side][slot]) != 0 && ld(&TYPES[side][slot]) == bt {
+                        w = ws;
+                    }
+                }
+            }
+            let score = w * 100_000 - distance2(cell, from) * 8;
+            if best.map_or(true, |(_, _, bs)| score > bs) {
+                best = Some((b, cell, score));
+            }
+        }
+        if next == 0 {
+            break;
+        }
+        after = next;
+    }
+    best.map(|(b, c, _)| (b, c))
+}
+
+fn kd_air_strikes(yard_cell: Cell, frame: i64) {
+    if frame - ld(&KD_SW_ARMY_AT) < 300 {
+        return;
+    }
+    st(&KD_SW_ARMY_AT, frame);
+    if ty(AIRCRAFT).is_none() {
+        return;
+    }
+    let mut zeps = [Techno(NO_HANDLE); 64];
+    let zn = collect(AIRCRAFT, &mut zeps, 0).min(64);
+    if zn == 0 {
+        return;
+    }
+    // Centroid of Kirovs for distance scoring.
+    let (mut cx, mut cy, mut cn) = (0i64, 0i64, 0i64);
+    for &z in &zeps[..zn] {
+        if let Ok(c) = get(z, Prop::Cell).map(Cell) {
+            cx += i64::from(c.x());
+            cy += i64::from(c.y());
+            cn += 1;
+        }
+    }
+    let front = if cn > 0 {
+        Cell::at((cx / cn) as u16, (cy / cn) as u16)
+    } else {
+        yard_cell
+    };
+
+    if let Some((target_b, tcell)) = kd_pick_enemy_building(front) {
+        st(&KD_LAST_ENEMY_BLD, tcell.0);
+        // Only command Kirovs that are not already attacking, so in-flight
+        // bombing runs never get their orders interrupted.
+        let mut idle_z = [Techno(NO_HANDLE); 64];
+        let mut iz = 0usize;
+        for &z in &zeps[..zn] {
+            let m = get(z, Prop::Mission).unwrap_or(-1);
+            if m != Mission::Attack as i64 {
+                idle_z[iz] = z;
+                iz += 1;
+            }
+        }
+        if iz > 0 {
+            if me().order(&Order::attack(&idle_z[..iz], target_b)).is_ok() {
+                st(&KD_RAIDS, ld(&KD_RAIDS) + 1);
+            }
+        }
+        return;
+    }
+
+    // No visible enemy building right now: push Kirovs to last known enemy base
+    // sector (attack-move reveals fog and auto-acquires structures on arrival).
+    let go_cell = if ld(&KD_LAST_ENEMY_BLD) != 0 {
+        Cell(ld(&KD_LAST_ENEMY_BLD))
+    } else {
+        // Explore a public waypoint far from yard.
+        let mut chosen = yard_cell;
+        for i in 0..8 {
+            let n = ((ld(&KD_SCOUT_IDX) + i as i64).rem_euclid(8)) as u32;
+            if let Ok(c) = get(Waypoint::number(n), Prop::Cell).map(Cell) {
+                if distance2(c, yard_cell) > 900 {
+                    chosen = c;
+                    break;
+                }
+            }
+        }
+        chosen
+    };
+    if go_cell.0 != yard_cell.0 {
+        // Send Kirovs that are far from the goal / sitting idle.
+        let mut idle_z = [Techno(NO_HANDLE); 64];
+        let mut iz = 0usize;
+        for &z in &zeps[..zn] {
+            let m = get(z, Prop::Mission).unwrap_or(-1);
+            if m != Mission::Attack as i64 && iz < 64 {
+                idle_z[iz] = z;
+                iz += 1;
+            }
+        }
+        if iz > 0 {
+            let _ = order_attack_move(&idle_z[..iz], go_cell);
+        }
+    }
+}
+
+fn kd_home_defense(yard_cell: Cell, frame: i64) {
+    if frame % 45 >= 15 {
+        return;
+    }
+    scan_enemy_composition(yard_cell);
+    let threat = ld(&THREAT_NEAR);
+    if threat < 4 {
+        return;
+    }
+    if frame - ld(&KD_HOME_ORDER_AT) < 450 {
+        return;
+    }
+    st(&KD_HOME_ORDER_AT, frame);
+    // Ground defenders (armor + infantry, never Kirovs) rally to the yard.
+    let mut units = [Techno(NO_HANDLE); 96];
+    let mut n = collect(VEHICLE, &mut units, 0);
+    n = collect(INFANTRY, &mut units, n);
+    n = collect(INFANTRY2, &mut units, n);
+    n = collect(ANTI_AIR, &mut units, n);
+    if n > 0 {
+        let _ = order_attack_move(&units[..n.min(80)], yard_cell);
+    }
+}
+
+pub(crate) fn kirov_doc_tick(yard_cell: Cell) {
+    let frame = i64::from(frame());
+    kd_oil_raids(yard_cell, frame);
+    kd_scout_dogs(yard_cell, frame);
+    kd_train(frame);
+    kd_build(yard_cell, frame);
+    kd_home_defense(yard_cell, frame);
+    kd_air_strikes(yard_cell, frame);
+}
