@@ -44,6 +44,8 @@ pub(crate) static KD_ZEP_OR_DER: AtomicI64 = AtomicI64::new(0);
 pub(crate) static KD_RAIDS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static KD_AQ_AT: AtomicI64 = AtomicI64::new(-100000);
 pub(crate) static KD_GROUND_AT: AtomicI64 = AtomicI64::new(0);
+pub(crate) static KD_BAR_AT: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static KD_NAPSIS_AT: AtomicI64 = AtomicI64::new(-100000);
 pub(crate) static KD_YARD_POS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static KD_DEPLOY_AT: AtomicI64 = AtomicI64::new(-100000);
 pub(crate) static KD_DEPLOY_TRIES: AtomicI64 = AtomicI64::new(0);
@@ -51,6 +53,111 @@ pub(crate) static KD_DEPLOY_TRIES: AtomicI64 = AtomicI64::new(0);
 fn kd_is_oil(bt: i64) -> bool {
     let oil_t = ld(&TECH_TYPES[0]);
     oil_t != 0 && bt == oil_t
+}
+
+fn kd_napsis_ty() -> TypeRef {
+    TypeRef::techno_type("NAPSIS").unwrap_or(TypeRef(0))
+}
+
+fn kd_has_napsis() -> bool {
+    let t = kd_napsis_ty();
+    !t.is_none() && !owned(me(), t).is_none()
+}
+
+/// Non-Soviet barracks JIT: take ready infantry out (critical so finished
+/// engineers/dogs never wedge the queue), and submit at most one unit
+/// when Infantry queue is observed empty and >=120f since last order.
+fn kd_barracks_other(frame: i64) {
+    if get(me(), Prop::Factory_Infantry_Ready).unwrap_or(0) != 0 {
+        let _ = me().order(&Order::take_product(KIND_INFANTRY));
+    }
+    if count_standing(BARRACKS) == 0 { return; }
+    let house = me();
+    let q = get(house, Prop::Factory_Infantry_Queued).unwrap_or(0);
+    let t = get(house, Prop::Factory_Infantry_Type).unwrap_or(0);
+    if q != 0 || t != 0 || frame - ld(&KD_BAR_AT) < 120 { return; }
+    let eng_n = if ty(ENGINEER).is_none() { 99 } else { count_standing(ENGINEER) };
+    let dog_n = if ty(SCOUT_UNIT).is_none() { 99 } else { count_standing(SCOUT_UNIT) };
+    let inf_n = count_standing(INFANTRY);
+    let chosen = if eng_n < 3 && !ty(ENGINEER).is_none() {
+        Some(ENGINEER)
+    } else if dog_n < 4 && !ty(SCOUT_UNIT).is_none() {
+        Some(SCOUT_UNIT)
+    } else if inf_n < 10 {
+        Some(INFANTRY)
+    } else {
+        None
+    };
+    if let Some(slot) = chosen {
+        let ct = ty(slot);
+        if !ct.is_none() && house.order(&Order::queue_production(ct)).is_ok() {
+            st(&KD_BAR_AT, frame);
+        }
+    }
+}
+
+/// Oil-claim dispatch only (production handled by kd_barracks_other).
+fn kd_oil_claims_only(yard_cell: Cell, frame: i64) {
+    if frame - ld(&KD_OIL_SCAN_AT) < 300 { return; }
+    st(&KD_OIL_SCAN_AT, frame);
+    let house = me();
+    let mut engs = [Techno(NO_HANDLE); 8];
+    let en = collect(ENGINEER, &mut engs, 0).min(8);
+    let mut free_engs = [Techno(NO_HANDLE); 8];
+    let mut fn_n = 0usize;
+    for &e in &engs[..en] {
+        let m = get(e, Prop::Mission).unwrap_or(-1);
+        if m == Mission::Guard as i64 || m == Mission::AreaGuard as i64 || m == Mission::Stop as i64 {
+            if fn_n < free_engs.len() { free_engs[fn_n] = e; fn_n += 1; }
+        }
+    }
+    if fn_n == 0 { return; }
+    let mut find = Find::objects().seen_by(house)
+        .where_prop(Prop::Category, Op::Eq, Category::Building as i64)
+        .where_prop(Prop::Relation, Op::Eq, Relation::Neutral as i64);
+    let mut page = [NO_HANDLE; 32];
+    let mut oil_cells: [Cell; 12] = [Cell::at(0, 0); 12];
+    let mut oil_objs: [Techno; 12] = [Techno(NO_HANDLE); 12];
+    let mut oil_n = 0usize;
+    let mut after = 0;
+    for _ in 0..3 {
+        let Ok((count, next)) = find.page(&mut page, after) else { break };
+        for &raw in &page[..count] {
+            let b = Techno(raw);
+            if !kd_is_oil(get(b, Prop::Type).unwrap_or(0)) { continue; }
+            if let Ok(c) = get(b, Prop::Cell).map(Cell) {
+                if oil_n < oil_cells.len() {
+                    let mut claimed = false;
+                    for &e in &engs[..en] {
+                        if let Ok(ec) = get(e, Prop::Cell).map(Cell) {
+                            if distance2(ec, c) <= 36 { claimed = true; break; }
+                        }
+                    }
+                    if !claimed { oil_cells[oil_n] = c; oil_objs[oil_n] = b; oil_n += 1; }
+                }
+            }
+        }
+        if next == 0 { break; }
+        after = next;
+    }
+    if oil_n == 0 { return; }
+    let mut used_oil = [false; 12];
+    for ei in 0..fn_n {
+        let eng = free_engs[ei];
+        let Ok(ec) = get(eng, Prop::Cell).map(Cell) else { continue };
+        let mut best: Option<usize> = None;
+        let mut best_d = i64::MAX;
+        for i in 0..oil_n {
+            if used_oil[i] { continue; }
+            let d = distance2(ec, oil_cells[i]);
+            if d < best_d { best_d = d; best = Some(i); }
+        }
+        if let Some(i) = best {
+            used_oil[i] = true;
+            let _ = house.order(&Order::capture_building(&[eng], oil_objs[i]));
+        }
+    }
+    let _ = yard_cell;
 }
 
 fn kd_oil_raids(yard_cell: Cell, frame: i64) {
@@ -244,25 +351,29 @@ fn kd_train_other(frame: i64) {
     let refineries = count_standing(REFINERY);
     let cur_harv = count_standing(HARVESTER);
     let harv_need = if side == 2 {
-        // Yuri SMIN unpacks into a refinery (YAREFN) with regenerating slaves:
-        // count standing SMIN vehicles is blind, gate by refinery count instead.
-        refineries < 4 && !ty(HARVESTER).is_none()
+        // Yuri SMIN unpacks into refinery: keep <=3 extra SMIN only if refs low.
+        refineries < 3 && !ty(HARVESTER).is_none()
     } else {
         let want_h = (refineries * 3).min(10).max(3);
         cur_harv < want_h && !ty(HARVESTER).is_none()
     };
     let main_t = count_standing(VEHICLE);
-    let target_tanks = if side == 1 { 14 } else { 5 };
+    let target_tanks = if side == 1 { 8 } else { 5 };
     let cur_aa = if ty(ANTI_AIR).is_none() { 99 } else { count_standing(ANTI_AIR) };
+    let lab_on = count_standing(LAB) > 0;
     let zep_n = if air_cat == 1 && !ty(AIRCRAFT).is_none() { count_standing(AIRCRAFT) } else { 0 };
+    let v2_n = if ty(VEHICLE2).is_none() { 99 } else { count_standing(VEHICLE2) };
 
-    let land_air_ready = count_standing(LAB) > 0 && count_standing(RADAR) > 0;
     let chosen = if harv_need {
         HARVESTER
     } else if main_t < target_tanks {
         VEHICLE
-    } else if air_cat == 1 && zep_n < 20 && (side == 1 || land_air_ready) {
+    } else if air_cat == 1 && zep_n < 22 && (side == 1 || lab_on) {
+        // Yuri DISK requires YAWEAP + YATECH (lab), not radar.
         AIRCRAFT
+    } else if side == 1 && lab_on && v2_n < 16 && !ty(VEHICLE2).is_none() {
+        // Allied Prism tank SREF requires GAWEAP + GATECH.
+        VEHICLE2
     } else if cur_aa < 2 && !ty(ANTI_AIR).is_none() {
         ANTI_AIR
     } else {
@@ -383,33 +494,23 @@ fn kd_air_strikes_other(yard_cell: Cell, frame: i64) {
         }
     }
 
-    // Ground armor pushes (Allied Grizzly / Yuri YTNK groups): send >=12-tank
-    // groups toward known enemy sector when not defending a heavy siege.
-    if count_standing(VEHICLE) >= 12 && frame - ld(&KD_GROUND_AT) >= 2400 {
-        if ld(&THREAT_NEAR) < 8 {
-            let mut tanks = [Techno(NO_HANDLE); 96];
-            let tn = collect(VEHICLE, &mut tanks, 0).min(96);
-            if tn >= 12 {
-                let send = tn - (tn / 4).max(1);
-                let target = if ld(&KD_LAST_ENEMY_BLD) != 0 {
-                    Cell(ld(&KD_LAST_ENEMY_BLD))
-                } else {
-                    let mut t = yard_cell;
-                    for i in 0..8 {
-                        let n = ((i + ld(&KD_SCOUT_IDX)) as u32).rem_euclid(8);
-                        if let Ok(c) = get(Waypoint::number(n), Prop::Cell).map(Cell) {
-                            if distance2(c, yard_cell) > 900 {
-                                t = c;
-                                break;
-                            }
-                        }
-                    }
-                    t
-                };
-                if order_attack_move(&tanks[..send], target) {
-                    st(&KD_GROUND_AT, frame);
-                    st(&WAVES, ld(&WAVES) + 1);
-                }
+    // Ground armor pushes: Prism (VEHICLE2) + Grizzly/YTNK toward key targets.
+    let mut tanks = [Techno(NO_HANDLE); 96];
+    let mut tn = if ty(VEHICLE2).is_none() { 0 } else { collect(VEHICLE2, &mut tanks, 0) };
+    tn = collect(VEHICLE, &mut tanks, tn.min(96));
+    let v2_n = if ty(VEHICLE2).is_none() { 0 } else { count_standing(VEHICLE2) };
+    let enough = if side == 1 { v2_n >= 6 || tn >= 14 } else { tn >= 14 };
+    if enough && frame - ld(&KD_GROUND_AT) >= 2400 && ld(&THREAT_NEAR) < 8 {
+        let tn_send = tn.min(24);
+        let send = tn_send - (tn_send / 4).max(1);
+        if let Some((target_b, _)) = kd_pick_enemy_building(yard_cell) {
+            if me().order(&Order::attack(&tanks[..send], target_b)).is_ok() {
+                st(&KD_GROUND_AT, frame);
+                st(&WAVES, ld(&WAVES) + 1);
+            }
+        } else if ld(&KD_LAST_ENEMY_BLD) != 0 {
+            if order_attack_move(&tanks[..send], Cell(ld(&KD_LAST_ENEMY_BLD))) {
+                st(&KD_GROUND_AT, frame);
             }
         }
     }
@@ -503,45 +604,45 @@ fn kd_build(yard_cell: Cell, frame: i64) {
     let order: [(usize, i64); 22] = if side == 1 {
         [
             (POWER, 1), (REFINERY, 1), (BARRACKS, 1), (WAR_FACTORY, 1), (POWER, 2), (RADAR, 1),
-            (DEFENSE, 3), (REFINERY, 2), (WAR_FACTORY, 2), (RADAR, 4), (POWER, 3), (LAB, 1),
-            (DEFENSE, 4), (REFINERY, 3), (WAR_FACTORY, 3), (WAR_FACTORY, 4), (REFINERY, 4),
-            (POWER, 4), (POWER, 5), (WAR_FACTORY, 5), (WAR_FACTORY, 6), (REFINERY, 5),
+            (DEFENSE, 2), (LAB, 1), (REFINERY, 2), (WAR_FACTORY, 2), (DEPOT, 1), (RADAR, 4),
+            (DEFENSE, 4), (POWER, 3), (WAR_FACTORY, 3), (REFINERY, 3), (WAR_FACTORY, 4),
+            (REFINERY, 4), (POWER, 4), (WAR_FACTORY, 5), (POWER, 5), (REFINERY, 5),
         ]
     } else if side == 2 {
+        // Slot 99 = NAPSIS psychic beacon: member of retail PrerequisiteRadar
+        // group (unlike YAGRND) and buildable by YuriCountry, unlocking YATECH lab.
         [
-            (POWER, 1), (REFINERY, 1), (BARRACKS, 1), (WAR_FACTORY, 1), (POWER, 2), (REFINERY, 2),
-            (WAR_FACTORY, 2), (RADAR, 1), (POWER, 3), (DEFENSE, 2), (LAB, 1), (REFINERY, 3),
-            (WAR_FACTORY, 3), (WAR_FACTORY, 4), (DEFENSE, 3), (REFINERY, 4), (WAR_FACTORY, 5),
-            (POWER, 4), (POWER, 5), (WAR_FACTORY, 6), (POWER, 6), (REFINERY, 5),
+            (POWER, 1), (REFINERY, 1), (BARRACKS, 1), (WAR_FACTORY, 1), (POWER, 2), (RADAR, 1),
+            (99, 1), (LAB, 1), (WAR_FACTORY, 2), (POWER, 3), (REFINERY, 3), (WAR_FACTORY, 3),
+            (REFINERY, 4), (WAR_FACTORY, 4), (POWER, 4), (WAR_FACTORY, 5), (POWER, 4),
+            (POWER, 4), (POWER, 4), (POWER, 4), (POWER, 4), (POWER, 4),
         ]
     } else {
         [
-            (POWER, 1),
-            (REFINERY, 1),
-            (BARRACKS, 1),
-            (WAR_FACTORY, 1),
-            (POWER, 2),
-            (REFINERY, 2),
-            (WAR_FACTORY, 2),
-            (RADAR, 1),
-            (POWER, 3),
-            (DEFENSE, 2),
-            (REFINERY, 3),
-            (LAB, 1),
-            (WAR_FACTORY, 3),
-            (REFINERY, 4),
-            (WAR_FACTORY, 4),
-            (DEFENSE, 3),
-            (REFINERY, 5),
-            (WAR_FACTORY, 5),
-            (WAR_FACTORY, 6),
-            (REFINERY, 6),
-            (POWER, 5),
-            (WAR_FACTORY, 7),
+            (POWER, 1), (REFINERY, 1), (BARRACKS, 1), (WAR_FACTORY, 1), (POWER, 2), (REFINERY, 2),
+            (WAR_FACTORY, 2), (RADAR, 1), (POWER, 3), (DEFENSE, 2), (REFINERY, 3), (LAB, 1),
+            (WAR_FACTORY, 3), (REFINERY, 4), (WAR_FACTORY, 4), (DEFENSE, 3), (REFINERY, 5),
+            (WAR_FACTORY, 5), (WAR_FACTORY, 6), (REFINERY, 6), (POWER, 5), (WAR_FACTORY, 7),
         ]
     };
     for &(slot, target) in &order {
-        if target == 0 || count_standing(slot) >= target {
+        if target == 0 {
+            continue;
+        }
+        if slot == 99 {
+            if side == 2 && !kd_has_napsis() && frame >= ld(&KD_NAPSIS_AT) {
+                let nt = kd_napsis_ty();
+                if !nt.is_none() {
+                    st(&KD_NAPSIS_AT, frame + 900);
+                    if house.order(&Order::queue_production(nt)).is_ok() {
+                        st(&KD_BQUEUE_AT, frame);
+                        return;
+                    }
+                }
+            }
+            continue;
+        }
+        if count_standing(slot) >= target {
             continue;
         }
         if slot >= SLOTS || frame < ld(&KD_SKIP_UNTIL[slot]) || ty(slot).is_none() {
@@ -795,8 +896,13 @@ fn kd_home_defense(yard_cell: Cell, frame: i64) {
 
 pub(crate) fn kirov_doc_tick(yard_cell: Cell) {
     let frame = i64::from(frame());
-    kd_oil_raids(yard_cell, frame);
-    kd_scout_dogs(yard_cell, frame);
+    if ld(&SIDE) != 0 {
+        kd_barracks_other(frame);
+        kd_oil_claims_only(yard_cell, frame);
+    } else {
+        kd_oil_raids(yard_cell, frame);
+        kd_scout_dogs(yard_cell, frame);
+    }
     kd_train(frame);
     kd_build(yard_cell, frame);
     kd_home_defense(yard_cell, frame);
