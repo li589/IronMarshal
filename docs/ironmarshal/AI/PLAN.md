@@ -103,3 +103,15 @@ Cap total queued at 3/team seat retained (Death1 56317, Death7
 seat (red), want2 29884, priority 41071 rejected. Solo cells
 baseline-identical. Engineer survival in team seats remains
 open; stage 5 next.
+
+## Stage 5 execution record (2026-12-29, feature/stage5-navy)
+Navy/unit deployment only; rendering last. Shipyard money
+gate dropped (gate audit: money<1000 blocked BayOPigs 339 /
+Pacific 119 after frame 28500), capital ships join sorties +
+hurt-ship retreat + wave-target fallback (counters 0 in bench,
+capital never stands -- unverified), support standoff retained
+(amz13 b24->26, Pacific b22->23). GI deploy ablated harmful
+both versions (Allied defeated 32470 / limbo b0, deployed peak
+0-2 despite orders) -- switch off, code kept. BayOPigs b29,
+Death1 56317 / Death7 47471 baseline-identical, 4v4 still
+not won. Detail BENCH stage 5.

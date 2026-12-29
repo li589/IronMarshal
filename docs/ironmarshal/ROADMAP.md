@@ -560,3 +560,6 @@ Release packaging should cover all of them:
   51742->56317, Death7 identical), cap2/dispatch ops-stopped
   red, want2 29884, priority 41071 task_b24 spam rejected.
   Solo/amazon baseline-identical. Next stage5.
+
+- Stage 5 (2026-12-29): navy use + support standoff retained;
+  GI deploy off after ablation; rendering remains last.
