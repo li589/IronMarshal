@@ -1431,7 +1431,7 @@ pub fn depot_insurance_wanted(
     depots: i64,
     mcvs: i64,
     refineries: i64,
-    _labs: i64,
+    labs: i64,
     frame: i64,
     money: i64,
     army: i64,
@@ -1443,8 +1443,7 @@ pub fn depot_insurance_wanted(
         && mcvs == 0
         && refineries >= 2
         && side != 2
-        && frame >= 18000
-        && money >= 1000
+        && ((frame >= 18000 && money >= 1000) || (labs >= 1 && money >= 400))
         && army >= 10
         && !defending
 }

@@ -534,3 +534,7 @@ Release packaging should cover all of them:
   (A1 lab-gated pick_vehicle fallthrough + pipeline, B1
   defense radar prereq, counters). Next phase 2 MCV/depot
   dead chains, phase 3 enemy memory table (4v4 lever).
+
+- 2026-12-29 阶段二 MCV/depot 死链+重建前置全覆盖
+  (feature/stage2-mcv)：验收基线逐项相同，阶段三敌情
+  记忆表为下一杠杆。
