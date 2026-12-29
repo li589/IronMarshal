@@ -554,3 +554,9 @@ Release packaging should cover all of them:
   TANY/DISK/BSUB/TELE, Yuri anti_air empty, V3 prereq radar;
   s4 counters in status line; Allied brutal b1->b2, Death1
   47419->51742, amazon/Death7 identical. Next stage5.
+- 2026-12-29 team-seat engineer (feature/team-engineer): team
+  seats already queue 5-6 engineers/seat, availability lost to
+  far dispatch deaths; total-queued cap 3 retained (Death1
+  51742->56317, Death7 identical), cap2/dispatch ops-stopped
+  red, want2 29884, priority 41071 task_b24 spam rejected.
+  Solo/amazon baseline-identical. Next stage5.

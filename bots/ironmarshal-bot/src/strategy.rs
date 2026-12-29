@@ -428,7 +428,7 @@ pub(crate) fn strategy(yard_cell: Cell) {
             .num(ld(&NEUTRAL_CLOSE))
             .log();
         Line::new()
-            .text("ironmarshal: engchain queued/max/task_b/n/s/resblk/gateblk/coolblk/team/houses ")
+            .text("ironmarshal: engchain queued/max/task_b/n/s/resblk/gateblk/coolblk/team/houses/tcapblk/tdispblk ")
             .num(ld(&ENG_QUEUED))
             .text("/")
             .num(ld(&ENG_MAX))
@@ -448,6 +448,10 @@ pub(crate) fn strategy(yard_cell: Cell) {
             .num(ld(&ENG_TEAM_SEEN))
             .text("/")
             .num(ld(&ENG_HOUSES))
+            .text("/")
+            .num(ld(&ENG_TEAM_CAP_BLOCK))
+            .text("/")
+            .num(ld(&ENG_TEAM_DISP_BLOCK))
             .log();
         Line::new()
             .text("ironmarshal: s4 type_unres/rule_redir/qref/ref_other/waveblk/waveheld/nopack/coolblk/shiprej/navalq/swq ")

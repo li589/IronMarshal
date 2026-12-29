@@ -1640,7 +1640,23 @@ pub(crate) fn bridge_doctrine(yard_cell: Cell, frame: i64, current: Mode) {
         gate_inc(1);
         return;
     }
-    if frame - ld(&BRIDGE_REPAIR_FRAME) < if urgent { 450 } else { 1350 } {
+    // Team dispatch discipline: baseline task_b 9-15/seat with
+    // bridge_no_eng still 37-52 -- engineers are re-dispatched
+    // far and die. Team seats re-dispatch slower and only walk
+    // far for a real bridge hut, not any neutral.
+    let team_disp = ENG_TEAM_DISPATCH_ON && ld(&ENG_TEAM_SEEN) != 0;
+    if frame - ld(&BRIDGE_REPAIR_FRAME)
+        < if urgent {
+            450
+        } else if team_disp {
+            2700
+        } else {
+            1350
+        }
+    {
+        if team_disp {
+            st(&ENG_TEAM_DISP_BLOCK, ld(&ENG_TEAM_DISP_BLOCK) + 1);
+        }
         gate_inc(2);
         return;
     }
@@ -1688,7 +1704,7 @@ pub(crate) fn bridge_doctrine(yard_cell: Cell, frame: i64, current: Mode) {
                     continue;
                 }
                 if let Ok(cell) = get(hut, Prop::Cell).map(Cell) {
-                    if distance2(cell, yard_cell) <= 3600
+                    if distance2(cell, yard_cell) <= if team_disp && !is_hut { 900 } else { 3600 }
                         && me()
                             .order(&Order::capture_building(&[engineer], hut))
                             .is_ok()
@@ -2115,11 +2131,16 @@ pub(crate) fn queue_engineer(money: i64, army: i64, priority: bool) {
     // mixed-side so team gate already covers them; Allied gate
     // 6000/18 makes replacement delay the fatal term.
     let solo = ld(&ENG_TEAM_SEEN) == 0 && i64::from(frame()) >= 3000 && ld(&SIDE) == 1;
-    let want = if ENG_RESERVE2_ON && solo { 2 } else { 1 };
+    let team = ld(&ENG_TEAM_SEEN) != 0;
+    let want = if (ENG_RESERVE2_ON && solo) || (ENG_TEAM_WANT2_ON && team) {
+        2
+    } else {
+        1
+    };
     // Priority slot is replacement-only: queueing the second
     // engineer ahead of infantry in team seats ablated Death1
     // 55516 -> 40865 (queued 4/seat, bridge dispatch spam).
-    if priority && !solo {
+    if priority && !solo && !(ENG_TEAM_PRIORITY_ON && team) {
         return;
     }
     let standing = count_standing(ENGINEER);
@@ -2157,8 +2178,18 @@ pub(crate) fn queue_engineer(money: i64, army: i64, priority: bool) {
         st(&ENG_GATE_BLOCK, ld(&ENG_GATE_BLOCK) + 1);
         return;
     }
+    // Team cap: baseline team seats queue 5-6 engineers/seat and
+    // still read bridge_no_eng 37-52 -- replacements die on far
+    // dispatches. Cap total queued so the drain stops; zombie /
+    // opening-oil engineers stay exempt.
+    if ENG_TEAM_CAP3_ON && team && !zombie && !eng_early && ld(&ENG_QUEUED) >= 3 {
+        st(&ENG_TEAM_CAP_BLOCK, ld(&ENG_TEAM_CAP_BLOCK) + 1);
+        return;
+    }
     let cooldown = if ENG_COOLDOWN_FAST_ON && solo {
         1500
+    } else if ENG_TEAM_WANT2_ON && team {
+        3000
     } else {
         4500
     };
