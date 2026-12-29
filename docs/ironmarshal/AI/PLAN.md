@@ -94,3 +94,12 @@ radar prereq in table. B4 shipyard INI edge unverified (queue
 gate masks it). D counters landed as s4 status line; rule_redir
 and shiprej zero in all cells incl BayOPigs, trigger proof open.
 Allied brutal b2, Death1 51742, rest baseline-identical.
+
+## Team-seat engineer execution record (2026-12-29, feature/team-engineer)
+Team queue count was not the constraint (5-6/seat, task_b 9-15,
+bridge_no_eng 37-52): dispatch deaths drain replacements.
+Cap total queued at 3/team seat retained (Death1 56317, Death7
+47471 identical); cap2 and dispatch discipline ops-stopped a
+seat (red), want2 29884, priority 41071 rejected. Solo cells
+baseline-identical. Engineer survival in team seats remains
+open; stage 5 next.

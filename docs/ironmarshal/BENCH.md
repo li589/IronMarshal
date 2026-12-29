@@ -3100,3 +3100,41 @@ flat120 default-off 84/4/112 final_hash cd280674714a981d sim=0.
 Left: rule_redir/shiprej trigger proof, shipyard+yuri-defense
 INI prereq edges, team-seat engineer, 4v4 win vs Brutal,
 stage 5 navy/deployment/rendering.
+
+## Team-seat engineer (2026-12-29, feature/team-engineer)
+
+Diagnosis: team seats already queue plenty of engineers under the
+retained want-1/no-priority path -- Death1 baseline (wasm
+f41e36b6, stage4) queued 5-6/seat, task_b 9-15, max standing 1,
+yet s3gate bridge_no_eng still 37-52. Availability does not
+follow queue count: engineers die or walk far on repeated
+neutral dispatches and replacements drain the infantry queue.
+All-switches-off refactor Death1 51742 baseline-identical
+(inert proof). Counters: engchain gains tcapblk/tdispblk.
+
+Ablations (Death1, baseline all defeated 51742, Death7 47471):
+- team total-queued cap 3 (zombie/opening-oil exempt):
+  Death1 56317 (cap bound once, seat5 4th queue at 34381
+  blocked), Death7 47471 baseline-identical. RETAINED.
+- cap 2: Death1 53717 but seat2 ops-stopped 36016, native AI
+  takeover -- red cell, rejected.
+- dispatch discipline (team re-dispatch 2700, non-hut radius
+  30): Death1 ran 60000 but seat3 ops-stopped 27001 and seat1
+  limbo b0 -- red cell, rejected.
+- want-2 team + cooldown 3000: Death1 29884 disaster.
+- priority replacement team: Death1 41071, task_b 24 spam
+  (confirms engineer-chain finding); cap3+priority identical
+  41071 (cap never binds before the seats fall).
+
+Acceptance (wasm 9607d8ca, audit all zero, stopped=no,
+ops_max <=482036 Death1 over 450k soft cap under 500k hard):
+1v1 Brutal Soviet alive b22 spent71025, Allied alive b2
+spent74922, Yuri alive b1 spent50567 -- all baseline-identical
+(team gate inert solo). amazon normal b24/73475, b28/81925,
+b24/74516 identical. 4v4 Death seed1 all defeated 56317
+(baseline 51742), seed7 47471 identical. Still no 4v4 win vs
+Brutal; single-seed Death1 gain is one blocked queue, chaos
+caveat recorded. flat120 default-off 84/4/112 final_hash
+cd280674714a981d ironmarshal_sim=0.
+Left: team engineer survival/dispatch quality (want2/priority/
+dispatch all harmful or ops-red), Yuri engineer gate, stage 5.

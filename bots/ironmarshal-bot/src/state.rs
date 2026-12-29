@@ -123,6 +123,17 @@ pub(crate) const ENG_GATE_LOW_ON: bool = false;
 pub(crate) const ENG_QUEUE_FIRST_ON: bool = true;
 pub(crate) const ENG_COOLDOWN_FAST_ON: bool = true;
 pub(crate) const ENG_TASK_RESERVE_ON: bool = false;
+/// Team-seat engineer variants (feature/team-engineer): the solo
+/// chain in team seats ablated Death1 55516 -> 40865 (queued
+/// 4/seat, bridge dispatch spam, infantry starved), and even the
+/// retained want-1/no-priority team path queues 5-6/seat with
+/// task_b 9-15 while bridge_no_eng stays 37-52 -- engineers die
+/// or walk far, availability does not follow queue count.
+/// One switch per mechanism, ablated on Death1/7.
+pub(crate) const ENG_TEAM_CAP3_ON: bool = true;
+pub(crate) const ENG_TEAM_WANT2_ON: bool = false;
+pub(crate) const ENG_TEAM_DISPATCH_ON: bool = false;
+pub(crate) const ENG_TEAM_PRIORITY_ON: bool = false;
 /// The dispatch key of the bot's one trigger.
 pub(crate) const ON_REFUSED: i32 = 1;
 /// A scouted start counts as reached within this many cells.
@@ -284,6 +295,8 @@ pub(crate) static ENG_COOLDOWN_BLOCK: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ENG_TEAM_SEEN: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ENG_TEAM_FRAME: AtomicI64 = AtomicI64::new(-100000);
 pub(crate) static ENG_HOUSES: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ENG_TEAM_CAP_BLOCK: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ENG_TEAM_DISP_BLOCK: AtomicI64 = AtomicI64::new(0);
 /// Engineer task reservation: handle + kind (1 bridge, 2 neutral,
 /// 3 steal) + frame. One engineer, one job: bridge doctrine and
 /// opening capture used to re-task the same engineer mid-route.
