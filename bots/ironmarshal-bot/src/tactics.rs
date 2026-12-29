@@ -1073,11 +1073,7 @@ pub(crate) fn next_start(own: Cell) -> Option<Cell> {
 pub(crate) fn hero_unit() -> Techno {
     let mut units = [Techno(NO_HANDLE); 4];
     let len = collect(HERO, &mut units, 0);
-    if len > 0 {
-        units[0]
-    } else {
-        Techno(NO_HANDLE)
-    }
+    if len > 0 { units[0] } else { Techno(NO_HANDLE) }
 }
 
 pub(crate) fn is_hero_squad(unit: Techno) -> bool {
@@ -1442,5 +1438,95 @@ pub(crate) fn lure(yard_cell: Cell, frame: i64, current: Mode) {
                 .log();
         }
         return;
+    }
+}
+
+/// Stage-5 GI/GGI deploy (Allied only): deployed GI/GGI is the
+/// anti-armor/AA answer, but the bot never toggled it (Logan
+/// playtest). Deploy only in Defend near the yard (a deployed
+/// unit in a wave is a slow target); undeploy when the mode
+/// leaves Defend so the wave can move. Toggle state is read
+/// from Prop::Deployed, never assumed. Cadence 300f.
+pub(crate) fn gi_deploy(yard_cell: Cell, frame: i64, current: Mode) {
+    if !GI_DEPLOY_ON || ld(&SIDE) != 1 || frame % 300 >= 45 {
+        return;
+    }
+    if frame - ld(&S5_GI_FRAME) < 900 {
+        return;
+    }
+    // GGI only: E1 deploy churn froze the defend infantry.
+    let mut inf = [Techno(NO_HANDLE); 64];
+    let len = collect(INFANTRY2, &mut inf, 0);
+    if len == 0 {
+        return;
+    }
+    let mut deployed = 0i64;
+    let mut toggle = [Techno(NO_HANDLE); 64];
+    let mut tlen = 0usize;
+    for &unit in &inf[..len] {
+        let is_dep = get(unit, Prop::Deployed).unwrap_or(0) != 0;
+        if is_dep {
+            deployed += 1;
+        }
+        let near = get(unit, Prop::Cell)
+            .map(Cell)
+            .is_ok_and(|cell| distance2(cell, yard_cell) <= 20 * 20);
+        let want = matches!(current, Mode::Defend) && near && ld(&THREAT_NEAR) > 0;
+        if want != is_dep && (want || is_dep) {
+            toggle[tlen] = unit;
+            tlen += 1;
+        }
+    }
+    if deployed > ld(&S5_GI_DEPLOYED_MAX) {
+        st(&S5_GI_DEPLOYED_MAX, deployed);
+    }
+    if tlen > 0
+        && me()
+            .order(&Order::toggle_infantry_deploy(&toggle[..tlen]))
+            .is_ok()
+    {
+        st(&S5_GI_FRAME, frame);
+        if matches!(current, Mode::Defend) {
+            st(&S5_GI_DEPLOY, ld(&S5_GI_DEPLOY) + tlen as i64);
+        } else {
+            st(&S5_GI_UNDEPLOY, ld(&S5_GI_UNDEPLOY) + tlen as i64);
+        }
+    }
+}
+
+/// Stage-5 support standoff: V3/Mirage/Magnetron must not
+/// face-tank (Logan playtest: missile vehicles point-blank).
+/// A support unit with enemies nearby steps back toward the
+/// yard along its own axis; attack-move re-acquires at range.
+/// Cadence 300f, one order per unit, no wave split.
+pub(crate) fn support_standoff(yard_cell: Cell, frame: i64) {
+    if !SUPPORT_STANDOFF_ON || frame % 300 >= 45 {
+        return;
+    }
+    let mut sup = [Techno(NO_HANDLE); 32];
+    let len = collect(SUPPORT, &mut sup, 0);
+    if len > 0 && len as i64 > ld(&S5_SUPPORT_SEEN) {
+        st(&S5_SUPPORT_SEEN, len as i64);
+    }
+    for &unit in &sup[..len] {
+        if get(unit, Prop::NearbyEnemyCount).unwrap_or(0) == 0 {
+            continue;
+        }
+        let Ok(cell) = get(unit, Prop::Cell).map(Cell) else {
+            continue;
+        };
+        // Step 6 cells toward the yard (integer direction).
+        let dx = i64::from(yard_cell.x()) - i64::from(cell.x());
+        let dy = i64::from(yard_cell.y()) - i64::from(cell.y());
+        let adx = dx.abs().max(1);
+        let ady = dy.abs().max(1);
+        let nx = (i64::from(cell.x()) + dx * 6 / adx.max(ady)).clamp(0, 511) as u16;
+        let ny = (i64::from(cell.y()) + dy * 6 / adx.max(ady)).clamp(0, 511) as u16;
+        if me()
+            .order(&Order::move_to(&[unit], Cell::at(nx, ny)))
+            .is_ok()
+        {
+            st(&S5_STANDOFF, ld(&S5_STANDOFF) + 1);
+        }
     }
 }

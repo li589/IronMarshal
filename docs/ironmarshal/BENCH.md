@@ -3138,3 +3138,50 @@ caveat recorded. flat120 default-off 84/4/112 final_hash
 cd280674714a981d ironmarshal_sim=0.
 Left: team engineer survival/dispatch quality (want2/priority/
 dispatch all harmful or ops-red), Yuri engineer gate, stage 5.
+
+## Stage 5 navy / unit deployment (2026-12-29, feature/stage5-navy)
+
+Rendering explicitly last, not this round. Diagnosis first:
+capital ships (DRED/CARRIER) were queued but naval_sortie only
+collected NAVAL, so the bombardment arm never sailed; shipyard
+gate audit (s5 shipblk_f/r/m) showed frame<28500 blocks ~798
+visits then money<1000 blocks on water maps (BayOPigs 339,
+Pacific 119) while amazon aligns and queues ~31000; GI/GGI
+deploy was never toggled; support (V3/Mirage/Magnetron) had no
+standoff. Counters: s5 status line shipblk_f/r/m,
+navalcap/retreat, gi_dep/undep/max, standoff/supseen.
+
+Mechanisms (one switch each): NAVY_USE (capital in sortie,
+hurt ships retreat to shipyard, wave-target fallback, shipyard
+money gate dropped -- queue pays over build time), GI_DEPLOY
+(toggle by Prop::Deployed read, Defend near yard), SUPPORT_
+STANDOFF (support with nearby enemies steps 6 cells yardward).
+
+Ablations: all-on Allied Brutal alive b2 -> defeated 32470
+(gi_dep 254 orders, deployed peak 2: defend recall undeploys,
+toggle churn), Death1 two seats alive b4/b3 at 60000 (GI chaos,
+not retained on that evidence). No-GI: Allied b2 and Death1
+56317 baseline-identical; standoff alone amz13 b24->26,
+Pacific b22->23. GI v2 (GGI-only, threat gate, 900f cooldown):
+Allied limbo b0, gi_dep 37, deployed peak 0 -- toggle/deployed
+read does not stick in bench; Death1 all defeated 33089.
+GI_DEPLOY retained OFF, code kept. Shipyard money-gate drop
+isolated (v3 = no-GI + money0): BayOPigs shipyard queues,
+b28->29 spent80175; Pacific shipyard still 0 (water check,
+unverified); Death1/Allied baseline-identical. Naval capital/
+retreat counters 0 in every cell -- capital ships never stand
+in bench (fleet cap/money), unverified, honest.
+
+Acceptance (final wasm bd4acf80, audit zero, stopped=no,
+ops_max<=487632): 1v1 Brutal Soviet alive b23 spent69184
+(baseline b22/71025, shipyard queues earlier), Allied alive
+b2 spent74922 identical, Yuri alive b1 spent50567 identical.
+amazon normal b24/67575, b28/76772, b26/73450 (baselines
+b24/73475, b28/81925, b24/74516).
+BayOPigs b29/80175 (baseline b28/81135), Pacific b23/73007
+(baseline b22/73215). 4v4 Death seed1 all defeated 56317,
+seed7 47471, baseline-identical; still no 4v4 win vs Brutal.
+flat120 default-off 84/4/112 final_hash cd280674714a981d
+ironmarshal_sim=0.
+Left: GI deploy toggle semantics, capital-ship production/
+sortie trigger, Pacific water check, rendering last.

@@ -49,6 +49,8 @@ pub(crate) fn strategy(yard_cell: Cell) {
         bridge_doctrine(yard_cell, frame, next);
         congestion_adjust(yard_cell, frame, next);
         naval_sortie(frame);
+        gi_deploy(yard_cell, frame, next);
+        support_standoff(yard_cell, frame);
     }
     if tier().playbook && budget_left() > 300_000 {
         superweapon(yard_cell, frame);
@@ -476,6 +478,30 @@ pub(crate) fn strategy(yard_cell: Cell) {
             .num(ld(&NAVAL_QUEUED))
             .text("/")
             .num(ld(&SW_BUILDING_QUEUED))
+            .log();
+        Line::new()
+            .text(
+                "ironmarshal: s5 shipblk_f/r/m navalcap/retreat gi_dep/undep/max standoff/supseen ",
+            )
+            .num(ld(&S5_SHIP_BLK_FRAME))
+            .text("/")
+            .num(ld(&S5_SHIP_BLK_REF))
+            .text("/")
+            .num(ld(&S5_SHIP_BLK_MONEY))
+            .text(" ")
+            .num(ld(&S5_NAVAL_CAPITAL))
+            .text("/")
+            .num(ld(&S5_NAVAL_RETREAT))
+            .text(" ")
+            .num(ld(&S5_GI_DEPLOY))
+            .text("/")
+            .num(ld(&S5_GI_UNDEPLOY))
+            .text("/")
+            .num(ld(&S5_GI_DEPLOYED_MAX))
+            .text(" ")
+            .num(ld(&S5_STANDOFF))
+            .text("/")
+            .num(ld(&S5_SUPPORT_SEEN))
             .log();
     }
     match next {

@@ -436,6 +436,21 @@ pub(crate) fn build(yard_cell: Cell) {
             }
         }
     }
+    // Stage-5 gate audit: why the shipyard never queues on
+    // water maps (BayOPigs shiprej stayed 0, shipyard 0).
+    if tier().playbook
+        && !ty(SHIPYARD).is_none()
+        && count_standing(RADAR) > 0
+        && count_standing(SHIPYARD) == 0
+    {
+        if i64::from(frame()) < 28500 {
+            st(&S5_SHIP_BLK_FRAME, ld(&S5_SHIP_BLK_FRAME) + 1);
+        } else if count_standing(REFINERY) < 3 {
+            st(&S5_SHIP_BLK_REF, ld(&S5_SHIP_BLK_REF) + 1);
+        } else if get(house, Prop::Money).unwrap_or(0) < 1000 {
+            st(&S5_SHIP_BLK_MONEY, ld(&S5_SHIP_BLK_MONEY) + 1);
+        }
+    }
     // Playtest navy: waterside maps get a shipyard after radar.
     // Water = seen cells passable to float movement near the yard.
     if tier().playbook
@@ -453,7 +468,7 @@ pub(crate) fn build(yard_cell: Cell) {
         // so the old 5000 gate made the shipyard dead code on every
         // waterside map. 1000 matches the building's own cost scale;
         // the queue pays over build time like other buildings.
-        && get(house, Prop::Money).unwrap_or(0) >= 1000
+        && (!NAVY_USE_ON || get(house, Prop::Money).unwrap_or(0) >= 0)
     {
         let frame = i64::from(frame());
         if frame - ld(&WATER_CHECK_FRAME) >= 1800 {
@@ -2030,9 +2045,41 @@ pub(crate) fn naval_sortie(frame: i64) {
         return;
     }
     let mut ships = [Techno(NO_HANDLE); 16];
-    let len = collect(NAVAL, &mut ships, 0);
+    let mut len = collect(NAVAL, &mut ships, 0);
+    // Stage-5: capital ships (Dreadnought/Carrier) were queued
+    // but never collected for a sortie -- the fleet's main
+    // bombardment arm sat at the shipyard. Include NAVAL2
+    // (skip Yuri alias: same handle type as NAVAL).
+    let mut capital = 0i64;
+    if NAVY_USE_ON && ty(NAVAL2).0 != ty(NAVAL).0 {
+        let before = len;
+        len = collect(NAVAL2, &mut ships, len);
+        capital = (len - before) as i64;
+    }
     if len < 3 {
         return;
+    }
+    // Stage-5: hurt ships break off toward the shipyard instead
+    // of dying on station; the healthy remainder sorties.
+    if NAVY_USE_ON {
+        let mut yards = [Techno(NO_HANDLE); 4];
+        let ylen = collect(SHIPYARD, &mut yards, 0);
+        if ylen > 0 {
+            if let Ok(ycell) = get(yards[0], Prop::Cell).map(Cell) {
+                let mut hurt = [Techno(NO_HANDLE); 16];
+                let mut hlen = 0usize;
+                for &ship in &ships[..len] {
+                    if get(ship, Prop::HealthPercent).unwrap_or(100) < 30 {
+                        hurt[hlen] = ship;
+                        hlen += 1;
+                    }
+                }
+                if hlen > 0 && hlen < len {
+                    let _ = me().order(&Order::move_to(&hurt[..hlen], ycell));
+                    st(&S5_NAVAL_RETREAT, ld(&S5_NAVAL_RETREAT) + hlen as i64);
+                }
+            }
+        }
     }
     // Decayed intel only: sailing to a cell last seen 20000
     // frames ago bombards empty shore. Fresh intel first, then
@@ -2041,6 +2088,10 @@ pub(crate) fn naval_sortie(frame: i64) {
         Cell(ld(&INTEL_CELL))
     } else if ld(&ENEMY_PEAK_CELL) != 0 && frame - ld(&ENEMY_PEAK_FRAME) < 18000 {
         Cell(ld(&ENEMY_PEAK_CELL))
+    } else if NAVY_USE_ON && ld(&WAVE_TARGET_CELL) != 0 && frame - ld(&WAVE_FRAME) < 2700 {
+        // Stage-5: support the land wave's shore target when no
+        // fresh intel/peak exists.
+        Cell(ld(&WAVE_TARGET_CELL))
     } else {
         return;
     };
@@ -2050,6 +2101,7 @@ pub(crate) fn naval_sortie(frame: i64) {
     {
         st(&NAVAL_SORTIE_FRAME, frame);
         st(&NAVAL_SORTIES, ld(&NAVAL_SORTIES) + 1);
+        st(&S5_NAVAL_CAPITAL, ld(&S5_NAVAL_CAPITAL) + capital);
         let ship_cell = get(ships[0], Prop::Cell).map(Cell).unwrap_or(Cell(0));
         Line::new()
             .text("ironmarshal: naval sortie ships ")

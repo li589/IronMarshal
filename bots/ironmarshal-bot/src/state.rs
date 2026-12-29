@@ -134,6 +134,12 @@ pub(crate) const ENG_TEAM_CAP3_ON: bool = true;
 pub(crate) const ENG_TEAM_WANT2_ON: bool = false;
 pub(crate) const ENG_TEAM_DISPATCH_ON: bool = false;
 pub(crate) const ENG_TEAM_PRIORITY_ON: bool = false;
+/// Stage-5 switches (2026-12-29, AI/PLAN.md phase 5; rendering
+/// last, not this round): naval use, GI/GGI deploy, support
+/// standoff. One switch per mechanism, ablated separately.
+pub(crate) const NAVY_USE_ON: bool = true;
+pub(crate) const GI_DEPLOY_ON: bool = false; // v1 E1+GGI churn: Allied defeated 32470; v2 GGI-only/threat/900f: limbo b0, deployed peak 0/37 orders, Death1 33089
+pub(crate) const SUPPORT_STANDOFF_ON: bool = true;
 /// The dispatch key of the bot's one trigger.
 pub(crate) const ON_REFUSED: i32 = 1;
 /// A scouted start counts as reached within this many cells.
@@ -612,6 +618,19 @@ pub(crate) static SHIPYARD_WATER_REJECTS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static NAVAL_QUEUED: AtomicI64 = AtomicI64::new(0);
 pub(crate) static SW_BUILDING_QUEUED: AtomicI64 = AtomicI64::new(0);
 pub(crate) static REFUSED_OTHER: AtomicI64 = AtomicI64::new(0);
+/// Stage-5 counters: shipyard gate blocks, naval capital/retreat,
+/// GI deploy orders + deployed peak, support standoff orders.
+pub(crate) static S5_SHIP_BLK_FRAME: AtomicI64 = AtomicI64::new(0);
+pub(crate) static S5_SHIP_BLK_REF: AtomicI64 = AtomicI64::new(0);
+pub(crate) static S5_SHIP_BLK_MONEY: AtomicI64 = AtomicI64::new(0);
+pub(crate) static S5_NAVAL_CAPITAL: AtomicI64 = AtomicI64::new(0);
+pub(crate) static S5_NAVAL_RETREAT: AtomicI64 = AtomicI64::new(0);
+pub(crate) static S5_GI_DEPLOY: AtomicI64 = AtomicI64::new(0);
+pub(crate) static S5_GI_UNDEPLOY: AtomicI64 = AtomicI64::new(0);
+pub(crate) static S5_GI_DEPLOYED_MAX: AtomicI64 = AtomicI64::new(0);
+pub(crate) static S5_STANDOFF: AtomicI64 = AtomicI64::new(0);
+pub(crate) static S5_SUPPORT_SEEN: AtomicI64 = AtomicI64::new(0);
+pub(crate) static S5_GI_FRAME: AtomicI64 = AtomicI64::new(-100000);
 
 pub(crate) fn me() -> House {
     House(ld(&ME))
