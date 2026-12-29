@@ -137,7 +137,17 @@ pub(crate) fn crisis_dest(yard_cell: Cell, peak: Cell) -> Option<(Cell, bool)> {
             } else {
                 0
             };
-            let score = peak_d2.min(6400) * 2 + yard_d2 + ally_bonus - pingpong;
+            // Enemy memory read: destinations near remembered
+            // enemy buildings are penalized (fog-safe relocation).
+            let mem_pen = if STAGE3_MEM_ON {
+                mem_power_near(dest, i64::from(frame())) * 100
+            } else {
+                0
+            };
+            if mem_pen > 0 {
+                st(&MEM_USED, ld(&MEM_USED) + 1);
+            }
+            let score = peak_d2.min(6400) * 2 + yard_d2 + ally_bonus - pingpong - mem_pen;
             if score > top[7].0 {
                 top[7] = (score, dest.0, ally_bonus > 0);
                 let mut i = 7;
@@ -808,6 +818,7 @@ pub(crate) fn relocate_move() -> bool {
         // the selling mission to convert, then deploy. The pack
         // order goes out 450 frames after the trigger and the
         // reverse buildup takes several hundred more.
+        gate_inc(14);
         if frame - ld(&RELOCATE_SINCE) > 1800 {
             st(&RELOCATE_CELL, 0);
             Line::new()

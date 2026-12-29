@@ -48,6 +48,13 @@ Visible 自限固定容量 24 槽敌建筑/防线记忆（5400 帧有效）：
 计数 MEM_BLDG_RECORDED / MEM_TARGET_USED / MEM_TARGET_CLEARED /
 MEM_LOCAL_HOLD。5 种子 A/B，平均存活 +15% 且计数触发才保留。
 
+执行记录（2026-12-29，feature/stage3-intel）：先触发审计
+（六条门挡计数，见 BENCH）再记忆表。记忆零额外扫描记录、
+波次兜底+危机目的地避敌惩罚真实被读（MEM_USED 12/17）；
+Death1 55516 基线相同、Death7 40391->47471，盟军 limbo->
+38501 败回归。+15% 平均存活未达成，记忆保留因计数触发+
+Death7 改善，盟军功能存活仍开放。
+
 ## 阶段四：规则表核实与计数器补齐
 
 - B2 尤里 YGAT/DISC 无效类型名：查游戏 INI 真实名与前置

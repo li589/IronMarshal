@@ -1622,6 +1622,7 @@ pub(crate) fn bridge_doctrine(yard_cell: Cell, frame: i64, current: Mode) {
                 .num(ld(&BRIDGE_CAPTURED))
                 .log();
         } else if frame - ld(&BRIDGE_TARGET_FRAME) < 2700 {
+            gate_inc(2);
             return;
         } else {
             st(&BRIDGE_TARGET, 0);
@@ -1631,7 +1632,12 @@ pub(crate) fn bridge_doctrine(yard_cell: Cell, frame: i64, current: Mode) {
     let repair_risky = enemy_deck >= 3
         || (!urgent && current == Mode::Defend && ld(&THREAT_NEAR) >= 6)
         || frame - ld(&BRIDGE_BLOW_FRAME) < 1800;
-    if frame - ld(&BRIDGE_REPAIR_FRAME) < if urgent { 450 } else { 1350 } || repair_risky {
+    if repair_risky {
+        gate_inc(1);
+        return;
+    }
+    if frame - ld(&BRIDGE_REPAIR_FRAME) < if urgent { 450 } else { 1350 } {
+        gate_inc(2);
         return;
     }
     // On-map engineer only: owned() can pick a queued engineer
@@ -1639,6 +1645,7 @@ pub(crate) fn bridge_doctrine(yard_cell: Cell, frame: i64, current: Mode) {
     let mut engs = [Techno(NO_HANDLE); 4];
     let elen = collect(ENGINEER, &mut engs, 0);
     if elen == 0 {
+        gate_inc(0);
         return;
     }
     let engineer = engs[0];

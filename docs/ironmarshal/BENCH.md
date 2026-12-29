@@ -2967,3 +2967,40 @@ baseline-identical. flat120 default-off 84/4/112 final_hash
 cd280674714a981d ironmarshal_sim=0.
 Left: stage 3 enemy memory table, Allied functional survival,
 counter trigger proof in forced scenarios.
+
+## Stage 3 trigger audit + enemy memory (2026-12-29, feature/stage3-intel)
+
+Gate-blocked counters (s3gate status line, 16 gates) for the six
+playtest complaints. Findings (final wasm 77e10b0b): bridge repair
+blocked mainly by no on-map engineer (Sov56/Yuri63/Allied35-40,
+risky ~0); neutral capture Allied no-eng 17 + other 27, army gate
+0; scout blocked 87-111 (Defend/legs exhausted); crate far/no-unit
+Sov46/Yuri50; idle enemy-at-feet filtered by mission Sov55/
+Yuri149/Allied15 (IDLE_ENGAGE widening ablated harmful earlier,
+kept off); attack blocked by main-core gate Sov718/Allied345/
+Yuri129 + wave gate 201-286; MCV wait Death seats 121-242;
+budget block Death seats up to 436.
+
+Enemy memory: 24-slot Visible-only table, 5400-frame expiry,
+recorded zero-extra-scan inside visible_enemy_building loop.
+Reads: wave target fallback before scout waypoint, retarget
+fallback, crisis destination penalty near remembered buildings
+(MEM_USED Death1 12, Death7 17 -- real decision reads, not
+inert). Ablations: scan-time recording ops flipped budget gates
+Death1 55516->46218/41128, one seat ops-stopped at throttled
+variant; near-oil army16 + scout reissue package Allied alive
+b5 functional but Death1 46218, reverted; remembered-target
+utility +2000 Death1 44832, reverted; mem-defense in verdict
+inert/harmful, count-only.
+
+Acceptance (audit all zero, stopped=no, ops_max <=447025):
+1v1 Brutal Soviet alive b22 spent71025 baseline-identical,
+Yuri alive b1 spent50567 baseline-identical, Allied DEFEATED
+38501 spent67943 (baseline limbo b0/62564 -- regression, the
+b5-functional package cost Death1; recorded honestly).
+amazon normal b24/73475, b28/81925, b24/74516 identical.
+4v4 Death seed1 all defeated 55516 baseline-identical,
+seed7 47471 (baseline 40391, improved). flat120 default-off
+84/4/112 final_hash cd280674714a981d ironmarshal_sim=0.
+Left: Allied functional survival, engineer availability chain
+(bridge/neutral root), 4v4 win vs Brutal, stage 4 rules audit.
