@@ -11,7 +11,7 @@ mod history;
 use history::NewValue;
 #[cfg(test)]
 pub(super) use history::layouts;
-pub(super) use history::{CURRENT, lacking};
+pub(super) use history::{CURRENT, has_ironmarshal_header, lacking};
 
 const MIGRATION_ENVELOPE_VERSION: u32 = 2;
 /// The stock desktop v0.3.8 and v0.3.9 writers share this layout.

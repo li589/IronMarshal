@@ -90,6 +90,9 @@ const MISSING_CAMEO_DEFAULT: &[u8] = b"\x0a\0\0\0\0\0\0\0XXICON.SHP";
 const VEHICLE_CAP_FIFTY: &[u8] = &[50, 0, 0, 0];
 const CREDITS_THRESHOLD_1500: &[u8] = &[0xDC, 0x05, 0, 0];
 const HEAL_BASE_NO_SCATTER_ABSENT: &[u8] = &[0];
+/// IronMarshal's header fingerprint, two off `Option` tags and the off
+/// pathfinding switch, all appended to older layouts.
+const IRONMARSHAL_APPENDED: &[u8] = &[0; 11];
 
 /// Whether a save with `previous` lacks struct `owner`'s `field`.
 fn lacks(previous: &save_codec::PreviousLayout, owner: &str, field: &str) -> bool {

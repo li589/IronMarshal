@@ -888,8 +888,12 @@ fn resume_player_file(
             // The manager-store writer drops the six entity caches and appends
             // its table block; those bytes are peeled off before the body
             // comparison so every other historical byte is still audited.
-            let original_body =
-                &original[crate::util::save_codec::serialize(&header).unwrap().len()..];
+            // Historical headers predate `ironmarshal_sim`; measure the actual
+            // header on the wire rather than serializing the current struct.
+            let (_, original_body) = crate::util::save_codec::deserialize_with_remainder::<
+                crate::sim::snapshot::GameSnapshotHeaderPrefix,
+            >(&original)
+            .unwrap();
             let converted_body =
                 &converted[crate::util::save_codec::serialize(&converted_header)
                     .unwrap()

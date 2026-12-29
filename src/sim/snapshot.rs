@@ -300,6 +300,12 @@ macro_rules! define_snapshot_envelopes {
                 $p_vis:vis $p_name:ident : $p_ty:ty
             ),* $(,)?
         ],
+        header_prefix: [
+            $(
+                $(#[doc = $hp_doc:expr])*
+                $hp_vis:vis $hp_name:ident : $hp_ty:ty
+            ),* $(,)?
+        ],
         header_tail: [
             $(
                 $(#[doc = $h_doc:expr])*
@@ -320,6 +326,10 @@ macro_rules! define_snapshot_envelopes {
             $(
                 $(#[doc = $p_doc])*
                 $p_vis $p_name: $p_ty,
+            )*
+            $(
+                $(#[doc = $hp_doc])*
+                $hp_vis $hp_name: $hp_ty,
             )*
             $(
                 $(#[doc = $h_doc])*
@@ -358,8 +368,26 @@ macro_rules! define_snapshot_envelopes {
                 $p_vis $p_name: $p_ty,
             )*
             $(
+                $(#[doc = $hp_doc])*
+                $hp_vis $hp_name: $hp_ty,
+            )*
+            $(
                 $(#[doc = $h_doc])*
                 $h_vis $h_name: $h_ty,
+            )*
+        }
+
+        /// The header fields every v2 writer stored, before `ironmarshal_sim`
+        /// was appended. Historical metadata reads and storage decompression
+        /// use this prefix so they never read eight body bytes as a fingerprint.
+        #[allow(dead_code)]
+        #[derive(Deserialize)]
+        pub(super) struct GameSnapshotHeaderPrefix {
+            $(
+                $p_name: $p_ty,
+            )*
+            $(
+                $hp_name: $hp_ty,
             )*
         }
 
@@ -376,6 +404,9 @@ macro_rules! define_snapshot_envelopes {
         struct GameSnapshotRef<'a> {
             $(
                 $p_name: $p_ty,
+            )*
+            $(
+                $hp_name: $hp_ty,
             )*
             $(
                 $h_name: $h_ty,
@@ -398,7 +429,7 @@ define_snapshot_envelopes! {
         /// [`snapshot_layout`] of the writing build; load rejects any other.
         pub layout: u32,
     ],
-    header_tail: [
+    header_prefix: [
         /// Player-authored save description used by the load-game list.
         pub description: String,
         /// Hash of the map file — caller verifies on load to ensure same map.
@@ -413,6 +444,8 @@ define_snapshot_envelopes! {
         pub map_name: String,
         /// Capability of the retained Rules owner, or this build for synthetic saves.
         compatibility: RulesCompatibility,
+    ],
+    header_tail: [
         /// IronMarshal compatibility identity: fingerprint of the opt-in
         /// mechanism configuration the world was saved under; 0 is every
         /// mechanism off (upstream identity). The configuration itself
@@ -1212,6 +1245,22 @@ impl GameSnapshot {
             | SaveLayoutRoute::LegacyMetadataOnly {
                 pre_capability: false,
             } => {}
+        }
+        if !migration::has_ironmarshal_header(preamble.layout) {
+            let prefix: GameSnapshotHeaderPrefix = save_codec::deserialize(bytes)?;
+            return Ok(GameSnapshotHeader {
+                product_magic: prefix.product_magic,
+                envelope_version: prefix.envelope_version,
+                layout: prefix.layout,
+                description: prefix.description,
+                map_hash: prefix.map_hash,
+                rules_hash: prefix.rules_hash,
+                tick: prefix.tick,
+                save_timestamp: prefix.save_timestamp,
+                map_name: prefix.map_name,
+                compatibility: prefix.compatibility,
+                ironmarshal_sim: 0,
+            });
         }
         Ok(save_codec::deserialize(bytes)?)
     }

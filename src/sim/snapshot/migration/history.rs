@@ -1551,6 +1551,22 @@ pub(super) fn ends() -> Vec<u32> {
         .collect()
 }
 
+/// Whether a save with layout `source` stores the `ironmarshal_sim` header
+/// fingerprint. Readers of historical metadata must not read those eight bytes
+/// out of the world body.
+pub(in crate::sim::snapshot) fn has_ironmarshal_header(source: u32) -> bool {
+    let at = find(source);
+    at < HISTORY.len()
+        && HISTORY
+            .iter()
+            .zip(lineage(at))
+            .filter(|&(_, own)| own)
+            .flat_map(|(writer, _)| writer.adds)
+            .any(|change| {
+                matches!(change, Fields("GameSnapshot", fields) if fields.contains(&"ironmarshal_sim"))
+            })
+}
+
 /// Whether a save with layout `source` can hold `value`.
 pub(super) fn can_hold(source: u32, value: NewValue) -> bool {
     let at = find(source);

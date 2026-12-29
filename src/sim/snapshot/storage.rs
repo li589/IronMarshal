@@ -14,7 +14,7 @@ use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 
-use super::GameSnapshotHeader;
+use super::{GameSnapshotHeader, GameSnapshotHeaderPrefix};
 use crate::util::save_codec;
 
 /// Placed right after the plaintext header of a compressed save. A save whose
@@ -74,12 +74,23 @@ pub fn encode(bytes: &[u8], mode: StorageMode) -> Result<Vec<u8>, Error> {
 /// Restore a stored save to the bincode stream the loader expects. Plain saves,
 /// older layouts and foreign files have no marker and are returned byte-for-byte.
 pub fn decode(bytes: &[u8]) -> Result<Vec<u8>, Error> {
-    let Ok((_, rest)) = save_codec::deserialize_with_remainder::<GameSnapshotHeader>(bytes) else {
+    // Try the current header first, then the historical v2 header prefix that
+    // predates `ironmarshal_sim`, so both current and older compressed saves
+    // locate the marker at their own header boundary.
+    let rest = [
+        save_codec::deserialize_with_remainder::<GameSnapshotHeader>(bytes)
+            .ok()
+            .map(|(_, rest)| rest),
+        save_codec::deserialize_with_remainder::<GameSnapshotHeaderPrefix>(bytes)
+            .ok()
+            .map(|(_, rest)| rest),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|rest| rest.starts_with(COMPRESSED_MARKER));
+    let Some(rest) = rest else {
         return Ok(bytes.to_vec());
     };
-    if !rest.starts_with(COMPRESSED_MARKER) {
-        return Ok(bytes.to_vec());
-    }
     let header_len = bytes.len() - rest.len();
     let mut cursor = &rest[COMPRESSED_MARKER.len()..];
     let length: [u8; 8] = cursor
