@@ -533,10 +533,22 @@ pub(crate) fn build(yard_cell: Cell) {
     // refused asynchronously, and money>=800/army>=18 rarely
     // re-align for the retry (expert 90k probe: one attempt at
     // 16771, never landed). Frame+lab+refinery is the gate.
+    // 4v4: team seats are crushed before the normal-tier 33000
+    // frame gate + refinery>=3 ever align (swq 0, sw_launches 0,
+    // enemy buildings_lost ~0 in Death1/7). Team-early variant:
+    // frame>=18000, refineries>=2, offensive slot only.
+    let sw_team_early = SW_TEAM_EARLY_ON && ld(&ALLY_SEEN_MAX) > 0;
     if tier().playbook
-        && i64::from(frame()) >= if ld(&TIER) >= 2 { 15000 } else { 33000 }
+        && i64::from(frame())
+            >= if sw_team_early {
+                18000
+            } else if ld(&TIER) >= 2 {
+                15000
+            } else {
+                33000
+            }
         && count_standing(LAB) > 0
-        && count_standing(REFINERY) >= 3
+        && count_standing(REFINERY) >= if sw_team_early { 2 } else { 3 }
         && get(house, Prop::Factory_Building_Queued).unwrap_or(0) == 0
     {
         // Throttle attempts: Factory_Building_Queued reads 0 while
@@ -546,7 +558,11 @@ pub(crate) fn build(yard_cell: Cell) {
         if i64::from(frame()) - ld(&SW_QUEUE_FRAME) < 1800 {
             // fall through to the normal build order
         } else {
-            for slot in [SUPER1, SUPER2] {
+            for slot in if sw_team_early && i64::from(frame()) < 33000 {
+                [SUPER1, SUPER1]
+            } else {
+                [SUPER1, SUPER2]
+            } {
                 if !ty(slot).is_none() && count_standing(slot) == 0 {
                     st(&SW_QUEUE_FRAME, i64::from(frame()));
                     if house.order(&Order::queue_production(ty(slot))).is_ok() {
@@ -593,25 +609,41 @@ pub(crate) fn build(yard_cell: Cell) {
     // seat is a zombie with no route back. Queue the depot from
     // surplus (money/army gates in decision::depot_insurance_wanted)
     // ahead of the build order, which puts it after the lab.
+    // 4v4: depot is the MCV/expansion prerequisite and seats
+    // die yardless with depot 0 (zombie anchors Death1). Team
+    // variant queues it from frame 12000 at lower money/army.
+    let depot_team_early = DEPOT_TEAM_EARLY_ON
+        && ld(&ALLY_SEEN_MAX) > 0
+        && ld(&SIDE) != 2
+        && count_standing(YARD) >= 1
+        && count_standing(WAR_FACTORY) >= 1
+        && count_standing(DEPOT) == 0
+        && count_standing(MCV) == 0
+        && count_standing(REFINERY) >= 2
+        && i64::from(frame()) >= 12000
+        && get(house, Prop::Money).unwrap_or(0) >= 600
+        && army_size() >= 8
+        && mode() != Mode::Defend;
     if DEPOT_INSURANCE_ON
         && get(house, Prop::Factory_Building_Queued).unwrap_or(0) == 0
-        && decision::depot_insurance_wanted(
-            ld(&SIDE),
-            count_standing(YARD),
-            count_standing(WAR_FACTORY),
-            count_standing(DEPOT),
-            count_standing(MCV),
-            count_standing(REFINERY),
-            if STAGE2_DEPOT_RELAX_ON {
-                count_standing(LAB)
-            } else {
-                0
-            },
-            i64::from(frame()),
-            get(house, Prop::Money).unwrap_or(0),
-            army_size(),
-            mode() == Mode::Defend,
-        )
+        && (depot_team_early
+            || decision::depot_insurance_wanted(
+                ld(&SIDE),
+                count_standing(YARD),
+                count_standing(WAR_FACTORY),
+                count_standing(DEPOT),
+                count_standing(MCV),
+                count_standing(REFINERY),
+                if STAGE2_DEPOT_RELAX_ON {
+                    count_standing(LAB)
+                } else {
+                    0
+                },
+                i64::from(frame()),
+                get(house, Prop::Money).unwrap_or(0),
+                army_size(),
+                mode() == Mode::Defend,
+            ))
         && house.order(&Order::queue_production(ty(DEPOT))).is_ok()
     {
         st(&DEPOT_INSURANCE_QUEUED, ld(&DEPOT_INSURANCE_QUEUED) + 1);
@@ -1772,7 +1804,7 @@ pub(crate) fn ally_aid(frame: i64, current: Mode) {
         return;
     }
     st(&ALLY_EVALS, ld(&ALLY_EVALS) + 1);
-    if frame - ld(&ALLY_AID_FRAME) < 1350 {
+    if frame - ld(&ALLY_AID_FRAME) < if AID_BIG_ON { 900 } else { 1350 } {
         return;
     }
     let mut ally_cells = [0i64; 96];
@@ -1862,7 +1894,11 @@ pub(crate) fn ally_aid(frame: i64, current: Mode) {
     if ld(&THREAT_NEAR) > 2 && worst_threat < 12 {
         return;
     }
-    let aid = (army / 3).clamp(0, 8);
+    let aid = if AID_BIG_ON {
+        (army / 2).clamp(0, 14)
+    } else {
+        (army / 3).clamp(0, 8)
+    };
     // A big ally rush overrides our own defend mode: the team
     // loses the seat either way, and our reserve stays home.
     let defending = current == Mode::Defend && worst_threat < 10;
@@ -2607,10 +2643,26 @@ pub(crate) fn train() {
                     || tier().playbook
                         && i64::from(frame()) - ld(&EXPAND_QUEUED_FRAME) >= 2700
                         && decision::expansion_mcv_wanted(
-                            i64::from(frame()),
-                            money,
+                            // 4v4: expansion never queues (depot late,
+                            // money pinned); team variant lowers the
+                            // frame/money/army gates by boosting the
+                            // readings (depot prerequisite unchanged).
+                            if EXPAND_TEAM_EARLY_ON && ld(&ALLY_SEEN_MAX) > 0 {
+                                i64::from(frame()) + 3000
+                            } else {
+                                i64::from(frame())
+                            },
+                            if EXPAND_TEAM_EARLY_ON && ld(&ALLY_SEEN_MAX) > 0 {
+                                money + 800
+                            } else {
+                                money
+                            },
                             refineries,
-                            army,
+                            if EXPAND_TEAM_EARLY_ON && ld(&ALLY_SEEN_MAX) > 0 {
+                                army + 4
+                            } else {
+                                army
+                            },
                             count_standing(YARD),
                             count_standing(MCV),
                             mode() == Mode::Defend,

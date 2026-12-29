@@ -3185,3 +3185,47 @@ flat120 default-off 84/4/112 final_hash cd280674714a981d
 ironmarshal_sim=0.
 Left: GI deploy toggle semantics, capital-ship production/
 sortie trigger, Pacific water check, rendering last.
+
+## 4v4 Brutal push (2026-12-29, feature/4v4-brutal)
+
+Diagnosis (stage5 wasm bd4acf80): Death1 all defeated 56317,
+Death7 47471, PowdrKeg seed1 28174, Roulette seed1 49596.
+Bot spent 58-89k/seat Death1 vs Brutal 136-185k; enemy
+buildings_lost 0/0/0/1 -- waves never break a base.
+Superweapons never queue (normal 33000 frame gate +
+refineries>=3 never align in crushed seats; swq/sw_launches
+0). Seats go zombie yardless with depot 0 (no MCV route);
+expansion MCV never queues (depot prerequisite late).
+All-switches-off refactor Death1 56317 baseline-identical.
+
+Ablations (one switch each, team-seat gated, Death1/7;
+baselines 56317/47471):
+- SW_TEAM_EARLY (frame>=18000, ref>=2, offensive slot):
+  Death1 39683 disaster -- building queue drain. OFF.
+- DEPOT_TEAM_EARLY (frame>=12000 money>=600 army>=8):
+  Death1/7 baseline-identical, gate never aligns earlier
+  than existing insurance. OFF (inert).
+- EXPAND_TEAM_EARLY (frame+3000 money+800 army+4):
+  Death1/7 baseline-identical, depot prerequisite binds.
+  OFF (inert).
+- TEAM_HARD_PARAMS (hard row at normal seat): Death1
+  57945 (+1628) but Death7 37609 disaster. OFF.
+- AID_BIG (aid cap 14, cooldown 900): Death1 50443,
+  Death7 32842, both worse. OFF.
+- WAVE_TEAM_HOLD (cooldown 3900, attack 24, reserve 40):
+  Death1 35765, Death7 31982 disaster. OFF.
+No mechanism retained; all six switches ship OFF, code kept
+for ablation. The 4v4 gap is economy throughput under Brutal
+income handicap, not a single gate: every tempo change
+either never aligns or starves a seat.
+Acceptance (final wasm 0ee3cb97, all switches OFF, audit
+zero, stopped=no, ops_max<=487632): 4v4 Death1 56317 /
+Death7 47471 / PowdrKeg 28174 / Roulette 49596, all
+baseline-identical, still no 4v4 win vs Brutal. 1v1 Brutal
+Soviet alive b23/69184, Allied alive b2/74922, Yuri alive
+b1/50567 identical. amazon b24/67575, b28/76772, b26/73450
+identical. flat120 default-off 84/4/112 final_hash
+cd280674714a981d ironmarshal_sim=0.
+Left: economy throughput under rush (refinery/harvester
+survival), zombie-seat depot route, SW queue alignment,
+rendering last.

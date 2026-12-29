@@ -563,3 +563,10 @@ Release packaging should cover all of them:
 
 - Stage 5 (2026-12-29): navy use + support standoff retained;
   GI deploy off after ablation; rendering remains last.
+- 2026-12-29 4v4 Brutal push (feature/4v4-brutal): diagnosis
+  spent 58-89k vs 136-185k, enemy buildings_lost ~0, SW never
+  queues, zombie seats depot 0, expansion never queues.
+  Six team-gated ablations all rejected/inert (SW early
+  39683, depot/expand identical, hard params Death7 37609,
+  aid big 50443/32842, wave hold 35765/31982); switches OFF.
+  4v4 still not won; gap is economy throughput, not one gate.

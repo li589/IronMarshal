@@ -115,3 +115,11 @@ both versions (Allied defeated 32470 / limbo b0, deployed peak
 0-2 despite orders) -- switch off, code kept. BayOPigs b29,
 Death1 56317 / Death7 47471 baseline-identical, 4v4 still
 not won. Detail BENCH stage 5.
+
+## 4v4 Brutal push execution record (2026-12-29, feature/4v4-brutal)
+Baselines Death1 56317 / Death7 47471 / PowdrKeg 28174 /
+Roulette 49596. Six team-seat ablations (SW early, depot
+early, expand early, hard params, aid big, wave hold) all
+harmful or inert on Death1/7 -- see BENCH. No mechanism
+retained, switches OFF. Next lever is economy throughput
+(refinery/harvester survival under rush), not tempo gates.
