@@ -427,6 +427,28 @@ pub(crate) fn strategy(yard_cell: Cell) {
             .text(" neutral_close ")
             .num(ld(&NEUTRAL_CLOSE))
             .log();
+        Line::new()
+            .text("ironmarshal: engchain queued/max/task_b/n/s/resblk/gateblk/coolblk/team/houses ")
+            .num(ld(&ENG_QUEUED))
+            .text("/")
+            .num(ld(&ENG_MAX))
+            .text("/")
+            .num(ld(&ENG_TASK_BRIDGE))
+            .text("/")
+            .num(ld(&ENG_TASK_NEUTRAL))
+            .text("/")
+            .num(ld(&ENG_TASK_STEAL))
+            .text("/")
+            .num(ld(&ENG_RESERVE_BLOCK))
+            .text("/")
+            .num(ld(&ENG_GATE_BLOCK))
+            .text("/")
+            .num(ld(&ENG_COOLDOWN_BLOCK))
+            .text("/")
+            .num(ld(&ENG_TEAM_SEEN))
+            .text("/")
+            .num(ld(&ENG_HOUSES))
+            .log();
     }
     match next {
         Mode::Defend => {

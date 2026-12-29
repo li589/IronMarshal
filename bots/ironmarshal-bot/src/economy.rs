@@ -1644,11 +1644,16 @@ pub(crate) fn bridge_doctrine(yard_cell: Cell, frame: i64, current: Mode) {
     // whose capture order is refused GONE (opening lesson).
     let mut engs = [Techno(NO_HANDLE); 4];
     let elen = collect(ENGINEER, &mut engs, 0);
-    if elen == 0 {
-        gate_inc(0);
-        return;
-    }
-    let engineer = engs[0];
+    let engineer = match engs[..elen].iter().find(|e| eng_free_for(e.0, 1)) {
+        Some(&e) => e,
+        None => {
+            if elen > 0 {
+                st(&ENG_RESERVE_BLOCK, ld(&ENG_RESERVE_BLOCK) + 1);
+            }
+            gate_inc(0);
+            return;
+        }
+    };
     // Two passes: bridge hut (CABHUT) first so a waiting army
     // gets its bridge, other neutrals second (their income was
     // load-bearing in 4v4 -- hut-only ablated Death1 34757 vs
@@ -1692,6 +1697,8 @@ pub(crate) fn bridge_doctrine(yard_cell: Cell, frame: i64, current: Mode) {
                             st(&BRIDGE_TARGET, hut.0);
                             st(&BRIDGE_TARGET_FRAME, frame);
                         }
+                        eng_reserve(engineer.0, 1);
+                        st(&ENG_TASK_BRIDGE, ld(&ENG_TASK_BRIDGE) + 1);
                         st(&BRIDGE_REPAIRS, ld(&BRIDGE_REPAIRS) + 1);
                         if urgent {
                             st(&BRIDGE_URGENT, ld(&BRIDGE_URGENT) + 1);
@@ -2065,6 +2072,109 @@ pub(crate) fn aa_floor_due(aa_eff: i64, veh: i64, radar: bool) -> bool {
         && (veh >= 12 || eff_air >= 6 || aa_eff < 2)
 }
 
+/// Engineer availability chain: keep engineers on the map so
+/// bridge repair / neutral capture are not blocked by "no
+/// engineer" (stage-3 audit root cause). Switches ablate one
+/// mechanism each: reserve-2 standing, lower money/army gate,
+/// queue before the infantry fill, faster replacement cooldown.
+pub(crate) fn queue_engineer(money: i64, army: i64, priority: bool) {
+    let house = me();
+    // Solo-seat gate: the same chain in team seats ablated
+    // Death1 55516 -> 40865/38707 (engineers queued 4/seat,
+    // bridge dispatch spam, infantry starved). Team-seat
+    // engineer availability stays open; solo keeps the gain.
+    if i64::from(frame()) - ld(&ENG_TEAM_FRAME) >= 3000 {
+        st(&ENG_TEAM_FRAME, i64::from(frame()));
+        // Ally relation also matches watcher/civilian houses in
+        // 1v1 (5 houses total, false team). A bot ally publishes
+        // IronMarshalAllyIntent; watcher/civilian never do.
+        if let Ok(prop) = Prop::named("IronMarshalAllyIntent") {
+            let mut find = Find::houses().seen_by(me()).where_prop(
+                Prop::Relation,
+                Op::Eq,
+                Relation::Ally as i64,
+            );
+            let mut page = [NO_HANDLE; 16];
+            if let Ok((count, _)) = find.page(&mut page, 0) {
+                st(&ENG_HOUSES, count as i64);
+                if page[..count]
+                    .iter()
+                    .any(|&raw| raw != me().0 && get(House(raw), prop).unwrap_or(0) > 0)
+                {
+                    st(&ENG_TEAM_SEEN, 1);
+                }
+            }
+        }
+    }
+    // Allied-only: Soviet solo chain ablated amazon seed1
+    // b24 -> b0 (reserve2/priority timing), Death1 seats are
+    // mixed-side so team gate already covers them; Allied gate
+    // 6000/18 makes replacement delay the fatal term.
+    let solo = ld(&ENG_TEAM_SEEN) == 0 && i64::from(frame()) >= 3000 && ld(&SIDE) == 1;
+    let want = if ENG_RESERVE2_ON && solo { 2 } else { 1 };
+    // Priority slot is replacement-only: queueing the second
+    // engineer ahead of infantry in team seats ablated Death1
+    // 55516 -> 40865 (queued 4/seat, bridge dispatch spam).
+    if priority && !solo {
+        return;
+    }
+    let standing = count_standing(ENGINEER);
+    if standing > ld(&ENG_MAX) {
+        st(&ENG_MAX, standing);
+    }
+    if priority && standing >= 1 {
+        return;
+    }
+    if !tier().playbook
+        || ty(ENGINEER).is_none()
+        || count_standing(BARRACKS) == 0
+        || standing >= want
+    {
+        return;
+    }
+    // Opening: a seen neutral tech building pulls the engineer
+    // far earlier (oil income pays for itself).
+    let eng_early = OPEN_NEUTRAL_ON
+        && ld(&OPEN_NEUTRAL_CELL) != 0
+        && i64::from(frame()) < 15000
+        && money >= 800
+        && army >= 10;
+    let gate = if ENG_GATE_LOW_ON {
+        money >= 1500 && army >= 12
+    } else if ld(&SIDE) == 0 {
+        money >= 3000 && army >= 14
+    } else {
+        money >= 6000 && army >= 18
+    };
+    // Zombie without depot: no MCV can ever queue, an engineer
+    // capturing a tech building is the only remaining lever.
+    let zombie = ZOMBIE_ON && count_standing(YARD) == 0 && count_standing(MCV) == 0;
+    if !(gate || eng_early || zombie) {
+        st(&ENG_GATE_BLOCK, ld(&ENG_GATE_BLOCK) + 1);
+        return;
+    }
+    let cooldown = if ENG_COOLDOWN_FAST_ON && solo {
+        1500
+    } else {
+        4500
+    };
+    if i64::from(frame()) - ld(&ENGINEER_QUEUED_FRAME) < cooldown {
+        st(&ENG_COOLDOWN_BLOCK, ld(&ENG_COOLDOWN_BLOCK) + 1);
+        return;
+    }
+    if eng_early && money < 6000 {
+        st(&OPEN_ENG_EARLY, ld(&OPEN_ENG_EARLY) + 1);
+    }
+    st(&ENGINEER_QUEUED_FRAME, i64::from(frame()));
+    if house.order(&Order::queue_production(ty(ENGINEER))).is_ok() {
+        st(&ENG_QUEUED, ld(&ENG_QUEUED) + 1);
+        if count_standing(YARD) == 0 {
+            st(&ZOMBIE_ENG_QUEUED, ld(&ZOMBIE_ENG_QUEUED) + 1);
+        }
+        Line::new().text("ironmarshal: engineer queued").log();
+    }
+}
+
 pub(crate) fn train() {
     let house = me();
     let army = army_size();
@@ -2197,6 +2307,11 @@ pub(crate) fn train() {
         let mut infantry = count_standing(INFANTRY);
         let mut infantry2 = count_standing(INFANTRY2);
         let mut queued = get(house, Prop::Factory_Infantry_Queued).unwrap_or(0);
+        // Engineer first: appended after the infantry fill, the
+        // engineer sat behind a queue_cap-deep infantry queue.
+        if ENG_QUEUE_FIRST_ON {
+            queue_engineer(money, army, true);
+        }
         for _ in 0..8 {
             if mcv_pending {
                 break;
@@ -2250,37 +2365,7 @@ pub(crate) fn train() {
                     .log();
             }
         }
-        // Engineer (playtest): keep one for bridge repair/capture.
-        // Opening: a seen neutral tech building pulls the engineer
-        // far earlier (oil income pays for itself).
-        let eng_early = OPEN_NEUTRAL_ON
-            && ld(&OPEN_NEUTRAL_CELL) != 0
-            && i64::from(frame()) < 15000
-            && money >= 800
-            && army >= 10;
-        if tier().playbook
-            && !ty(ENGINEER).is_none()
-            && count_standing(ENGINEER) == 0
-            && ((ld(&SIDE) == 0 && money >= 3000 && army >= 14)
-                || (ld(&SIDE) != 0 && money >= 6000 && army >= 18)
-                || eng_early
-                // Zombie without depot: no MCV can ever queue, an
-                // engineer capturing a tech building is the only
-                // remaining lever -- bypass money/army gates.
-                || (ZOMBIE_ON && count_standing(YARD) == 0 && count_standing(MCV) == 0))
-            && i64::from(frame()) - ld(&ENGINEER_QUEUED_FRAME) >= 4500
-        {
-            if eng_early && money < 6000 {
-                st(&OPEN_ENG_EARLY, ld(&OPEN_ENG_EARLY) + 1);
-            }
-            st(&ENGINEER_QUEUED_FRAME, i64::from(frame()));
-            if house.order(&Order::queue_production(ty(ENGINEER))).is_ok() {
-                if count_standing(YARD) == 0 {
-                    st(&ZOMBIE_ENG_QUEUED, ld(&ZOMBIE_ENG_QUEUED) + 1);
-                }
-                Line::new().text("ironmarshal: engineer queued").log();
-            }
-        }
+        queue_engineer(money, army, false);
         // Hero (M5e-3): one, late, only with lab + spare money so it
         // never starves the army. Queue attempts are rate-limited;
         // unique-limit refusals are harmless.

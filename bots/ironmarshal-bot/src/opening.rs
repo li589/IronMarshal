@@ -419,11 +419,15 @@ pub(crate) fn opening(yard_cell: Cell, frame: i64, current: Mode) {
         // matches the factory-held queued engineer, whose capture
         // order is refused GONE (BayOPigs probe cmd17 reason1).
         let mut eng = [Techno(NO_HANDLE); 4];
-        let engineer = if collect(ENGINEER, &mut eng, 0) > 0 {
-            eng[0]
-        } else {
-            Techno(NO_HANDLE)
-        };
+        let elen = collect(ENGINEER, &mut eng, 0);
+        let engineer = eng[..elen]
+            .iter()
+            .find(|e| eng_free_for(e.0, 2))
+            .copied()
+            .unwrap_or(Techno(NO_HANDLE));
+        if !tech.is_none() && engineer.is_none() && elen > 0 {
+            st(&ENG_RESERVE_BLOCK, ld(&ENG_RESERVE_BLOCK) + 1);
+        }
         if !tech.is_none() && engineer.is_none() {
             gate_inc(4);
         } else if !tech.is_none() && army_size() < 20 {
@@ -457,6 +461,8 @@ pub(crate) fn opening(yard_cell: Cell, frame: i64, current: Mode) {
                 .order(&Order::capture_building(&[engineer], tech))
                 .is_ok()
         {
+            eng_reserve(engineer.0, 2);
+            st(&ENG_TASK_NEUTRAL, ld(&ENG_TASK_NEUTRAL) + 1);
             st(&OPEN_CAPTURE_FRAME, frame);
             st(&OPEN_CAPTURE_TARGET, tech.0);
             st(&OPEN_CAPTURE_DISPATCH, ld(&OPEN_CAPTURE_DISPATCH) + 1);
@@ -538,6 +544,8 @@ pub(crate) fn opening(yard_cell: Cell, frame: i64, current: Mode) {
                             .order(&Order::capture_building(&[engineer], building))
                             .is_ok()
                     {
+                        eng_reserve(engineer.0, 3);
+                        st(&ENG_TASK_STEAL, ld(&ENG_TASK_STEAL) + 1);
                         st(&OPEN_CAPTURE_FRAME, frame);
                         st(&OPEN_STEAL_DISPATCH, ld(&OPEN_STEAL_DISPATCH) + 1);
                         Line::new()
