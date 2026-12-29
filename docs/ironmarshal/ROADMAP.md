@@ -538,3 +538,8 @@ Release packaging should cover all of them:
 - 2026-12-29 阶段二 MCV/depot 死链+重建前置全覆盖
   (feature/stage2-mcv)：验收基线逐项相同，阶段三敌情
   记忆表为下一杠杆。
+- 2026-12-29 阶段三触发审计+敌情记忆 (feature/stage3-intel)：
+  六条试玩问题门挡计数定位（修桥/中立主卡无工程师、进攻主卡
+  主力核心门、干站 mission 过滤）；24 槽敌情记忆真实被读
+  (MEM_USED 12/17)；Death1 基线相同、Death7 40391->47471、
+  盟军 limbo->38501 败回归如实记。下一阶段四规则核实。

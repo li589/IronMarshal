@@ -48,6 +48,9 @@ pub(crate) fn opening(yard_cell: Cell, frame: i64, current: Mode) {
     // --- Scout legs (frame < 9000): midpoint toward nearest start,
     // perpendicular midpoint, then home. Avoid conflict: visible
     // enemies beside a scout send it home early.
+    if OPEN_SCOUT_ON && frame < 18000 && (current == Mode::Defend || ld(&OPEN_SCOUT_LEG) >= 6) {
+        gate_inc(6);
+    }
     if OPEN_SCOUT_ON
         && frame < if SCOUT_EXT_ON { 27000 } else { 18000 }
         && current != Mode::Defend
@@ -126,6 +129,7 @@ pub(crate) fn opening(yard_cell: Cell, frame: i64, current: Mode) {
                 _ => yard_cell,
             };
             st(&OPEN_SCOUT_CELL, target.0);
+            st(&SCOUT_ORDER_FRAME, frame);
             for slot in OPEN_SCOUT.iter() {
                 if ld(slot) != 0
                     && me()
@@ -147,6 +151,32 @@ pub(crate) fn opening(yard_cell: Cell, frame: i64, current: Mode) {
                 .text("/")
                 .num(ld(&OPEN_SCOUT[1]))
                 .log();
+        }
+        // Reissue: a scout that stopped short (blocked/parked)
+        // never got a second order -- Logan: dog does not move.
+        // Narrow: early, stationary, far from leg target, 900f cd.
+        if false
+            && frame < 9000
+            && frame - ld(&SCOUT_ORDER_FRAME) >= 900
+            && ld(&OPEN_SCOUT_CELL) != 0
+        {
+            // ablated Death1 41128
+            for slot in OPEN_SCOUT.iter() {
+                let unit = Techno(ld(slot));
+                if unit.is_none() || get(unit, Prop::Moving).unwrap_or(1) != 0 {
+                    continue;
+                }
+                if get(unit, Prop::Cell)
+                    .map(Cell)
+                    .is_ok_and(|c| distance2(c, Cell(ld(&OPEN_SCOUT_CELL))) > 36)
+                    && me()
+                        .order(&Order::move_to(&[unit], Cell(ld(&OPEN_SCOUT_CELL))))
+                        .is_ok()
+                {
+                    st(&SCOUT_ORDER_FRAME, frame);
+                    st(&SCOUT_REISSUE, ld(&SCOUT_REISSUE) + 1);
+                }
+            }
         }
         // Conflict avoidance + reissue on a slow cadence.
         for slot in OPEN_SCOUT.iter() {
@@ -264,6 +294,9 @@ pub(crate) fn opening(yard_cell: Cell, frame: i64, current: Mode) {
                         best_unit = u;
                     }
                 }
+            }
+            if best_unit.is_none() || best_d > 18 * 18 {
+                gate_inc(7);
             }
             if !best_unit.is_none()
                 && best_d <= 18 * 18
@@ -391,10 +424,31 @@ pub(crate) fn opening(yard_cell: Cell, frame: i64, current: Mode) {
         } else {
             Techno(NO_HANDLE)
         };
+        if !tech.is_none() && engineer.is_none() {
+            gate_inc(4);
+        } else if !tech.is_none() && army_size() < 20 {
+            gate_inc(3);
+        } else if !tech.is_none()
+            && (ld(&OPEN_CAPTURE_DISPATCH) >= 3
+                || distance2(Cell(tech_cell), yard_cell) > 50 * 50
+                || frame - ld(&OPEN_CAPTURE_FRAME) < 3000
+                || current == Mode::Defend)
+        {
+            gate_inc(5);
+        }
+        // Close oil (<=30 cells) pays back fast; army 16 suffices
+        // (army>=20 under pressure was unreachable -- audit).
+        // Ablation: close-oil army16 hurt Death1 (55516->46218,
+        // neutral_close 5/32 in team seats); army>=20 restored,
+        // counter kept to prove the gate.
+        let neutral_army_ok = army_size() >= 20;
+        if neutral_army_ok && army_size() < 20 && !tech.is_none() {
+            st(&NEUTRAL_CLOSE, ld(&NEUTRAL_CLOSE) + 1);
+        }
         if !tech.is_none()
             && !engineer.is_none()
             && ld(&OPEN_CAPTURE_DISPATCH) < if NEUTRAL_EXT_ON { 3 } else { 2 }
-            && army_size() >= if NEUTRAL_EXT_ON { 20 } else { 22 }
+            && neutral_army_ok
             && distance2(Cell(tech_cell), yard_cell)
                 <= if NEUTRAL_EXT_ON { 50 * 50 } else { 42 * 42 }
             && frame - ld(&OPEN_CAPTURE_FRAME) >= if NEUTRAL_EXT_ON { 3000 } else { 4500 }

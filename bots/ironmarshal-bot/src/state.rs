@@ -111,6 +111,10 @@ pub(crate) const MCV_GUARD_ON: bool = true;
 /// replacement MCV that cannot complete before the war factory
 /// dies (yard hp100 at 27015, wiped by 27916).
 pub(crate) const FORCED_PACK_ON: bool = false; // third-site: on = defeated 35735 vs limbo 40000
+/// Stage-3 switches: gate-blocked audit counters + enemy memory
+/// table (AI/PLAN.md phase 3, trigger audit first).
+pub(crate) const STAGE3_GATE_ON: bool = true;
+pub(crate) const STAGE3_MEM_ON: bool = true;
 /// The dispatch key of the bot's one trigger.
 pub(crate) const ON_REFUSED: i32 = 1;
 /// A scouted start counts as reached within this many cells.
@@ -275,6 +279,30 @@ pub(crate) static ALLY_INTENT_KIND: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ALLY_INTENT_CELL: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ALLY_INTENT_FRAME: AtomicI64 = AtomicI64::new(-100000);
 pub(crate) static BRIDGE_HUT_SKIPS: AtomicI64 = AtomicI64::new(0);
+/// Stage-3 gate-blocked audit: "wanted to act, which gate stopped
+/// it", by gate. 0 bridge_no_eng 1 bridge_risky 2 bridge_cool_mem
+/// 3 neutral_army 4 neutral_no_eng 5 neutral_other 6 scout_blocked
+/// 7 crate_blocked 8 idle_mission_enemy 9 idle_far_enemy
+/// 10 wave_gate 11 wave_core 12 wave_no_target 13 wave_hold
+/// 14 mcv_wait 15 budget_block.
+pub(crate) static GATE_BLOCK: [AtomicI64; 16] = [const { AtomicI64::new(0) }; 16];
+pub(crate) fn gate_inc(idx: usize) {
+    if STAGE3_GATE_ON {
+        st(&GATE_BLOCK[idx], ld(&GATE_BLOCK[idx]) + 1);
+    }
+}
+/// Enemy memory table: 24 slots of seen enemy building cells +
+/// defense power, 5400f validity (PLAN phase 3).
+pub(crate) static MEM_CELL: [AtomicI64; 24] = [const { AtomicI64::new(0) }; 24];
+pub(crate) static MEM_FRAME: [AtomicI64; 24] = [const { AtomicI64::new(-100000) }; 24];
+pub(crate) static MEM_POWER: [AtomicI64; 24] = [const { AtomicI64::new(0) }; 24];
+pub(crate) static MEM_RECORDED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static MEM_USED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static MEM_CLEARED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static MEM_HOLD: AtomicI64 = AtomicI64::new(0);
+pub(crate) static SCOUT_REISSUE: AtomicI64 = AtomicI64::new(0);
+pub(crate) static SCOUT_ORDER_FRAME: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static NEUTRAL_CLOSE: AtomicI64 = AtomicI64::new(0);
 pub(crate) static BRIDGE_URGENT: AtomicI64 = AtomicI64::new(0);
 pub(crate) static BRIDGE_TARGET: AtomicI64 = AtomicI64::new(0);
 pub(crate) static BRIDGE_TARGET_FRAME: AtomicI64 = AtomicI64::new(-100000);

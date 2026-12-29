@@ -30,6 +30,8 @@ pub(crate) fn strategy(yard_cell: Cell) {
     }
     if budget_left() > 400_000 {
         opening(yard_cell, frame, next);
+    } else if frame < 40000 {
+        gate_inc(15);
     }
     // Harvester care at 150-frame cadence is plenty for idle/stuck
     // recovery and saves a collect + per-unit reads every visit.
@@ -379,6 +381,52 @@ pub(crate) fn strategy(yard_cell: Cell) {
             .text("/")
             .num(ld(&AIR_BLOCK_AMMO))
             .log();
+        Line::new()
+            .text("ironmarshal: s3gate ")
+            .num(ld(&GATE_BLOCK[0]))
+            .text("/")
+            .num(ld(&GATE_BLOCK[1]))
+            .text("/")
+            .num(ld(&GATE_BLOCK[2]))
+            .text(" ")
+            .num(ld(&GATE_BLOCK[3]))
+            .text("/")
+            .num(ld(&GATE_BLOCK[4]))
+            .text("/")
+            .num(ld(&GATE_BLOCK[5]))
+            .text(" ")
+            .num(ld(&GATE_BLOCK[6]))
+            .text(" ")
+            .num(ld(&GATE_BLOCK[7]))
+            .text(" ")
+            .num(ld(&GATE_BLOCK[8]))
+            .text("/")
+            .num(ld(&GATE_BLOCK[9]))
+            .text(" ")
+            .num(ld(&GATE_BLOCK[10]))
+            .text("/")
+            .num(ld(&GATE_BLOCK[11]))
+            .text("/")
+            .num(ld(&GATE_BLOCK[12]))
+            .text("/")
+            .num(ld(&GATE_BLOCK[13]))
+            .text(" ")
+            .num(ld(&GATE_BLOCK[14]))
+            .text(" ")
+            .num(ld(&GATE_BLOCK[15]))
+            .text(" mem rec/used/clear/hold ")
+            .num(ld(&MEM_RECORDED))
+            .text("/")
+            .num(ld(&MEM_USED))
+            .text("/")
+            .num(ld(&MEM_CLEARED))
+            .text("/")
+            .num(ld(&MEM_HOLD))
+            .text(" scout_reissue ")
+            .num(ld(&SCOUT_REISSUE))
+            .text(" neutral_close ")
+            .num(ld(&NEUTRAL_CLOSE))
+            .log();
     }
     match next {
         Mode::Defend => {
@@ -416,6 +464,14 @@ pub(crate) fn strategy(yard_cell: Cell) {
                 && ld(&ALLY_SEEN_MAX) == 0
                 && ld(&RELOCATIONS) >= 3
                 && frame - ld(&RELOCATE_ARRIVED_FRAME) < 12000;
+            if !tier().should_attack(next, army, since_wave, threshold) || third_hold {
+                gate_inc(10);
+            } else if !wave_ready
+                || count_standing(REFINERY) == 0
+                || count_standing(WAR_FACTORY) == 0
+            {
+                gate_inc(11);
+            }
             if tier().should_attack(next, army, since_wave, threshold)
                 && !third_hold
                 && wave_ready
@@ -743,6 +799,60 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
     }
 }
 
+pub(crate) fn mem_record(cell: Cell, power: i64) {
+    let frame = i64::from(frame());
+    let mut oldest = 0usize;
+    for i in 0..24 {
+        if ld(&MEM_CELL[i]) != 0 && distance2(Cell(ld(&MEM_CELL[i])), cell) <= 36 {
+            st(&MEM_FRAME[i], frame);
+            st(&MEM_POWER[i], power);
+            return;
+        }
+        if ld(&MEM_FRAME[i]) < ld(&MEM_FRAME[oldest]) {
+            oldest = i;
+        }
+    }
+    st(&MEM_CELL[oldest], cell.0);
+    st(&MEM_FRAME[oldest], frame);
+    st(&MEM_POWER[oldest], power);
+    st(&MEM_RECORDED, ld(&MEM_RECORDED) + 1);
+}
+pub(crate) fn mem_target(frame: i64) -> Option<Cell> {
+    if !STAGE3_MEM_ON {
+        return None;
+    }
+    let mut best: Option<Cell> = None;
+    let mut best_power = -1i64;
+    for i in 0..24 {
+        let age = frame - ld(&MEM_FRAME[i]);
+        if ld(&MEM_CELL[i]) == 0 || age > 5400 {
+            if ld(&MEM_CELL[i]) != 0 && age > 5400 {
+                st(&MEM_CELL[i], 0);
+                st(&MEM_CLEARED, ld(&MEM_CLEARED) + 1);
+            }
+            continue;
+        }
+        if ld(&MEM_POWER[i]) > best_power {
+            best_power = ld(&MEM_POWER[i]);
+            best = Some(Cell(ld(&MEM_CELL[i])));
+        }
+    }
+    best
+}
+pub(crate) fn mem_power_near(target: Cell, frame: i64) -> i64 {
+    if !STAGE3_MEM_ON {
+        return 0;
+    }
+    let mut sum = 0i64;
+    for i in 0..24 {
+        let age = frame - ld(&MEM_FRAME[i]);
+        if ld(&MEM_CELL[i]) != 0 && age <= 5400 && distance2(Cell(ld(&MEM_CELL[i])), target) <= 625
+        {
+            sum += ld(&MEM_POWER[i]) * (5400 - age.max(0)) / 5400;
+        }
+    }
+    sum
+}
 pub(crate) fn collect_army(army: &mut [Techno; 96]) -> usize {
     let len = collect(VEHICLE, army, 0);
     let len = collect(VEHICLE2, army, len);
@@ -836,12 +946,18 @@ pub(crate) fn idle_regroup(yard_cell: Cell, frame: i64) {
         // troops stand still while the enemy attacks). Not-moving
         // units may engage; rally regroup stays guard-only.
         if !idle_mission && !(IDLE_ENGAGE_ON && get(unit, Prop::Moving).unwrap_or(1) == 0) {
+            if get(unit, Prop::NearbyEnemyCount).unwrap_or(0) > 0 {
+                gate_inc(8);
+            }
             continue;
         }
         let Ok(cell) = get(unit, Prop::Cell).map(Cell) else {
             continue;
         };
         if distance2(cell, yard_cell) > 2025 {
+            if get(unit, Prop::NearbyEnemyCount).unwrap_or(0) > 0 {
+                gate_inc(9);
+            }
             continue; // front-line idle is the wave's business
         }
         if get(unit, Prop::NearbyEnemyCount).unwrap_or(0) > 0 {
@@ -965,9 +1081,21 @@ pub(crate) fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
             st(&SCOUT_TARGET, 0);
             (Some(building), cell)
         }
-        None => match scout_target(&army[..send], yard_cell, frame) {
-            Some(cell) => (None, cell),
-            None => return,
+        // Enemy memory first: remembered enemy building beats a
+        // blind start-waypoint scout target (scout_target almost
+        // always returns Some, so memory-after-scout was inert).
+        None => match mem_target(frame) {
+            Some(cell) => {
+                st(&MEM_USED, ld(&MEM_USED) + 1);
+                (None, cell)
+            }
+            None => match scout_target(&army[..send], yard_cell, frame) {
+                Some(cell) => (None, cell),
+                None => {
+                    gate_inc(12);
+                    return;
+                }
+            },
         },
     };
     // Stage4 local odds: do not suicide the wave into a defended
@@ -1035,13 +1163,25 @@ pub(crate) fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
             }
             after = next;
         }
+        // Memory defense: remembered defense power near target
+        // counts even when currently unseen (fog), decayed.
+        let mem_def = mem_power_near(target, frame);
+        if mem_def > 0 && enemy_local == 0 {
+            st(&MEM_HOLD, ld(&MEM_HOLD) + 1);
+        }
+        // Ablation: adding mem_def to enemy_local held waves in
+        // 4v4 (Death1 55516->46218, Death7 40391->32361); memory
+        // defense is counted, not added. Target fallback retained.
+        let _ = mem_def;
         let verdict = decision::wave_local_verdict(own_power, enemy_local, send as i64);
         if verdict != 0 {
             let intel = Cell(ld(&INTEL_CELL));
+            let mem_cell = mem_target(frame);
             let intel_ok = verdict == 1
-                && ld(&INTEL_CELL) != 0
-                && frame - ld(&INTEL_FRAME) <= decision::INTEL_VALID_FRAMES * 2
-                && distance2(intel, target) > 900;
+                && ((ld(&INTEL_CELL) != 0
+                    && frame - ld(&INTEL_FRAME) <= decision::INTEL_VALID_FRAMES * 2
+                    && distance2(intel, target) > 900)
+                    || mem_cell.is_some_and(|c| distance2(c, target) > 900));
             if intel_ok {
                 Line::new()
                     .text("ironmarshal: wave retarget outer own ")
@@ -1049,7 +1189,15 @@ pub(crate) fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
                     .text(" enemy_local ")
                     .num(enemy_local)
                     .log();
-                target = intel;
+                if ld(&INTEL_CELL) != 0
+                    && frame - ld(&INTEL_FRAME) <= decision::INTEL_VALID_FRAMES * 2
+                    && distance2(intel, target) > 900
+                {
+                    target = intel;
+                } else if let Some(cell) = mem_cell {
+                    st(&MEM_USED, ld(&MEM_USED) + 1);
+                    target = cell;
+                }
                 focus_building = None;
             } else {
                 Line::new()
@@ -1058,6 +1206,7 @@ pub(crate) fn attack_wave(yard_cell: Cell, frame: i64, threshold: i64) {
                     .text(" enemy_local ")
                     .num(enemy_local)
                     .log();
+                gate_inc(13);
                 st(&WAVE_FRAME, frame - tier().wave_cooldown + 900);
                 return;
             }
@@ -1255,11 +1404,19 @@ pub(crate) fn visible_enemy_building(from: Cell) -> Option<(Techno, Cell)> {
             let joint = ally_cells[..ally_len]
                 .iter()
                 .any(|&c| distance2(cell, Cell(c)) <= 400);
+            // Ablation: remembered-target utility +2000 hurt
+            // Death1 55516->44832; memory steers crisis dest only.
             let utility = decision::target_utility(distance2(cell, from), health, 0)
                 + if joint { 4000 } else { 0 };
             if utility > best_utility {
                 best_utility = utility;
                 best = Some((building, cell));
+            }
+            if STAGE3_MEM_ON {
+                // Zero-extra-scan record: this loop already paid
+                // the find; scan-time recording flipped ops budget
+                // gates and stopped a seat in 4v4 (Death1 v6).
+                mem_record(cell, 10);
             }
         }
         if next == 0 {
