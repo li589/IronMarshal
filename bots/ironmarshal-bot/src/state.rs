@@ -140,6 +140,19 @@ pub(crate) const ENG_TEAM_PRIORITY_ON: bool = false;
 pub(crate) const NAVY_USE_ON: bool = true;
 pub(crate) const GI_DEPLOY_ON: bool = false; // v1 E1+GGI churn: Allied defeated 32470; v2 GGI-only/threat/900f: limbo b0, deployed peak 0/37 orders, Death1 33089
 pub(crate) const SUPPORT_STANDOFF_ON: bool = true;
+/// 4v4 Brutal switches (2026-12-29, feature/4v4-brutal):
+/// Death1/7 + PowdrKeg/Roulette diagnosis -- seats go zombie
+/// (yard wiped, depot 0, no MCV route), superweapons never
+/// queue (normal-tier 33000 frame gate + refinery>=3, seats
+/// crushed before either aligns; enemy buildings_lost ~0),
+/// expansion MCV never queues (depot prerequisite late).
+/// One switch per mechanism, team-seat gated, ablated singly.
+pub(crate) const SW_TEAM_EARLY_ON: bool = false;
+pub(crate) const DEPOT_TEAM_EARLY_ON: bool = false;
+pub(crate) const EXPAND_TEAM_EARLY_ON: bool = false;
+pub(crate) const TEAM_HARD_PARAMS_ON: bool = false;
+pub(crate) const AID_BIG_ON: bool = false;
+pub(crate) const WAVE_TEAM_HOLD_ON: bool = false;
 /// The dispatch key of the bot's one trigger.
 pub(crate) const ON_REFUSED: i32 = 1;
 /// A scouted start counts as reached within this many cells.
@@ -641,7 +654,22 @@ pub(crate) fn on_map() -> Prop {
 }
 
 pub(crate) fn tier() -> decision::Tier {
-    decision::tier_params(ld(&TIER))
+    // 4v4 variant: team seats use the hard parameter row
+    // (cooldown 1500, hoard 48, reserve 30) at normal seat
+    // difficulty -- parameters only, no economy/info advantage.
+    if TEAM_HARD_PARAMS_ON && ld(&TIER) == 1 && ld(&ALLY_SEEN_MAX) > 0 {
+        decision::tier_params(2)
+    } else if WAVE_TEAM_HOLD_ON && ld(&TIER) == 1 && ld(&ALLY_SEEN_MAX) > 0 {
+        // 4v4 waves feed: 7-11 waves/seat, enemy buildings_lost
+        // ~0. Hold longer, launch bigger, keep more reserve.
+        let mut t = decision::tier_params(1);
+        t.wave_cooldown = 3900;
+        t.attack_base = 24;
+        t.reserve_percent = 40;
+        t
+    } else {
+        decision::tier_params(ld(&TIER))
+    }
 }
 
 pub(crate) fn mode() -> Mode {
