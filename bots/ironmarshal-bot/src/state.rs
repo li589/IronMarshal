@@ -1275,6 +1275,10 @@ pub(crate) fn tick() {
         }
     }
     let yard = owned(house, ty(YARD));
+    if KIROV_DOC_ON {
+        kirov_doc_entry(yard);
+        return;
+    }
     if yard.is_none() {
         if ld(&RELOCATE_CELL) != 0 && relocate_move() {
             return;
@@ -1477,10 +1481,6 @@ pub(crate) fn tick() {
     }
     let visit = ld(&VISITS);
     st(&VISITS, visit + 1);
-    if KIROV_DOC_ON {
-        kirov_doc_tick(yard_cell);
-        return;
-    }
     // Train every visit so production queues never idle between jobs;
     // build and strategy alternate.
     train();
