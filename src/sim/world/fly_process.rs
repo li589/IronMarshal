@@ -28,7 +28,6 @@
 //! player's shroud ([`Simulation::deselect_over_player_shroud`]).
 
 use super::Simulation;
-use crate::map::entities::EntityCategory;
 use crate::rules::object_type::ObjectType;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -905,7 +904,7 @@ fn fly_map_edge_admission(
     };
     let aircraft = entities
         .get(id)
-        .is_some_and(|entity| entity.category() == EntityCategory::Aircraft);
+        .is_some_and(|entity| entity.category().is_aircraft());
     let edge = FlyMapEdge {
         width,
         height,
@@ -966,7 +965,7 @@ impl Simulation {
                     NavTargetRef::Cell { .. } => None,
                     NavTargetRef::Object { id } => substrate.entities.get(id),
                 })
-                .filter(|building| building.category() == EntityCategory::Structure)
+                .filter(|building| building.category().is_structure())
                 .and_then(|building| interner.object_type(building.type_ref(), rules))
                 .is_some_and(|object| object.helipad);
         if entering_helipad {
@@ -1013,7 +1012,7 @@ fn fly_landing_trigger(
         return false;
     };
     let status = core.status();
-    let extended = entity.category() == EntityCategory::Aircraft
+    let extended = entity.category().is_aircraft()
         && interner
             .object_type(entity.type_ref(), rules)
             .is_some_and(|object| {
@@ -1041,6 +1040,22 @@ fn fly_landing_trigger(
         && state.target_speed_is_zero()
         && (entities.attack_target_of(id).is_none()
             || entity.ammo().map_or(-1, |ammo| ammo.current()) == 0)
+}
+
+/// Phobos `FlyLocomotionClass_FlightUpdate_FixFlightLevel` (hook `0x4CF3F9`):
+/// whether the Fly is in its destination's cell and that cell has a bridge.
+/// The vertical step measures height from the deck there, so a level measured
+/// from the ground keeps the aircraft one bridge height too high.
+fn over_bridge_destination(
+    location: DriveCoord,
+    destination: DriveCoord,
+    terrain: Option<&ResolvedTerrainGrid>,
+) -> bool {
+    coord_cell(location) == coord_cell(destination)
+        && crate::sim::cell_rect::get_cellclass_fallback_leptons(terrain, location.x, location.y)
+            .bridge_flags_0x1180()
+            & crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL
+            != 0
 }
 
 /// `FlyLocomotionClass::Horizontal_Step @ 0x004CEFB0` toward `coord` (the
@@ -1108,7 +1123,7 @@ fn fly_horizontal_step(
         return 0;
     };
     let object = interner.object_type(entity.type_ref(), rules);
-    let aircraft = entity.category() == EntityCategory::Aircraft;
+    let aircraft = entity.category().is_aircraft();
     let strafe = aircraft
         && object.is_some_and(|object| {
             crate::sim::combat::combat_weapon::aircraft_strafes(rules, object, entity)
@@ -1374,7 +1389,15 @@ fn fly_horizontal_step(
             None,
         )
         .unwrap_or(0);
-        destination.z.wrapping_sub(ground)
+        let height = destination.z.wrapping_sub(ground);
+        if rules.phobos()
+            && height >= crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS
+            && over_bridge_destination(owner, destination, map.resolved_terrain.as_ref())
+        {
+            height - crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS
+        } else {
+            height
+        }
     } else if object.is_some_and(|object| object.is_dropship && distance < object.slowdown_distance)
     {
         // `0x004CF432..0x004CF4B6`: f32(FL / 3) * (1 - q) + FL * q with

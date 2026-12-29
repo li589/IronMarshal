@@ -71,6 +71,7 @@ fn a_closed_gate_asks_its_own_house_about_the_mover() {
             facts: None,
             congestion: None,
             congestion_state: None,
+            bridge_lock: None,
         };
         let args = InfantryEntryArgs {
             direction: -1,
@@ -285,6 +286,7 @@ fn unit_post_walk_tail_matches_original_crush_controls() {
             facts: None,
             congestion: None,
             congestion_state: None,
+            bridge_lock: None,
         };
         let mover = EntryMover::new(
             &live,
@@ -389,6 +391,9 @@ fn an_unarmed_train_answers_five_where_an_unarmed_unit_answers_seven() {
                     ares_firestorm: &sim.ares_firestorm,
                     rules: &rules,
                     facts,
+                    congestion: None,
+                    congestion_state: None,
+                    bridge_lock: None,
                 };
                 let args = InfantryEntryArgs {
                     direction: -1,
