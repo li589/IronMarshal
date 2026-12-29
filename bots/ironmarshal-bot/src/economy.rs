@@ -34,6 +34,18 @@ pub(crate) fn current_defense_cap(yard_cell: Cell) -> i64 {
         ld(&ENEMY_HOUSES_NEAR),
         i64::from(frame()) - ld(&LAST_THREAT_FRAME),
     );
+    // Rush-economy lean defense (Logan: some static defense can
+    // be fewer; troops growing dynamically are the defense).
+    // Frontline 8->6, contested 4->3, safe stays 2.
+    let cap = if DEF_LEAN_ON {
+        match cap {
+            8 => 6,
+            4 => 3,
+            other => other,
+        }
+    } else {
+        cap
+    };
     st(&DEF_CAP, cap);
     cap
 }
@@ -713,6 +725,9 @@ pub(crate) fn build(yard_cell: Cell) {
     // seats keep the full build-order targets.
     if DEF_TIER_ON && slot == DEFENSE && counts[entry] >= current_defense_cap(yard_cell) {
         st(&DEF_CAP_SKIPS, ld(&DEF_CAP_SKIPS) + 1);
+        if DEF_LEAN_ON {
+            st(&S6_DEF_LEAN_SKIP, ld(&S6_DEF_LEAN_SKIP) + 1);
+        }
         if let Some(next) =
             (entry + 1..order.len()).find(|&i| counts[i] < targets[i] && order[i].0 != DEFENSE)
         {
@@ -2218,7 +2233,7 @@ pub(crate) fn queue_engineer(money: i64, army: i64, priority: bool) {
     // b24 -> b0 (reserve2/priority timing), Death1 seats are
     // mixed-side so team gate already covers them; Allied gate
     // 6000/18 makes replacement delay the fatal term.
-    let solo = ld(&ENG_TEAM_SEEN) == 0 && i64::from(frame()) >= 3000 && ld(&SIDE) == 1;
+    let solo = ld(&ENG_TEAM_SEEN) == 0 && i64::from(frame()) >= 15000 && ld(&SIDE) == 1;
     let team = ld(&ENG_TEAM_SEEN) != 0;
     let want = if (ENG_RESERVE2_ON && solo) || (ENG_TEAM_WANT2_ON && team) {
         2
@@ -2435,6 +2450,47 @@ pub(crate) fn train() {
         if ENG_QUEUE_FIRST_ON {
             queue_engineer(money, army, true);
         }
+        // Rush-economy steal (Logan: thief steals money): one
+        // thief when the type resolves in this ruleset, intel
+        // on an enemy economy cell exists, and the army can
+        // cover it. Dispatch is a plain move to the intel cell
+        // (enter/steal is the unit's own mission on arrival).
+        if ECON_STEAL_ON
+            && tier().playbook
+            && ld(&SIDE) != 2
+            && army >= 16
+            && money >= 500
+            && ld(&INTEL_CELL) != 0
+            && i64::from(frame()) - ld(&S6_THIEF_FRAME) >= 9000
+        {
+            if let Ok(thief_ty) = TypeRef::techno_type("THIEF") {
+                let mut raw = [NO_HANDLE; 4];
+                let mut find = Find::objects().owned_by(me()).of_type(thief_ty);
+                let tlen = match find.page(&mut raw, 0) {
+                    Ok((count, _)) => count,
+                    Err(_) => 0,
+                };
+                let thieves = [
+                    Techno(raw[0]),
+                    Techno(raw[1]),
+                    Techno(raw[2]),
+                    Techno(raw[3]),
+                ];
+                if tlen == 0 {
+                    if house.order(&Order::queue_production(thief_ty)).is_ok() {
+                        st(&S6_THIEF_Q, ld(&S6_THIEF_Q) + 1);
+                        st(&S6_THIEF_FRAME, i64::from(frame()));
+                        Line::new().text("ironmarshal: thief queued").log();
+                    }
+                } else if me()
+                    .order(&Order::move_to(&thieves[..tlen], Cell(ld(&INTEL_CELL))))
+                    .is_ok()
+                {
+                    st(&S6_THIEF_DISP, ld(&S6_THIEF_DISP) + 1);
+                    st(&S6_THIEF_FRAME, i64::from(frame()));
+                }
+            }
+        }
         for _ in 0..8 {
             if mcv_pending {
                 break;
@@ -2522,7 +2578,37 @@ pub(crate) fn train() {
         }
         let mut harvesters = count_standing(HARVESTER);
         let refineries = count_standing(REFINERY);
-        let want = tier().harvester_target_side(ld(&SIDE), refineries);
+        // Rush-economy: Yuri slave miner IS the harvester (one
+        // per deployed refinery, no extras queued); other sides
+        // balance by claimed territory/ore/cash, max 4/refinery.
+        let want = if YURI_SLAVE_ON
+            && ld(&SIDE) == 2
+            && ld(&ALLY_SEEN_MAX) == 0
+            && i64::from(frame()) >= 15000
+        {
+            // Solo-gated: team seats Death1 44413 / Death7 29756
+            // with slave cap, solo Yuri b1 -> b4 spent65934.
+            // v2: want=refineries starved Yuri (defeated 22474,
+            // slave peak 1); slave + at most one extra each.
+            refineries * 2
+        } else if HARV_BALANCE_ON {
+            tier().harvester_target_balanced(refineries, count_standing(YARD), money, army)
+        } else {
+            tier().harvester_target_side(ld(&SIDE), refineries)
+        };
+        st(&S6_HARV_WANT, want);
+        if harvesters > ld(&S6_HARV_PEAK) {
+            st(&S6_HARV_PEAK, harvesters);
+        }
+        if YURI_SLAVE_ON
+            && ld(&SIDE) == 2
+            && ld(&ALLY_SEEN_MAX) == 0
+            && i64::from(frame()) >= 15000
+            && harvesters >= want
+            && refineries > 0
+        {
+            st(&S6_YURI_EXTRA_BLK, ld(&S6_YURI_EXTRA_BLK) + 1);
+        }
         // AA pipeline accounting (same lesson as aircraft):
         // standing count alone is blind to queued AA, so the
         // queue overshot the want (8 standing vs want 4 on

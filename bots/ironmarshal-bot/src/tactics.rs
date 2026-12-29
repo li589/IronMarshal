@@ -910,7 +910,16 @@ pub(crate) fn air_strike(yard_cell: Cell, frame: i64, current: Mode) {
             || get(Techno(ld(&AIR_TARGET)), Prop::HealthPercent).unwrap_or(0) > 0;
         // Slow air needs a longer sortie window to reach the
         // target at all; fast air keeps hit-and-run 900.
-        let sortie_limit = if fast_air { 900 } else { 2700 };
+        // Rush-economy: Yuri Floating Disc drains power/money
+        // while hovering over a building -- give it a long
+        // drain window instead of hit-and-run.
+        let sortie_limit = if ECON_STEAL_ON && ld(&SIDE) == 2 {
+            2700
+        } else if fast_air {
+            900
+        } else {
+            2700
+        };
         if frame - ld(&AIR_SINCE) >= sortie_limit
             || decision::air_should_return(ammo, hp_loss, target_alive)
         {
@@ -996,6 +1005,9 @@ pub(crate) fn air_strike(yard_cell: Cell, frame: i64, current: Mode) {
     {
         st(&AIR_SINCE, frame);
         st(&AIR_COUNT, ld(&AIR_COUNT) + 1);
+        if ECON_STEAL_ON && ld(&SIDE) == 2 {
+            st(&S6_DISC_DRAIN, ld(&S6_DISC_DRAIN) + 1);
+        }
         st(&AIR_TARGET, 0);
         st(
             &AIR_START_HP,

@@ -570,3 +570,5 @@ Release packaging should cover all of them:
   39683, depot/expand identical, hard params Death7 37609,
   aid big 50443/32842, wave hold 35765/31982); switches OFF.
   4v4 still not won; gap is economy throughput, not one gate.
+
+- Rush economy (2026-12-29): lean defense + harvester caps retained; Yuri slave cap / thief / disc unverified or harmful in team seats; 4v4 Brutal still open, rendering last.

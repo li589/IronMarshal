@@ -123,3 +123,6 @@ early, expand early, hard params, aid big, wave hold) all
 harmful or inert on Death1/7 -- see BENCH. No mechanism
 retained, switches OFF. Next lever is economy throughput
 (refinery/harvester survival under rush), not tempo gates.
+
+## Rush economy execution record (2026-12-29, feature/rush-economy)
+Lean defense retained (Sov brutal b23->b25), harvester caps 4/refinery + 14 total retained, Yuri slave cap and 2/refinery balance ablated harmful, thief/disc counters 0 unverified. Death1 55091 / Death7 47471 / PowdrKeg 28174 / Roulette 3 seats alive at 60000. 4v4 still not won. Detail BENCH rush economy.

@@ -213,6 +213,32 @@ impl Tier {
         self.harvester_target(refineries)
     }
 
+    /// Rush-economy balance (Logan 2026-12-29): harvesters are
+    /// not free income -- each one is a tank not built. Base 2
+    /// per refinery while the army is still forming, 3 once the
+    /// ore network is claimed (refineries >= 3 or a second yard
+    /// holds territory), 4 only with surplus cash to convert.
+    /// Hard cap 4 per refinery and 14 total (was flat 3/refinery
+    /// cap 18: refinery target 5 wanted 15 harvesters).
+    pub fn harvester_target_balanced(
+        self,
+        refineries: i64,
+        yards: i64,
+        money: i64,
+        army: i64,
+    ) -> i64 {
+        if refineries <= 0 {
+            return 0;
+        }
+        // v2: 2/refinery starved every brutal cell (sov 20329,
+        // Death1 35467); base stays 3, balance is the caps.
+        let mut per = 3;
+        if yards >= 2 && money >= 2500 && army >= 18 {
+            per = 4;
+        }
+        (refineries * per).min(4 * refineries).min(14)
+    }
+
     pub fn may_train_combat(self, army: i64) -> bool {
         army < self.hoard_cap
     }

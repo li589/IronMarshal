@@ -3229,3 +3229,48 @@ cd280674714a981d ironmarshal_sim=0.
 Left: economy throughput under rush (refinery/harvester
 survival), zombie-seat depot route, SW queue alignment,
 rendering last.
+
+## Rush economy (2026-12-29, feature/rush-economy)
+
+Logan guidance: economy is not more refineries/harvesters --
+max 4 harvesters per refinery, count by claimed territory /
+ore / refineries; Yuri slave miner IS the harvester, no
+extras; balance income against fast troops/buildings, some
+static defense can be fewer (troops grow dynamically in
+move/attack/harass/retreat); Floating Disc drains economy,
+thief steals money. Diagnosis: flat 3/refinery cap 18 with
+refinery target 5 wanted 15 harvesters; Yuri queued extra
+SMIN on top of slave miners; defense caps 8/4/2. Counters:
+s6 harv_want/peak, yuri_blk, defskip, disc, thief_q/disp.
+
+Ablations (baselines: Death1 56317 / Death7 47471 /
+PowdrKeg 28174 / Roulette 49596; 1v1 Brutal Sov b23/69184,
+All b2/74922, Yuri b1/50567):
+- All-on v1 (balance 2/refinery early, Yuri want=refineries,
+  lean defense, steal): disaster -- Sov defeated 20329, All
+  20233, Yuri 22474, Death1 35467, Death7 37318. 2/refinery
+  starves income exactly as the old Allied ablation showed.
+- Balance off: Sov b25/75481 (lean defense gain), Yuri slave
+  still defeated 22474, Death1 34541 / Death7 29354.
+- Yuri slave off too: Death1 56317 / Death7 47471 baseline-
+  identical, Sov b25, All b2, Yuri b1 identical. Lean
+  defense is the solo gain, inert in team seats.
+- Balance v2 (base 3/refinery, 4 only with 2 yards + surplus
+  cash + army, caps 4/refinery and 14 total): Death1 55091,
+  Death7 identical, Sov b25 identical. Retained as the cap
+  discipline Logan asked for; small Death1 cost recorded.
+- Yuri slave v2 (want = 2x refineries: slave + at most one
+  extra): solo Yuri b1/50567 -> b4/65934, but team Death1
+  44413 / Death7 29756; solo gate (ALLY_SEEN_MAX==0, frame
+  >=3000 and >=15000 variants) still Death1 46046 -- gate
+  inseparable in team seats. YURI_SLAVE retained OFF, code
+  kept for ablation.
+- ECON_STEAL: thief/disc counters 0 in every cell -- THIEF
+  type/gates never align and Yuri disc never sorties in
+  bench. Code kept, unverified, honest.
+
+Acceptance (final wasm, audit zero, stopped=no): matrix in
+target/rush-final4. flat120 default-off 84/4/112 final_hash
+cd280674714a981d ironmarshal_sim=0.
+Left: 4v4 win vs Brutal (economy throughput gap remains),
+thief/disc trigger proof, rendering last.
