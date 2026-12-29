@@ -589,6 +589,16 @@ pub(crate) static AA_GUN_SKIPS: AtomicI64 = AtomicI64::new(0);
 /// Diagnostic overlay marker publishes (IronMarshalDiag).
 pub(crate) static DIAG_PUB: AtomicI64 = AtomicI64::new(0);
 pub(crate) static DEST_UNVALIDATED: AtomicI64 = AtomicI64::new(0);
+// Stage-4 rules audit counters.
+pub(crate) static TYPE_UNRESOLVED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static WAVE_BLOCK_CORE: AtomicI64 = AtomicI64::new(0);
+pub(crate) static WAVE_HELD: AtomicI64 = AtomicI64::new(0);
+pub(crate) static CRISIS_NOPACK: AtomicI64 = AtomicI64::new(0);
+pub(crate) static CRISIS_COOLDOWN_BLOCK: AtomicI64 = AtomicI64::new(0);
+pub(crate) static SHIPYARD_WATER_REJECTS: AtomicI64 = AtomicI64::new(0);
+pub(crate) static NAVAL_QUEUED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static SW_BUILDING_QUEUED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static REFUSED_OTHER: AtomicI64 = AtomicI64::new(0);
 
 pub(crate) fn me() -> House {
     House(ld(&ME))
@@ -697,7 +707,7 @@ pub(crate) const SIDES: [Side; 3] = [
         anti_air: "FV",
         defense: "ATESLA",
         aircraft: "ORCA",
-        hero: "TANYA",
+        hero: "TANY",
         engineer: "ENGINEER",
         shipyard: "GAYARD",
         naval: "DEST",
@@ -731,16 +741,20 @@ pub(crate) const SIDES: [Side; 3] = [
         infantry: "INIT",
         vehicle: "YTNK",
         vehicle2: "YHVR",
-        anti_air: "YGAT",
+        // Empty = no dedicated AA vehicle slot: YGAT does not
+        // resolve in this ruleset (stage-4 probe logs it), and
+        // aliasing YTNK would double-collect the gatling main
+        // in collect_army (no dedup). Gatling mass is the AA arm.
+        anti_air: "",
         defense: "YAPSYT",
-        aircraft: "DISC",
+        aircraft: "DISK",
         hero: "YURIPR",
         engineer: "YENGINEER",
         shipyard: "YAYARD",
-        naval: "BOOMER",
-        support: "MAGNET",
+        naval: "BSUB",
+        support: "TELE",
         infantry2: "BRUTE",
-        naval2: "BOOMER",
+        naval2: "BSUB",
         aa_defense: "YAGGUN",
         depot: "YADEPT",
         super1: "YAPPET",
@@ -1022,8 +1036,24 @@ pub(crate) fn start() {
             names.scout,
         ];
         for (slot, name) in all.iter().enumerate() {
+            if name.is_empty() {
+                continue;
+            }
             if let Ok(found) = TypeRef::techno_type(name) {
                 st(&TYPES[side][slot], found.0);
+            } else {
+                // Stage-4 rules audit probe: a side-table name the
+                // engine rules do not resolve is a dead slot
+                // (YGAT lesson). Log side/slot/name once at start.
+                st(&TYPE_UNRESOLVED, ld(&TYPE_UNRESOLVED) + 1);
+                Line::new()
+                    .text("ironmarshal: type unresolved side ")
+                    .num(side as i64)
+                    .text(" slot ")
+                    .num(slot as i64)
+                    .text(" name ")
+                    .text(name)
+                    .log();
             }
         }
     }
@@ -1113,6 +1143,13 @@ pub(crate) fn on_refused(r: &EventRecord) {
     }
     if r.house == ld(&ME) && r.value == 9 {
         st(&QUEUE_REFUSED, ld(&QUEUE_REFUSED) + 1);
+    }
+    if r.house == ld(&ME)
+        && r.value != 9
+        && r.value != Command::LaunchSuperWeapon as i64
+        && r.value != Command::PlaceReadyBuilding as i64
+    {
+        st(&REFUSED_OTHER, ld(&REFUSED_OTHER) + 1);
     }
     if r.house == ld(&ME) && r.value == Command::LaunchSuperWeapon as i64 {
         st(&SW_REFUSED, ld(&SW_REFUSED) + 1);

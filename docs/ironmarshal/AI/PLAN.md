@@ -86,3 +86,11 @@ stage3 门挡定位后专项：补位优先排队是单项收益来源，盟军
 全开 Death1 40865 均已否。保留单席盟军限定版（常备2+
 补位优先+冷却1500）。遗留：团队席工程师可用性、尤里
 工程师门槛永不对齐（queued0）、盟军功能基地。详见 BENCH。
+
+## Stage 4 execution record (2026-12-29, feature/stage4-rules)
+B2 done wider than planned: probe found TANYA/DISC/BOOMER/MAGNET
+dead, fixed TANY/DISK/BSUB/TELE; Yuri anti_air empty. B3 V3
+radar prereq in table. B4 shipyard INI edge unverified (queue
+gate masks it). D counters landed as s4 status line; rule_redir
+and shiprej zero in all cells incl BayOPigs, trigger proof open.
+Allied brutal b2, Death1 51742, rest baseline-identical.

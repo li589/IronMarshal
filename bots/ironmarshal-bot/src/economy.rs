@@ -485,6 +485,9 @@ pub(crate) fn build(yard_cell: Cell) {
                 }
                 after = next;
             }
+            if water < 24 || far < 8 {
+                st(&SHIPYARD_WATER_REJECTS, ld(&SHIPYARD_WATER_REJECTS) + 1);
+            }
             st(&WATER_NEAR, if water >= 24 && far >= 8 { water } else { 0 });
         }
         if ld(&WATER_NEAR) >= 8 {
@@ -532,6 +535,7 @@ pub(crate) fn build(yard_cell: Cell) {
                 if !ty(slot).is_none() && count_standing(slot) == 0 {
                     st(&SW_QUEUE_FRAME, i64::from(frame()));
                     if house.order(&Order::queue_production(ty(slot))).is_ok() {
+                        st(&SW_BUILDING_QUEUED, ld(&SW_BUILDING_QUEUED) + 1);
                         Line::new()
                             .text("ironmarshal: superweapon building queued slot ")
                             .num(slot as i64)
@@ -2828,6 +2832,7 @@ pub(crate) fn train() {
             if house.order(&Order::queue_production(ty(slot))).is_err() {
                 break;
             }
+            st(&NAVAL_QUEUED, ld(&NAVAL_QUEUED) + 1);
         }
     }
 }

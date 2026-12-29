@@ -449,6 +449,30 @@ pub(crate) fn strategy(yard_cell: Cell) {
             .text("/")
             .num(ld(&ENG_HOUSES))
             .log();
+        Line::new()
+            .text("ironmarshal: s4 type_unres/rule_redir/qref/ref_other/waveblk/waveheld/nopack/coolblk/shiprej/navalq/swq ")
+            .num(ld(&TYPE_UNRESOLVED))
+            .text("/")
+            .num(ld(&RULE_REDIRECTS))
+            .text("/")
+            .num(ld(&QUEUE_REFUSED))
+            .text("/")
+            .num(ld(&REFUSED_OTHER))
+            .text("/")
+            .num(ld(&WAVE_BLOCK_CORE))
+            .text("/")
+            .num(ld(&WAVE_HELD))
+            .text("/")
+            .num(ld(&CRISIS_NOPACK))
+            .text("/")
+            .num(ld(&CRISIS_COOLDOWN_BLOCK))
+            .text("/")
+            .num(ld(&SHIPYARD_WATER_REJECTS))
+            .text("/")
+            .num(ld(&NAVAL_QUEUED))
+            .text("/")
+            .num(ld(&SW_BUILDING_QUEUED))
+            .log();
     }
     match next {
         Mode::Defend => {
@@ -488,11 +512,13 @@ pub(crate) fn strategy(yard_cell: Cell) {
                 && frame - ld(&RELOCATE_ARRIVED_FRAME) < 12000;
             if !tier().should_attack(next, army, since_wave, threshold) || third_hold {
                 gate_inc(10);
+                st(&WAVE_HELD, ld(&WAVE_HELD) + 1);
             } else if !wave_ready
                 || count_standing(REFINERY) == 0
                 || count_standing(WAR_FACTORY) == 0
             {
                 gate_inc(11);
+                st(&WAVE_BLOCK_CORE, ld(&WAVE_BLOCK_CORE) + 1);
             }
             if tier().should_attack(next, army, since_wave, threshold)
                 && !third_hold
