@@ -153,6 +153,17 @@ pub(crate) const EXPAND_TEAM_EARLY_ON: bool = false;
 pub(crate) const TEAM_HARD_PARAMS_ON: bool = false;
 pub(crate) const AID_BIG_ON: bool = false;
 pub(crate) const WAVE_TEAM_HOLD_ON: bool = false;
+/// Rush-economy switches (2026-12-29, feature/rush-economy;
+/// Logan guidance: no excess refineries/harvesters, max 4 per
+/// refinery, count by claimed territory/ore/refineries; Yuri
+/// slave miner IS the harvester, no extras; balance income vs
+/// fast troops/buildings, leaner static defense, troops grow
+/// dynamically; Floating Disc drains economy, thief steals).
+/// One switch per mechanism, ablated singly on Death1/7.
+pub(crate) const YURI_SLAVE_ON: bool = false; // solo Yuri b4/65934 but team Death1 44413-46046, gate inseparable
+pub(crate) const HARV_BALANCE_ON: bool = true;
+pub(crate) const DEF_LEAN_ON: bool = true;
+pub(crate) const ECON_STEAL_ON: bool = true;
 /// The dispatch key of the bot's one trigger.
 pub(crate) const ON_REFUSED: i32 = 1;
 /// A scouted start counts as reached within this many cells.
@@ -643,6 +654,17 @@ pub(crate) static S5_GI_UNDEPLOY: AtomicI64 = AtomicI64::new(0);
 pub(crate) static S5_GI_DEPLOYED_MAX: AtomicI64 = AtomicI64::new(0);
 pub(crate) static S5_STANDOFF: AtomicI64 = AtomicI64::new(0);
 pub(crate) static S5_SUPPORT_SEEN: AtomicI64 = AtomicI64::new(0);
+/// Rush-economy counters (s6 status line): harvester want/peak,
+/// Yuri extra-harvester queues blocked, defense queues skipped
+/// by lean cap, disc drain sorties, thief queues/dispatches.
+pub(crate) static S6_HARV_WANT: AtomicI64 = AtomicI64::new(0);
+pub(crate) static S6_HARV_PEAK: AtomicI64 = AtomicI64::new(0);
+pub(crate) static S6_YURI_EXTRA_BLK: AtomicI64 = AtomicI64::new(0);
+pub(crate) static S6_DEF_LEAN_SKIP: AtomicI64 = AtomicI64::new(0);
+pub(crate) static S6_DISC_DRAIN: AtomicI64 = AtomicI64::new(0);
+pub(crate) static S6_THIEF_Q: AtomicI64 = AtomicI64::new(0);
+pub(crate) static S6_THIEF_DISP: AtomicI64 = AtomicI64::new(0);
+pub(crate) static S6_THIEF_FRAME: AtomicI64 = AtomicI64::new(-99999);
 pub(crate) static S5_GI_FRAME: AtomicI64 = AtomicI64::new(-100000);
 
 pub(crate) fn me() -> House {

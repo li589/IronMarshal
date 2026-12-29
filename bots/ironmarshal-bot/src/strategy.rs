@@ -503,6 +503,22 @@ pub(crate) fn strategy(yard_cell: Cell) {
             .text("/")
             .num(ld(&S5_SUPPORT_SEEN))
             .log();
+        Line::new()
+            .text("ironmarshal: s6 harv_want/peak yuri_blk defskip disc thief_q/disp ")
+            .num(ld(&S6_HARV_WANT))
+            .text("/")
+            .num(ld(&S6_HARV_PEAK))
+            .text(" ")
+            .num(ld(&S6_YURI_EXTRA_BLK))
+            .text(" ")
+            .num(ld(&S6_DEF_LEAN_SKIP))
+            .text(" ")
+            .num(ld(&S6_DISC_DRAIN))
+            .text(" ")
+            .num(ld(&S6_THIEF_Q))
+            .text("/")
+            .num(ld(&S6_THIEF_DISP))
+            .log();
     }
     match next {
         Mode::Defend => {
