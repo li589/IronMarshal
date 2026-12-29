@@ -3274,3 +3274,79 @@ target/rush-final4. flat120 default-off 84/4/112 final_hash
 cd280674714a981d ironmarshal_sim=0.
 Left: 4v4 win vs Brutal (economy throughput gap remains),
 thief/disc trigger proof, rendering last.
+
+## Brutal breakthrough (2026-12-29, feature/brutal-breakthrough)
+
+Worktree D:/temp_desktop/Proj/IronMarshal-brutal off origin/main
+2b22cb80f7. Retail RA2 dir C:\games\Red\red2\WESTWOOD\RA2YR; fast
+sim-bench (namespace 34a3228e043f27d0). Parallel runner scripts and
+logs under target/brutal-lab/ (git-ignored).
+
+Merged-HEAD baseline (head-base): cut65 alive b35(-0) e-8 sp108k/71k
+(no win); Sov brutal alive b25(-2) e-0 sp75k/136k; Allied brutal DEAD
+25282; Yuri brutal alive b3(-10); amz1/7/13 alive (1/4/0 enemy bldg
+lost); 4v4 DEAD death1 35739 / death7 39685 / powdrkeg 29877 /
+roulette 42638 (roulette stopped=yes, ops_max 497415).
+
+Root causes established by probes and official --ai-report-dir:
+- Wasm queue_production executes asynchronously via due commands
+  (apply_one_due_command; default_input_delay_ticks() = 15; verified
+  by engine Backtrace trace). Bot visits every 15 ticks and read stale
+  Factory.Vehicle.Queued (excluding submitted-but-unexecuted orders),
+  re-submitted each visit and flooded the land Vehicle queue to its cap
+  (vqueued=30 constant for 11k frames). Non-core choices (HTK x6-8,
+  V3 x4-5, APOC x5, Kirov ZEP x2 at cost 2000, SMCV 3000) clogged the
+  queue and drove on_hold cash stalls; credits pinned at 2-20.
+- Low-power spiral: POWER targets capped at 5 (power_plant_wanted
+  standing<6), so with 6 power plants standing the bot never queued
+  power while BUILD_ORDER kept adding power-draining buildings -> lp=1
+  locked from ~38k tick onward in base.
+- Brutal Original AI (Allied seat in default amazon cell) turtles with
+  GAPILL x9-11, ATESLA x4-9 prism towers, SREF/MGTK/BFRT armor, ORCA jets
+  and GGI. Yet built-in VERA AI on the SAME player economy beats it.
+
+Failed / negative ablations (recorded honestly):
+- E1 harvester pipeline throttle: Sov DEAD 20329, Yuri DEAD 22474 (same
+  income-famine signature as 2/refinery starvation) -> OFF.
+- Half-full miner Enter-refinery nudge (M1 single-var): lowers turnover
+  (cut65 spent 108k->81k) though cut65 e-lost hit 16 -> OFF.
+- Bare engineer raids on enemy buildings (M3 single-var): Sov DEAD 19764,
+  All DEAD 14657 -> excluded bare raids. (Neutral oil wells differ: see
+  KD1 wins below.)
+- Vehicle-front / pure-tank partitions on legacy waves (M2/S6): Allied
+  all-brutal stays byte-identical DEAD 25282 (zero waves launched before
+  death); pure-tank waves on pure JIT cut cut65 kills from 20 to 9.
+- Early AA-pipeline attempts (B1/S3) had an implementation bug:
+  AA_PIPELINE increment was left inside `if AA_PIPELINE_ON` (false), so
+  queued AA never incremented the pipe -> recorded for transparency.
+
+Positive milestones:
+- Pure single-item JIT war-factory production (order 1 unit only when
+  Factory.Vehicle.Queued==0 and Vehicle.Type==0 and >=90f since last
+  order; VEHICLE + <=2 AA + <=8 harvesters; slow Kirov kept out of land
+  queue): cut65 kills rose 8 -> 20 (Brutal left with 7 buildings, ours
+  0 lost); 4v4 death1 survived to 60000 with 2/4 seats alive and 420k
+  spent (baseline 35739 all-dead, 203k spent).
+- Built-in VERA AI fair-economy reference: vera,hard WON at tick 32725
+  (Brutal 41/41 razed, VERA b39 lost 0); vera,hard cut65 WON at 24286
+  (b37 lost 0); 4v4 vera x4 vs hard x4 Death seed1 WON at 32133 (all 4
+  Brutal razed, 4/4 VERA alive, bldg losses 1/0/3/0). Official samples
+  recipe: early engineer capture of 3-4 neutral oil wells CAOILD, 6
+  refineries + 12 harvesters, 12 scout DOGs for fog, radar + LAB then
+  Kirov ZEP mass (4 -> 9 -> 22 ZEPs) with 6-7 war factories.
+
+KD1 — Kirov Doctrine (new module src/kirov_doc.rs, KIROV_DOC_ON=true;
+commit f9fffc575f):
+- 1v1 Soviet Brutal (sov-brutal): WIN at tick 35373 (Brutal 0 buildings
+  / defeated, ours b12 lost 13, spent 79k/100k).
+- cut65 touchstone: WIN at tick 39550 (Brutal 28/28 razed, ours b26
+  lost 0, spent 107k/51k).
+- Normal amazon seeds: amz1 WIN 31752, amz7 WIN 31581, amz13 WIN 35804.
+- All five wins: bot_audit all zero, stopped=no, ops_max 191651-296073.
+- Still failing: all-brutal DEAD 12048 (Allied fast air uses separate
+  Aircraft factory queue, so kd_train reading land vq==0 looped on air
+  and never built Grizzly armor); yuri-brutal DEAD 39694; 4v4 brutal
+  cells DEAD 32940-44732 with some seats stopped=yes on per-frame ops
+  budget (must profile & cap ops).
+- Pathfinding default-off guard: flat120 final_hash cd280674714a981d,
+  ironmarshal_sim=0 unchanged.
