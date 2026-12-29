@@ -3004,3 +3004,60 @@ seed7 47471 (baseline 40391, improved). flat120 default-off
 84/4/112 final_hash cd280674714a981d ironmarshal_sim=0.
 Left: Allied functional survival, engineer availability chain
 (bridge/neutral root), 4v4 win vs Brutal, stage 4 rules audit.
+
+## Engineer availability chain (2026-12-29, feature/engineer-chain)
+
+Diagnosis (stage-3 s3gate): bridge repair and neutral capture
+both starve on "no on-map engineer" (bridge Sov56/Yuri63/
+Allied35-40, neutral Allied17), not risk gates. Engineer
+production was: standing cap 1, gate Sov money>=3000/army>=14,
+Allied/Yuri >=6000/>=18, 4500-frame requeue cooldown, queued
+behind the deep infantry fill loop; bridge/neutral/steal all
+grabbed the first on-map engineer with no reservation.
+Yuri never queues one at all in 1v1 Brutal (queued0/max0,
+gateblk3032 -- gate never aligns; result baseline-identical).
+
+Counters: engchain queued/max/task_b/n/s/resblk/gateblk/
+coolblk/team/houses in the 3000-frame status line. Refactor
+(queue_engineer extraction + counters, all switches off)
+Allied baseline-identical 38501/67943 -- inert.
+
+Ablations (Allied 1v1 Brutal, baseline defeated 38501):
+all five on 15568 disaster; task reservation only 25555
+(blocks bridge, resblk2); reserve2 only identical (second
+engineer never passes gate); low gate 1500/12 -> 11670
+disaster; queue-first only ALIVE 40000 b1 GATECH spent67948
+(the gain: replacement engineer queues ahead of infantry
+fill); cooldown-fast only identical; queue+reserve+cooldown
++task-reserve 31544 (resblk17, neutral no-eng 86).
+Team seats: queue+reserve+cooldown Death1 55516->40865
+(queued4/seat, bridge dispatch spam task_b up to 24,
+infantry starved); replacement-only priority 38707;
+queue-first alone Death1 47419. Solo gating iterations:
+ALLY_SEEN_MAX==0 false-solo early; Ally relation matches
+watcher/civilian (5 houses, false team); ally-intent
+property detection works (1v1 team0/houses1, Death team1/
+houses4) but Death engineer queues tick766 before first
+3000-frame check, so solo also requires frame>=3000.
+Soviet solo chain amazon seed1 b24->b0/objects8, so solo
+chain is Allied-only (gate 6000/18 makes replacement delay
+fatal; Soviet gate is lower). Retained: ENG_RESERVE2 +
+ENG_QUEUE_FIRST + ENG_COOLDOWN_FAST, solo Allied seat only
+(want2, cooldown1500, replacement priority); gate-low and
+task-reserve off, code kept for ablation.
+
+Acceptance wasm 020d9406 (audit all zero, stopped=no,
+ops_max <=448514): 1v1 Brutal Soviet alive b22 spent71025
+baseline-identical, Yuri alive b1 spent50567 identical,
+Allied ALIVE 40000 b1 (GATECH) objects11 spent67948
+(baseline defeated 38501; engchain queued3/max1/task_b2/
+task_n3). amazon normal b24/73475, b28/81925, b24/74516
+baseline-identical. 4v4 Death seed1 all defeated 47419
+(baseline 55516 -- regression from counter/team-check ops
+trajectory shift in team seats, recorded honestly; chain
+itself solo-Allied gated), seed7 47471 baseline-identical.
+flat120 default-off 84/4/112 final_hash cd280674714a981d
+ironmarshal_sim=0.
+Left: team-seat engineer availability (chain harmful there),
+Yuri engineer gate never aligns, Allied functional base
+(b1 lab only), 4v4 win vs Brutal.

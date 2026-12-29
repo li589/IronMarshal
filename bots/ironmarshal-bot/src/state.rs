@@ -115,6 +115,14 @@ pub(crate) const FORCED_PACK_ON: bool = false; // third-site: on = defeated 3573
 /// table (AI/PLAN.md phase 3, trigger audit first).
 pub(crate) const STAGE3_GATE_ON: bool = true;
 pub(crate) const STAGE3_MEM_ON: bool = true;
+/// Engineer availability chain (stage-3 audit root: bridge repair
+/// and neutral capture both blocked mainly by no on-map engineer).
+/// Ablation switches, one mechanism each.
+pub(crate) const ENG_RESERVE2_ON: bool = true;
+pub(crate) const ENG_GATE_LOW_ON: bool = false;
+pub(crate) const ENG_QUEUE_FIRST_ON: bool = true;
+pub(crate) const ENG_COOLDOWN_FAST_ON: bool = true;
+pub(crate) const ENG_TASK_RESERVE_ON: bool = false;
 /// The dispatch key of the bot's one trigger.
 pub(crate) const ON_REFUSED: i32 = 1;
 /// A scouted start counts as reached within this many cells.
@@ -259,6 +267,48 @@ pub(crate) static EXPAND_QUEUED_FRAME: AtomicI64 = AtomicI64::new(-100000);
 pub(crate) static EXPANSIONS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static EXPAND_YARDS_BEFORE: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ENGINEER_QUEUED_FRAME: AtomicI64 = AtomicI64::new(-100000);
+/// Engineer chain counters: queued total, standing max, dispatch
+/// by task (bridge/neutral/steal), reserve blocks, production
+/// gate blocks (money/army), cooldown blocks.
+pub(crate) static ENG_QUEUED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ENG_MAX: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ENG_TASK_BRIDGE: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ENG_TASK_NEUTRAL: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ENG_TASK_STEAL: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ENG_RESERVE_BLOCK: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ENG_GATE_BLOCK: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ENG_COOLDOWN_BLOCK: AtomicI64 = AtomicI64::new(0);
+/// Team-seat detection for the solo gate: ALLY_SEEN_MAX only
+/// updates when ally buildings are visible, so early team seats
+/// looked solo. House relation is exact from frame 0.
+pub(crate) static ENG_TEAM_SEEN: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ENG_TEAM_FRAME: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static ENG_HOUSES: AtomicI64 = AtomicI64::new(0);
+/// Engineer task reservation: handle + kind (1 bridge, 2 neutral,
+/// 3 steal) + frame. One engineer, one job: bridge doctrine and
+/// opening capture used to re-task the same engineer mid-route.
+pub(crate) static ENG_RESERVED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ENG_RESERVED_KIND: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ENG_RESERVED_FRAME: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) fn eng_reserve(handle: i64, kind: i64) {
+    if ENG_TASK_RESERVE_ON {
+        st(&ENG_RESERVED, handle);
+        st(&ENG_RESERVED_KIND, kind);
+        st(&ENG_RESERVED_FRAME, i64::from(frame()));
+    }
+}
+/// True when `handle` is free for `kind` (unreserved, reserved
+/// for this kind, or reservation expired after 2700 frames).
+pub(crate) fn eng_free_for(handle: i64, kind: i64) -> bool {
+    // Bridge repair outranks neutral capture: a waiting army on a
+    // broken bridge steals the engineer back (reserve-alone
+    // ablated Allied 38501 -> 25555 with bridge blocked twice).
+    kind == 1
+        || !ENG_TASK_RESERVE_ON
+        || ld(&ENG_RESERVED) != handle
+        || ld(&ENG_RESERVED_KIND) == kind
+        || i64::from(frame()) - ld(&ENG_RESERVED_FRAME) >= 2700
+}
 pub(crate) static VEH_READY_SINCE: AtomicI64 = AtomicI64::new(-1);
 pub(crate) static EXIT_EVALS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static EXIT_BLOCKED: AtomicI64 = AtomicI64::new(0);
