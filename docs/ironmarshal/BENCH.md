@@ -3437,6 +3437,10 @@ all screen cells; single-seat and team outcomes were judged separately.
   323638/500000; the separate `flat120` guard matches. Evidence:
   `yscreen-y-cd1200`, `r2-y-cd1200-wide`, `yhold-y-cd1200`, and
   `std-y-cd1200` (latter six standard skirmishes + crossing).
+- Explicit Soviet mirror with the accepted Wasm (`Russia,Russia`, Amazon
+  seed 1, `normal,hard`, no income cut): wins at 32736, six buildings
+  lost, opponent eliminated, ops 171747. The default `sov-brutal` cell
+  is against Allied Original AI. Evidence: `confirmed-factions`.
 
 AI reports for baseline Death seed 1, PowdrKeg, and Roulette reproduce
 exact match hashes (`rep-oca4-*`). On Death, the first total refinery
@@ -3448,3 +3452,32 @@ factory are gone. Compare to winning Roulette: the Yuri seat reaches
 22 discs on-map; it peaks at only five on Death and three on PowdrKeg.
 Report evidence supports a base/mining survival bottleneck, not a
 claim that a particular enemy unit caused the early losses.
+
+Team follow-up (the unchanged 4v4 win remains a hard regression guard):
+- `t-ref2`: use the early second refinery only for a Yuri seat with a
+  live playable teammate. Three protected Yuri solo wins reproduced.
+  Death1 and PowdrKeg retain 4/4 at 60000 vs 3/4 enemies, and Roulette
+  wins at 41131, but Death7 reverts from one survivor to all out at
+  50648. Moving the slot after NAPSIS or after the lab loses the early
+  survival improvement and worsens PowdrKeg (42969, all out).
+- With team-only `t-ref2` as the comparison, raising Yuri's visible-target
+  disc wave from four to six improves Death1 and saves all four on Death7,
+  but loses Roulette and leaves all four opponents alive on PowdrKeg.
+- `t-rebuild-ref`: preempt a non-power build only after losing the last
+  refinery. Death1 survives longer (all out at 53421), but PowdrKeg dies
+  earlier (35044) and Death7/Roulette do not improve. Prevention looks
+  more valuable than reactive rebuilding.
+- `t-ref-guard-live`: shift the existing home defense rally toward a
+  threatened refinery (visible enemies only). Death1 goes from 0 to 4
+  survivors, Death7 from 1 to 3, PowdrKeg ends 4v1 at 60000. Rejected as
+  written: Roulette no longer wins and worst ops is 424924. An earlier
+  prototype counted non-playing allied houses as teammates; the final
+  test requires a living teammate with faction units and reproduced the
+  solo tactical outcomes. On top of the accepted cooldown, limiting
+  refinery guarding to tick <21000 or to at most two refineries still
+  loses Roulette; the latter improves Death7 to 3/4 surviving but leaves
+  Death1 all out at 33774. Both are rejected. No team experiment was
+  accepted on survival alone.
+
+Team evidence: `r2-t-ref2`, `r2-t-rebuild-ref`, `r2-t-ref-guard-live`,
+`r3-t-ref2-*`, and `r4-t-ref-guard-*`, under `target/brutal-lab/`.

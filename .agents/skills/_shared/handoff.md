@@ -28,13 +28,16 @@ the handoff. Small completed tasks need only their final result.
   `std-v-oca4.json`, `resumed-flat120.json`. The standalone Bot Wasm is
   built in `bots/ironmarshal-bot` with its local target flags, under the
   repository build lock. Host `sim-bench` is the existing fast build.
-- Follow-up: keep Yuri ground-wave cooldown 1200 (was 2400). Yuri input
-  untouched otherwise; 3/20 map wins, 1/8 extra-seed wins, and all six
-  standard wins retained. Yuri Kaliforn tick 37013, 4v4 Roulette 43546
-  (4/4 alive); 39 skirmishes audit zero, stopped=no, ops_max 323638;
-  `flat120` unchanged. Evidence is in BENCH and `target/brutal-lab/`.
+- Latest validated code `37447e1bd2`: Yuri ground-wave cooldown 1200
+  (was 2400), preserving 3/20 Yuri map wins, 1/8 extra-seed wins, and
+  all six standard wins; Kaliforn 37013, 4v4 Roulette 43546 (4/4 alive).
+  Audit zero, stopped=no, ops_max 323638 across 39 focused games, and
+  `flat120` unchanged. Explicit Soviet vs Soviet Brutal wins at 32736.
 - Still open: Amazon 1v1 Allied/Yuri, 4v4 Death (seeds 1/7) and PowdrKeg.
-  Team reports match the baseline hashes and pinpoint early losses of
-  the yard or all refineries before mass air. Judge team-only remedies
-  against all four team cells plus the existing solo wins. Independent
-  critic before preparing a gameplay PR.
+  Team reports match the baseline hashes and locate early losses of the
+  yard or all refineries before mass air. Early Yuri refinery and moving
+  the home rally improved some team survival, but lost wins or seats in
+  other cells; not enabled. Next test a small escort for the threatened
+  refinery without overriding the rest of home defense or attack orders.
+  Keep all four team cells and the existing solo wins in the regression
+  gate. Independent critic before preparing a gameplay PR.
