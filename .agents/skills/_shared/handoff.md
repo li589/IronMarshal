@@ -11,31 +11,25 @@ assigning workers and report ongoing operations. Never kill a compile or another
 task's process. Describe incomplete work honestly; do not rerun checks to beautify
 the handoff. Small completed tasks need only their final result.
 
-## Active checkpoint (2026-12-29)
+## Active checkpoint (2026-12-30)
 
-- Worktree: `D:/temp_desktop/Proj/IronMarshal-brutal`, branch
-  `feature/brutal-breakthrough` from fetched `origin/main` (`2b22cb80f7`).
-  Never commit or push to `main`; do not push without user authority.
-  Main checkout `D:/temp_desktop/Proj/IronMarshal` untouched (on `main`).
-- Latest validated commit: `f9fffc575f` — `kirov_doc.rs` (`KIROV_DOC_ON=true`),
-  oil economy + Kirov ZEP swarm recipe from VERA AI `--ai-report-dir`.
-  Wins (audit zero, stopped=no, ops_max <=296k): `sov-brutal` 35373 (Brutal
-  razed to 0), `cut65` 39550 (b26 lost 0), `amz1/7/13` 31.5k-35.8k.
-  `flat120` final_hash `cd280674714a981d`, `ironmarshal_sim=0`. Details in
-  `docs/ironmarshal/BENCH.md` "Brutal breakthrough" section.
-- Build: worktree `python -m tools.cargo_run -- build --profile fast --bin
-  sim-bench` (binary in `target/owned-worktrees/34a3228e043f27d0/fast`);
-  Bot Wasm `cd bots/ironmarshal-bot && cargo build --release --target
-  wasm32-unknown-unknown --offline`. Runner:
-  `D:/temp_desktop/Proj/IronMarshal/target/brutal-lab/lab.py` (logs there).
-- Residuals / next safe actions:
-  1. `all-brutal` DEAD 12048: Allied `AIRCRAFT` is fast air on separate
-     Aircraft factory queue; `kd_train` checked land `vq==0` so war
-     factory never built Grizzly tanks. Add faction branch for Allied
-     (land tank production + separate Aircraft queue) and check Yuri
-     (`yuri-brutal` DEAD 39694).
-  2. 4v4 Brutal losses + some seats `stopped=yes` on per-frame ops budget
-     (500k cap): profile per-call `budget_left()` deltas to find and
-     throttle single-frame ops spikes; never accept stopped bots.
-  3. Multi-seed robustness of 1v1 Brutal wins; run independent critic
-     before any PR. No pushes without explicit user authority.
+- `D:/temp_desktop/Proj/IronMarshal-brutal`, local branch
+  `feature/brutal-breakthrough` from `origin/main` (`2b22cb80f7`); main
+  checkout unchanged. No push or PR; user authorization required to publish.
+- Validated source at this checkpoint: KD6 (`7fb64c0e14`) + Allied ORCA
+  cap 4 in `kirov_doc.rs`. Keep that increment; no engine or rules edits.
+  It wins 5/40 on the expanded panel (KD6 4/40), 2/8 on extra Allied
+  seeds (KD6 1/8), and retains 6/11 standard wins including 4v4 Roulette
+  at 44492 (4/4 alive; KD6 35420). Across 59 games: audit zero,
+  stopped=no, ops_max 342280/500000. `flat120` hash `cd280674714a981d`,
+  `ironmarshal_sim=0`. Exact changes and evidence in `docs/ironmarshal/BENCH.md`.
+- Artifacts and reports: primary checkout's ignored `target/brutal-lab/`;
+  accepted `wasm-v-oca4.wasm`, `wide-v-oca4.json`, `hold-v-oca4.json`,
+  `std-v-oca4.json`, `resumed-flat120.json`. The standalone Bot Wasm is
+  built in `bots/ironmarshal-bot` with its local target flags, under the
+  repository build lock. Host `sim-bench` is the existing fast build.
+- Next: isolate Yuri production or defense changes against the frozen
+  panels, then team coordination. Amazon 1v1 Allied/Yuri and 4v4 Death
+  (seeds 1/7) and PowdrKeg are not won. Do not replace the Soviet path or
+  trade away a retained win without evidence. Independent critic before
+  preparing any gameplay PR.

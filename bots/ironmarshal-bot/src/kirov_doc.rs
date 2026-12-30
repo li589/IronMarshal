@@ -408,9 +408,9 @@ fn kd_air_queue_other(frame: i64) {
     if !lab_ok {
         return;
     }
-    // Allied ORCA need parking bays (4 per airforce command RADAR); cap air
-    // count to parking slots. Yuri DISK (if category 2) is hovering, no bays.
-    let cap = if side == 1 { (radar_n * 4).min(16) } else { 16 };
+    // ORCA need parking bays (four per airforce command). Keep one Allied
+    // strike wing so the parallel Aircraft queue does not drain ground funds.
+    let cap = if side == 1 { (radar_n * 4).min(4) } else { 16 };
     if count_standing(AIRCRAFT) >= cap {
         return;
     }

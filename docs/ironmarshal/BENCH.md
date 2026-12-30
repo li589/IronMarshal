@@ -3350,3 +3350,58 @@ commit f9fffc575f):
   budget (must profile & cap ops).
 - Pathfinding default-off guard: flat120 final_hash cd280674714a981d,
   ironmarshal_sim=0 unchanged.
+
+### KD6 faction baseline and Allied aircraft cap (2026-12-30)
+
+KD3b (`da5d943229`) separated Allied aircraft and vehicle queues and gave
+no-yard recovery its own entry path. KD6 (`7fb64c0e14`) added single-order
+infantry production with ready-product pickup, and queues Yuri's `NAPSIS`
+before `YATECH`. Retail `Group(Radar)` contains `NAPSIS`, not `YAGRND`;
+`DISK` and `ZEP` use Vehicle, `ORCA` uses Aircraft. KD6 wins **6/11**
+standard skirmishes: `sov-brutal` 34947, `cut65` 39550, normal `amz1/7/13`
+31752/31581/35804, and 4v4 `roulette` 35420 (4/4 Bot seats alive).
+The `flat120` crossing is a separate guard, not a skirmish.
+
+Expanded 1v1 panel: 20 retail maps (Arena, Barrel, BayOPigs, Break, Carville,
+Dustbowl, GoldSt, Grinder, Hills, Kaliforn, Killer, NewHghts, Oceansid,
+Potomac, Rockets, Roulette, Round, Shrapnel, Tower, Valley), seed 1, up to
+60000 ticks, `normal,hard`, America or Yuri vs Russia. KD6 wins 4/40:
+Allied Roulette 49074 and Yuri Arena, Carville and Kaliforn. Separate
+additional Allied seed panel (8 matches): Carville/Roulette/Kaliforn
+seeds 7 and 13; Amazon seeds 3 and 13. It was not used to generate candidate
+caps. These deterministic panels are not population win-rate estimates.
+
+| Allied ORCA cap | Expanded 1v1 | Additional Allied seeds | Standard | 4v4 Roulette (all 4 seats alive) | Standard ops max |
+|---:|---|---|---:|---:|---:|
+| 16 (KD6) | 4/40 | 1/8 | 6/11 | 35420 | 394109 |
+| **4 (keep)** | **5/40** (+Carville) | **2/8** (+Roulette seed 13) | **6/11** | 44492 | **323638** |
+| 6 | 5/40 (+Carville) | 1/8 | 6/11 | 37594 | 323638 |
+| 8 | 5/40 (+Kaliforn) | 2/8 (+Kaliforn seed 13) | 6/11 | 42341 | 453374 |
+
+Each cap retained all four KD6 expanded wins and all six standard wins.
+Cap 4 makes Allied Carville seed 1 a win at 26090 with no buildings lost;
+Allied Roulette seed 1 improves to 44677, and seed 13 wins at 42203
+(previously unfinished at 60000). It matches cap 8 on extra wins while
+staying below the 400000 soft ops budget, and outperforms cap 6 on the
+extra seed panel. Trade-off: standard 4v4 Roulette takes 9072 more ticks
+and loses 23 buildings vs KD6's 10; it still eliminates all opponents.
+Standard `death1`, `death7`, and `powdrkeg` outcomes/ticks are unchanged.
+Amazon seed 1 Allied/Yuri still lose (28493/30803); changing the air cap
+alone is not a solution for that map. Only `kd_air_queue_other` changed;
+construction, Soviet production, Yuri DISK and fog visibility are untouched.
+
+Cap 4 validation: 59 skirmishes (40 + 8 + 11) used the same Wasm binary,
+rebuilt byte-for-byte from the retained source. Every Bot seat reports
+`domains=0xf`, `stopped=no`, and zero `bot_audit`; maximum ops 342280/500000.
+`ironmarshal_sim=0000000000000000`; default-off `flat120` hash remains
+`cd280674714a981d`. Local evidence: `wide-kd6`, `wide-v-oca{4,6,8}`,
+`hold-kd6`, `hold-v-oca{4,6,8}`, `kd6-napsis`, `std-v-oca{4,6,8}`,
+`resumed-flat120` under `target/brutal-lab/`.
+
+Rolled back: Yuri DISK cap 10 lost Kaliforn (3/40 total); stopping engineer
+replacement after tick 15000 lost Yuri Carville (3/40); KD22's combined
+Yuri ground rewrite and Allied air/ground rewrite managed only 1/40.
+Native domain-release trials on a Normal Bot seat did not substitute VERA:
+Original AI production without its own force/team logic under-produced,
+and passing force targeting to Original AI lost the Soviet mass-air wins.
+Do not adopt those strategy bundles from single-map survival results.
