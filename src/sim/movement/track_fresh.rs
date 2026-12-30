@@ -2882,6 +2882,7 @@ mod tests {
             hull_destination: Some(0x4000),
             turret_destination_is_idle_return: false,
             held: None,
+            halted: false,
         };
         crate::sim::world::unit_post::apply_unit_facing(
             &mut sim.substrate.entities,
@@ -2916,6 +2917,7 @@ mod tests {
             hull_destination: Some(0x4000),
             turret_destination_is_idle_return: false,
             held: None,
+            halted: false,
         };
         crate::sim::world::unit_post::apply_unit_facing(
             &mut sim.substrate.entities,

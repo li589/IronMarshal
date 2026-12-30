@@ -383,6 +383,9 @@ impl Simulation {
         let frame_clock = self
             .frame_profiling
             .then(crate::sim::frame_profile::FrameClock::start);
+        if let Some(terrain) = self.map.resolved_terrain.as_mut() {
+            terrain.bind_deck_edge_rule(rules.phobos());
+        }
         self.apply_debug_tools(rules);
         self.apply_debug_tools_tick(rules);
         self.begin_dropship_phase();
@@ -473,6 +476,7 @@ impl Simulation {
             {
                 self.apply_world_follow_ups(inputs.rules, &mut inputs.effects);
             }
+            crate::util::observability::sim_progress();
             if self.trigger_movie_waiting() {
                 let resume = TriggerMovieResume::Logic {
                     step: logic_step,
@@ -490,6 +494,7 @@ impl Simulation {
             }
         }
         let tail_result = self.run_late_region(inputs, &mut frame, None)?;
+        crate::util::observability::sim_progress();
         if let Some(clock) = frame_clock.as_mut() {
             clock.stamp(crate::sim::frame_profile::phase::LATE_AI);
         }

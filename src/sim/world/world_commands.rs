@@ -2845,7 +2845,7 @@ impl Simulation {
         if let Some(actor) = ordinary_actor
             && let Some(batch) = self.path_batch.as_mut()
         {
-            batch.cancel_arrival(actor);
+            let last = batch.cancel_arrival(actor);
             batch.cancel_pace(actor);
             if let Some(order) = together
                 && !ctx.house_order
@@ -2878,6 +2878,7 @@ impl Simulation {
                 batch.prepare_move(
                     &self.substrate.entities,
                     unit,
+                    last,
                     self.map.resolved_terrain.as_ref(),
                     self.session.binary_frame(),
                     &self.interner,

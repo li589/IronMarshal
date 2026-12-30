@@ -1401,6 +1401,21 @@ const HISTORY: &[Writer] = &[
         after: &[0xBCC8_2534, 0x8CAE_1FA1],
         adds: &[],
     },
+    // Nobody in an older save has begun to back out of a jam. A vehicle under
+    // way then is watched from its next order.
+    Writer {
+        layout: 0x9AF0_7497,
+        after: &[0xBCC8_2534],
+        adds: &[Fields("PathBatch", &["trips", "standing"])],
+    },
+    // IronMarshal + upstream 2026-12-30 merge layout: follows both the
+    // upstream jam-recovery layout and the fork's last published layout,
+    // adds nothing. Its id is the traced digest of the merged description.
+    Writer {
+        layout: 0xEDA4_5CB1,
+        after: &[0x987A_ECDC, 0x9AF0_7497],
+        adds: &[],
+    },
 ];
 
 /// The layout this build writes, which every conversion targets.
