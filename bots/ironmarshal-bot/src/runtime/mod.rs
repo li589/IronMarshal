@@ -13,7 +13,7 @@ use crate::{
 };
 use crate::adapter::observation::observe_home;
 use crate::economy::production::{kd_barracks_other, kd_build, kd_train};
-use crate::operations::{expedition, recovery};
+use crate::operations::{expedition, recovery, squad};
 use crate::strategic::{self, Intent};
 use crate::tactical::{defense, strike};
 
@@ -64,5 +64,6 @@ pub(crate) fn tick() {
     kd_train(now);
     kd_build(yard_cell, now);
     defense::kd_home_defense(yard_cell, now);
+    squad::kd_ore_escort(yard_cell, now);
     strike::kd_air_strikes(yard_cell, now);
 }

@@ -1,52 +1,54 @@
-//! Applicable targets from fresh visible hostile buildings.
+//! Applicable targets from the visible enemy buildings the last scan saw.
 
 use crate::*;
 
+pub(crate) const BUILDING_SLOTS: usize = 8;
+
+/// Strategic weight of a hostile building type.
+pub(crate) fn building_weight(bt: i64) -> i64 {
+    for side in 0..SIDES.len() {
+        for (slot, ws) in [
+            (YARD, 12i64),
+            (SUPER1, 11),
+            (SUPER2, 11),
+            (WAR_FACTORY, 10),
+            (REFINERY, 9),
+            (POWER, 8),
+            (RADAR, 6),
+            (BARRACKS, 5),
+            (LAB, 4),
+            (DEFENSE, 2),
+            (AA_DEFENSE, 2),
+        ] {
+            if ld(&TYPES[side][slot]) == bt && bt != 0 {
+                return ws;
+            }
+        }
+    }
+    4
+}
+
+/// Best fresh visible hostile building for `from`. The 45-frame scan refreshes
+/// the candidates, so the picker itself costs no world search.
 pub(crate) fn kd_pick_enemy_building(from: Cell) -> Option<(Techno, Cell)> {
-    let mut find = visible_enemies(me())
-        .where_prop(Prop::Category, Op::Eq, Category::Building as i64);
-    let mut page = [NO_HANDLE; 32];
-    let mut after = 0;
+    let n = ld(&ENEMY_BLD_N).clamp(0, BUILDING_SLOTS as i64) as usize;
     let mut best: Option<(Techno, Cell, i64)> = None;
-    for _ in 0..3 {
-        let Ok((count, next)) = find.page(&mut page, after) else {
-            break;
-        };
-        for &raw in &page[..count] {
-            let b = Techno(raw);
-            let Ok(cell) = get(b, Prop::Cell).map(Cell) else {
-                continue;
-            };
-            let bt = get(b, Prop::Type).unwrap_or(0);
-            let mut w = 4i64;
-            for side in 0..SIDES.len() {
-                for (slot, ws) in [
-                    (YARD, 12i64),
-                    (SUPER1, 11),
-                    (SUPER2, 11),
-                    (WAR_FACTORY, 10),
-                    (REFINERY, 9),
-                    (POWER, 8),
-                    (RADAR, 6),
-                    (BARRACKS, 5),
-                    (LAB, 4),
-                    (DEFENSE, 2),
-                    (AA_DEFENSE, 2),
-                ] {
-                    if ld(&TYPES[side][slot]) != 0 && ld(&TYPES[side][slot]) == bt {
-                        w = ws;
-                    }
-                }
-            }
-            let score = w * 100_000 - distance2(cell, from) * 8;
-            if best.map_or(true, |(_, _, bs)| score > bs) {
-                best = Some((b, cell, score));
-            }
+    for i in 0..n {
+        let base = i * 3;
+        let handle = ld(&ENEMY_BLD_SLOTS[base]);
+        if handle == 0 {
+            continue;
         }
-        if next == 0 {
-            break;
+        let b = Techno(handle);
+        if get(b, on_map()).unwrap_or(0) == 0 {
+            continue;
         }
-        after = next;
+        let cell = Cell(ld(&ENEMY_BLD_SLOTS[base + 1]));
+        let w = ld(&ENEMY_BLD_SLOTS[base + 2]);
+        let score = w * 100_000 - distance2(cell, from) * 8;
+        if best.map_or(true, |(_, _, bs)| score > bs) {
+            best = Some((b, cell, score));
+        }
     }
     best.map(|(b, c, _)| (b, c))
 }

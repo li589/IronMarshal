@@ -85,19 +85,24 @@ pub fn upsert(slots: &mut [Contact; CAPACITY], contact: Contact, now: i64) -> Up
         return Upsert::Invalid;
     }
     let contact = Contact { power: contact.power.clamp(0, MAX_COST), ..contact };
-    if let Some(slot) = slots.iter_mut().find(|entry| entry.handle == contact.handle) {
-        *slot = contact;
-        return Upsert::Refreshed;
-    }
-    if let Some(slot) = slots.iter_mut().find(|entry| entry.handle == 0) {
-        *slot = contact;
-        return Upsert::Added;
-    }
+    let mut empty = CAPACITY;
     let mut oldest = 0usize;
-    for index in 1..CAPACITY {
+    for index in 0..CAPACITY {
+        let handle = slots[index].handle;
+        if handle == contact.handle {
+            slots[index] = contact;
+            return Upsert::Refreshed;
+        }
+        if handle == 0 && empty == CAPACITY {
+            empty = index;
+        }
         if slots[index].seen_frame < slots[oldest].seen_frame {
             oldest = index;
         }
+    }
+    if empty < CAPACITY {
+        slots[empty] = contact;
+        return Upsert::Added;
     }
     slots[oldest] = contact;
     Upsert::Replaced

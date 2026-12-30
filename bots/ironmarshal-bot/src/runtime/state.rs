@@ -471,6 +471,31 @@ pub(crate) static WATER_NEAR: AtomicI64 = AtomicI64::new(0);
 /// (Kirov-group crisis input) and lifetime production counters.
 pub(crate) static ENEMY_AIR_POWER_NEAR: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ENEMY_AIR_NEAR: AtomicI64 = AtomicI64::new(0);
+/// Highest-power flying enemy within 45 cells of the yard (Visible only).
+pub(crate) static ENEMY_AIR_PEAK_HANDLE: AtomicI64 = AtomicI64::new(0);
+/// Highest-power ground enemy within 45 cells of the yard (Visible only).
+pub(crate) static ENEMY_GROUND_PEAK_HANDLE: AtomicI64 = AtomicI64::new(0);
+/// Last frame the air-defense order went out.
+pub(crate) static KD_AIR_ORDER_AT: AtomicI64 = AtomicI64::new(-99999);
+/// Enemy houses the scan walks (house refs, capped at 8).
+pub(crate) static ENEMY_HOUSES: [AtomicI64; 8] = [const { AtomicI64::new(0) }; 8];
+pub(crate) static ENEMY_HOUSE_N: AtomicI64 = AtomicI64::new(0);
+/// Visible enemy buildings from the last scan: handle, cell, weight.
+pub(crate) static ENEMY_BLD_SLOTS: [AtomicI64; 24] = [const { AtomicI64::new(0) }; 24];
+pub(crate) static ENEMY_BLD_N: AtomicI64 = AtomicI64::new(0);
+/// Visible ground enemies within 12 cells of an own refinery or harvester.
+pub(crate) static ORE_THREAT: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ORE_THREAT_CELL: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ORE_THREAT_ENEMY: AtomicI64 = AtomicI64::new(0);
+/// Ore escort task lifecycle.
+pub(crate) static SQUAD_TASK: AtomicI64 = AtomicI64::new(0);
+pub(crate) static SQUAD_AT: AtomicI64 = AtomicI64::new(-99999);
+pub(crate) static SQUAD_START: AtomicI64 = AtomicI64::new(0);
+pub(crate) static SQUAD_CLEAR_AT: AtomicI64 = AtomicI64::new(0);
+pub(crate) static SQUAD_CELL: AtomicI64 = AtomicI64::new(0);
+pub(crate) static SQUAD_UNITS: [AtomicI64; 2] = [const { AtomicI64::new(0) }; 2];
+pub(crate) static SQUAD_DISPATCHED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static SQUAD_RELEASED: AtomicI64 = AtomicI64::new(0);
 pub(crate) static QUEUED_VEHICLES: AtomicI64 = AtomicI64::new(0);
 pub(crate) static QUEUED_AA: AtomicI64 = AtomicI64::new(0);
 /// Bot-hardening state: threat merged into the composition scan

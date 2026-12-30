@@ -1,166 +1,373 @@
 //! Bounded, visible-only enemy composition and threat sampling.
 
 use crate::*;
+use crate::world_model::targets::building_weight;
+
+/// Object properties read in one batched host call per visible enemy.
+const SCAN_PROPS: [i32; 6] = [
+    Prop::Type.0,
+    Prop::Category.0,
+    Prop::HealthPercent.0,
+    Prop::Owner.0,
+    Prop::Cell.0,
+    Prop::Layer.0,
+];
+
+const MAX_CANDIDATES: usize = 256;
 
 /// Visible enemy composition counts for counter-production
-/// (fair play: `Visible` only).
+/// (fair play: `Visible` only). Flying units are told apart by their display
+/// layer: a Kirov is a `Category::Vehicle` type with `ConsideredAircraft=yes`,
+/// so its category alone reads as a ground vehicle. Known enemy houses are
+/// scanned by owner so the walk never touches projectiles; the first scan of
+/// a match falls back to the world search and records the owners it meets.
 pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
-    let mut find = visible_enemies(me());
     let now = i64::from(frame());
     let mut contacts = crate::world_model::military::load();
     let mut contacts_dirty = crate::world_model::military::expire_in(&mut contacts, now) > 0;
     let mut page = [NO_HANDLE; 32];
-    let mut after = 0;
+    let mut cand = [NO_HANDLE; MAX_CANDIDATES];
+    let mut cn = 0usize;
+    // Enemy houses come from the house query: it is a handful of houses,
+    // so the owner scan covers every enemy house, not only the ones that
+    // came near the yard.
+    let mut houses = [0i64; 8];
+    let mut hn = 0usize;
+    {
+        let mut find = Find::houses()
+            .seen_by(me())
+            .where_prop(Prop::Relation, Op::Eq, Relation::Enemy as i64)
+            .where_prop(Prop::IsDefeated, Op::Eq, 0);
+        let mut hpage = [NO_HANDLE; 16];
+        if let Ok((count, _)) = find.page(&mut hpage, 0) {
+            for &raw in &hpage[..count] {
+                if raw != me().0 && hn < houses.len() {
+                    houses[hn] = raw;
+                    hn += 1;
+                }
+            }
+        }
+    }
+    let known = hn;
+    if known > 0 {
+        // Round-robin pages across the enemy houses so every house is
+        // represented before any one of them fills the candidate cap.
+        let mut after = [0i64; 8];
+        let mut active = [true; 8];
+        let levels = if hn == 1 { 4 } else { 2 };
+        for _level in 0..levels {
+            for h in 0..hn {
+                if !active[h] {
+                    continue;
+                }
+                let mut find = visible_enemies(me()).owned_by(House(houses[h]));
+                let Ok((count, next)) = find.page(&mut page, after[h]) else {
+                    active[h] = false;
+                    continue;
+                };
+                for &raw in &page[..count] {
+                    if cn < cand.len() {
+                        cand[cn] = raw;
+                        cn += 1;
+                    }
+                }
+                if next == 0 {
+                    active[h] = false;
+                } else {
+                    after[h] = next;
+                }
+                if cn >= cand.len() {
+                    break;
+                }
+            }
+            if cn >= cand.len() || !active[..hn].iter().any(|&a| a) {
+                break;
+            }
+        }
+    } else {
+        let mut find = visible_enemies(me());
+        let mut after = 0;
+        for _ in 0..4 {
+            let Ok((count, next)) = find.page(&mut page, after) else {
+                break;
+            };
+            for &raw in &page[..count] {
+                if cn < cand.len() {
+                    cand[cn] = raw;
+                    cn += 1;
+                }
+            }
+            if next == 0 || cn >= cand.len() {
+                break;
+            }
+            after = next;
+        }
+    }
+    let scanned = cn as i64;
+    let truncated = i64::from(cn >= MAX_CANDIDATES);
+    for i in 0..crate::runtime::state::ENEMY_HOUSES.len() {
+        st(&ENEMY_HOUSES[i], if i < hn { houses[i] } else { 0 });
+    }
+    st(&ENEMY_HOUSE_N, hn as i64);
+
+    // Own refineries and harvesters are the ore sites a raid can collapse.
+    let mut sites = [0i64; 16];
+    let mut site_n = 0usize;
+    let mut site_units = [Techno(NO_HANDLE); 16];
+    let mut sn = collect(REFINERY, &mut site_units, 0);
+    sn = collect(HARVESTER, &mut site_units, sn.min(16));
+    for &unit in &site_units[..sn.min(16)] {
+        if let Ok(cell) = get(unit, Prop::Cell).map(Cell) {
+            sites[site_n] = cell.0;
+            site_n += 1;
+        }
+    }
+    let (mut ore_threat, mut ore_threat_cell, mut ore_threat_enemy, mut ore_threat_d2) =
+        (0i64, 0i64, 0i64, i64::MAX);
+
+    // Best visible hostile buildings for the target picker.
+    let mut bld_handles = [0i64; crate::world_model::targets::BUILDING_SLOTS];
+    let mut bld_cells = [0i64; crate::world_model::targets::BUILDING_SLOTS];
+    let mut bld_weights = [0i64; crate::world_model::targets::BUILDING_SLOTS];
+    let mut bld_n = 0usize;
+
     let (mut air, mut inf, mut veh) = (0i64, 0i64, 0i64);
     let (mut harv, mut refinery_cell) = (0i64, 0i64);
     let (mut power_near, mut power_intel, mut peak_cell, mut peak_power) = (0i64, 0i64, 0i64, 0i64);
     let mut power_total = 0i64;
-    let (mut air_power_near, mut air_near) = (0i64, 0i64);
+    let (mut air_power_near, mut air_near, mut air_peak_handle) = (0i64, 0i64, 0i64);
+    let mut air_peak_power = 0i64;
     let (mut power_far, mut air_power_far, mut air_far) = (0i64, 0i64, 0i64);
     let (mut peak_far_cell, mut peak_far_power) = (0i64, 0i64);
+    let (mut ground_peak_handle, mut ground_peak_power) = (0i64, 0i64);
     let mut threat = 0i64;
-    let (mut scanned, mut truncated, mut min_dist, mut near_count) = (0i64, 0i64, -1i64, 0i64);
-    let mut enemy_owners = [0i64; 8];
-    let mut enemy_owner_count = 0usize;
+    let (mut min_dist, mut near_count) = (-1i64, 0i64);
+    let mut near_owners = [0i64; 8];
+    let mut near_owner_count = 0usize;
     let intel = Cell(ld(&INTEL_CELL));
-    for _ in 0..4 {
-        let Ok((count, next)) = find.page(&mut page, after) else {
-            break;
-        };
-        scanned += count as i64;
-        for &raw in &page[..count] {
-            let unit = Techno(raw);
-            let unit_type = get(unit, Prop::Type).unwrap_or(0);
-            let is_harvester =
-                (0..SIDES.len()).any(|side| ld(&TYPES[side][HARVESTER]) == unit_type);
-            let is_refinery = (0..SIDES.len()).any(|side| ld(&TYPES[side][REFINERY]) == unit_type);
-            if is_harvester {
-                harv += 1;
-                if let Ok(cell) = get(unit, Prop::Cell).map(Cell) {
-                    refinery_cell = cell.0;
-                }
-            }
-            if is_refinery {
-                if let Ok(cell) = get(unit, Prop::Cell).map(Cell) {
-                    refinery_cell = cell.0;
-                }
-            }
-            let category = get(unit, Prop::Category).unwrap_or(-1);
-            match category {
-                c if c == Category::Aircraft as i64 => air += 1,
-                c if c == Category::Infantry as i64 => inf += 1,
-                c if c == Category::Vehicle as i64 => veh += 1,
-                _ => {}
-            }
-            if category == Category::Infantry as i64
-                || category == Category::Vehicle as i64
-                || category == Category::Aircraft as i64
-            {
-                let cost = if unit_type > 0 {
-                    get(Techno(unit_type), Prop::Cost).unwrap_or(700)
-                } else {
-                    700
-                };
-                let hp = get(unit, Prop::HealthPercent).unwrap_or(100);
-                let power = decision::unit_power(cost, hp, 100);
-                power_total += power;
-                if let Ok(owner) = get(unit, Prop::Owner) {
-                    let kind = if category == Category::Aircraft as i64 {
-                        Some(crate::world_model::estimator::AIR)
-                    } else if category == Category::Infantry as i64 {
-                        Some(crate::world_model::estimator::INFANTRY)
-                    } else if category == Category::Vehicle as i64 {
-                        Some(crate::world_model::estimator::GROUND)
-                    } else {
-                        None
-                    };
-                    if let Some(kind) = kind {
-                        if crate::world_model::military::observe_in(
-                            &mut contacts,
-                            crate::world_model::estimator::Contact {
-                                handle: raw,
-                                cell: get(unit, Prop::Cell).unwrap_or(0),
-                                owner,
-                                kind,
-                                power,
-                                seen_frame: now,
-                            },
-                            now,
-                        ) != crate::world_model::estimator::Upsert::Invalid
-                        {
-                            contacts_dirty = true;
-                        }
-                    }
-                }
-                if let Ok(cell) = get(unit, Prop::Cell).map(Cell) {
-                    if ld(&SIDE) == 1 {
-                        let d = isqrt(distance2(cell, yard_cell));
-                        if min_dist < 0 || d < min_dist {
-                            min_dist = d;
-                        }
-                        if d <= 45 {
-                            near_count += 1;
-                        }
-                    }
-                    if category == Category::Aircraft as i64 && distance2(cell, yard_cell) <= 2025 {
-                        air_power_near += power;
-                        air_near += 1;
-                    }
-                    // Crisis early warning: air groups tracked to 70
-                    // cells, ground power to 45. Ground at 70 ablated
-                    // bot-hardening2: staging armies counted as a
-                    // crisis and seed1/13/ally1/7 relocated into
-                    // death (MCV lost, buildings 5/0/0).
-                    if category == Category::Aircraft as i64 && distance2(cell, yard_cell) <= 4900 {
-                        air_power_far += power;
-                        air_far += 1;
-                    }
-                    if distance2(cell, yard_cell) <= 2025 {
-                        power_far += power;
-                        if let Ok(owner) = get(unit, Prop::Owner) {
-                            if owner > 0
-                                && !enemy_owners[..enemy_owner_count].contains(&owner)
-                                && enemy_owner_count < enemy_owners.len()
-                            {
-                                enemy_owners[enemy_owner_count] = owner;
-                                enemy_owner_count += 1;
-                            }
-                        }
-                        if power > peak_far_power {
-                            peak_far_power = power;
-                            peak_far_cell = cell.0;
-                        }
-                    }
-                    if distance2(cell, yard_cell) <= 900 {
-                        power_near += power;
-                        if power > peak_power {
-                            peak_power = power;
-                            peak_cell = cell.0;
-                        }
-                    }
-                    // Threat for Defend mode: ground combat units
-                    // within 28 cells (early recall; the old 20-cell
-                    // radius noticed the counterattack too late).
-                    if (category == Category::Infantry as i64
-                        || category == Category::Vehicle as i64)
-                        && distance2(cell, yard_cell) <= 784
-                    {
-                        threat += 1;
-                    }
-                    if ld(&INTEL_CELL) != 0 && distance2(cell, intel) <= 225 {
-                        power_intel += power;
-                    }
-                }
-            }
-        }
-        if next == 0 {
-            break;
-        }
-        after = next;
-        if scanned >= 128 {
-            truncated = 1;
-        }
+    let side_is_allied = ld(&SIDE) == 1;
+    let mut harv_types = [0i64; SIDES.len()];
+    let mut ref_types = [0i64; SIDES.len()];
+    for side in 0..SIDES.len() {
+        harv_types[side] = ld(&TYPES[side][HARVESTER]);
+        ref_types[side] = ld(&TYPES[side][REFINERY]);
     }
+    let mut rows = [0i64; 64 * SCAN_PROPS.len()];
+    let mut start = 0usize;
+    let mut cost_types = [0i64; 8];
+    let mut cost_vals = [0i64; 8];
+    let mut cost_n = 0usize;
+    let mut w_types = [0i64; 12];
+    let mut w_vals = [0i64; 12];
+    let mut w_n = 0usize;
+    while start < cn {
+        let end = (start + 64).min(cn);
+        let n = end - start;
+        let out = &mut rows[..n * SCAN_PROPS.len()];
+        let _ = vera20k_sdk::get_many(&cand[start..end], &SCAN_PROPS, out);
+        for i in 0..n {
+            let raw = cand[start + i];
+            let row = &out[i * SCAN_PROPS.len()..i * SCAN_PROPS.len() + SCAN_PROPS.len()];
+            let (unit_type, category, hp, owner, cell_raw, layer) =
+                (row[0], row[1], row[2], row[3], row[4], row[5]);
+            if unit_type == 0 && owner == 0 {
+                continue;
+            }
+        let flying = layer >= Layer::Air as i64;
+        let is_harvester = harv_types.contains(&unit_type) && unit_type != 0;
+        let is_refinery = ref_types.contains(&unit_type) && unit_type != 0;
+        if is_harvester {
+            harv += 1;
+            refinery_cell = cell_raw;
+        }
+        if is_refinery {
+            refinery_cell = cell_raw;
+        }
+        let is_infantry = category == Category::Infantry as i64;
+        let is_vehicle = category == Category::Vehicle as i64;
+        let is_aircraft = category == Category::Aircraft as i64;
+        let is_building = category == Category::Building as i64;
+        if flying || is_aircraft {
+            air += 1;
+        } else if is_infantry {
+            inf += 1;
+        } else if is_vehicle {
+            veh += 1;
+        } else if is_building {
+            let mut w = 0i64;
+            for k in 0..w_n {
+                if w_types[k] == unit_type {
+                    w = w_vals[k];
+                    break;
+                }
+            }
+            if w == 0 {
+                w = building_weight(unit_type);
+                if w_n < w_types.len() {
+                    w_types[w_n] = unit_type;
+                    w_vals[w_n] = w;
+                    w_n += 1;
+                }
+            }
+            let mut at = bld_n.min(bld_handles.len());
+            if at == bld_handles.len() {
+                if w <= bld_weights[bld_handles.len() - 1] {
+                    continue;
+                }
+                at = bld_handles.len() - 1;
+            } else {
+                bld_n += 1;
+            }
+            while at > 0 && bld_weights[at - 1] < w {
+                bld_handles[at] = bld_handles[at - 1];
+                bld_cells[at] = bld_cells[at - 1];
+                bld_weights[at] = bld_weights[at - 1];
+                at -= 1;
+            }
+            bld_handles[at] = raw;
+            bld_cells[at] = cell_raw;
+            bld_weights[at] = w;
+        }
+        if is_infantry || is_vehicle || is_aircraft || flying {
+            let cell = Cell(cell_raw);
+            let yard_d2 = distance2(cell, yard_cell);
+            let mut cost = 700i64;
+            if unit_type > 0 {
+                let mut hit = false;
+                for k in 0..cost_n {
+                    if cost_types[k] == unit_type {
+                        cost = cost_vals[k];
+                        hit = true;
+                        break;
+                    }
+                }
+                if !hit {
+                    cost = get(Techno(unit_type), Prop::Cost).unwrap_or(700);
+                    if cost_n < cost_types.len() {
+                        cost_types[cost_n] = unit_type;
+                        cost_vals[cost_n] = cost;
+                        cost_n += 1;
+                    }
+                }
+            }
+            let power = decision::unit_power(cost, hp, 100);
+            power_total += power;
+            if owner > 0 {
+                let kind = if flying || is_aircraft {
+                    Some(crate::world_model::estimator::AIR)
+                } else if is_infantry {
+                    Some(crate::world_model::estimator::INFANTRY)
+                } else {
+                    Some(crate::world_model::estimator::GROUND)
+                };
+                if let Some(kind) = kind && yard_d2 <= 2500 {
+                    if crate::world_model::military::observe_in(
+                        &mut contacts,
+                        crate::world_model::estimator::Contact {
+                            handle: raw,
+                            cell: cell_raw,
+                            owner,
+                            kind,
+                            power,
+                            seen_frame: now,
+                        },
+                        now,
+                    ) != crate::world_model::estimator::Upsert::Invalid
+                    {
+                        contacts_dirty = true;
+                    }
+                }
+            }
+            if side_is_allied {
+                let d = isqrt(yard_d2);
+                if min_dist < 0 || d < min_dist {
+                    min_dist = d;
+                }
+                if d <= 45 {
+                    near_count += 1;
+                }
+            }
+            if flying && yard_d2 <= 2025 {
+                air_power_near += power;
+                air_near += 1;
+                if power > air_peak_power {
+                    air_peak_power = power;
+                    air_peak_handle = raw;
+                }
+            }
+            // Crisis early warning: air groups tracked to 70
+            // cells, ground power to 45. Ground at 70 ablated
+            // bot-hardening2: staging armies counted as a
+            // crisis and seed1/13/ally1/7 relocated into
+            // death (MCV lost, buildings 5/0/0).
+            if flying && yard_d2 <= 4900 {
+                air_power_far += power;
+                air_far += 1;
+            }
+            if yard_d2 <= 2025 {
+                power_far += power;
+                if owner > 0
+                    && !near_owners[..near_owner_count].contains(&owner)
+                    && near_owner_count < near_owners.len()
+                {
+                    near_owners[near_owner_count] = owner;
+                    near_owner_count += 1;
+                }
+                if power > peak_far_power {
+                    peak_far_power = power;
+                    peak_far_cell = cell_raw;
+                }
+                if !flying && power > ground_peak_power {
+                    ground_peak_power = power;
+                    ground_peak_handle = raw;
+                }
+            }
+            if yard_d2 <= 900 {
+                power_near += power;
+                if power > peak_power {
+                    peak_power = power;
+                    peak_cell = cell_raw;
+                }
+            }
+            // Threat for Defend mode: ground combat units
+            // within 28 cells (early recall; the old 20-cell
+            // radius noticed the counterattack too late).
+            if !flying && (is_infantry || is_vehicle) && yard_d2 <= 784 {
+                threat += 1;
+            }
+            if intel.0 != 0 && distance2(cell, intel) <= 225 {
+                power_intel += power;
+            }
+            if !flying && (is_infantry || is_vehicle) && site_n > 0 && yard_d2 <= 2500 {
+                let mut near_site = false;
+                for &site in &sites[..site_n] {
+                    let d2 = distance2(cell, Cell(site));
+                    if d2 <= crate::operations::squad::SITE_RADIUS2 {
+                        near_site = true;
+                        if d2 < ore_threat_d2 {
+                            ore_threat_d2 = d2;
+                            ore_threat_cell = site;
+                            ore_threat_enemy = raw;
+                        }
+                    }
+                }
+                if near_site {
+                    ore_threat += 1;
+                }
+            }
+        }
+        }
+        start = end;
+    }
+    for i in 0..crate::world_model::targets::BUILDING_SLOTS {
+        st(&ENEMY_BLD_SLOTS[i * 3], if i < bld_n { bld_handles[i] } else { 0 });
+        st(&ENEMY_BLD_SLOTS[i * 3 + 1], if i < bld_n { bld_cells[i] } else { 0 });
+        st(&ENEMY_BLD_SLOTS[i * 3 + 2], if i < bld_n { bld_weights[i] } else { 0 });
+    }
+    st(&ENEMY_BLD_N, bld_n as i64);
+    st(&ORE_THREAT, ore_threat);
+    st(&ORE_THREAT_CELL, ore_threat_cell);
+    st(&ORE_THREAT_ENEMY, ore_threat_enemy);
     st(&SCAN_OBJECTS, scanned);
     st(&SCAN_TRUNCATED, truncated);
     if truncated != 0 {
@@ -172,10 +379,16 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
     if threat > 0 || power_near > 0 {
         st(&LAST_THREAT_FRAME, i64::from(frame()));
     }
-    st(&ENEMY_HOUSES_NEAR, enemy_owner_count as i64);
+    st(&ENEMY_HOUSES_NEAR, near_owner_count as i64);
     st(&ENEMY_POWER_NEAR, power_near);
     st(&ENEMY_AIR_POWER_NEAR, air_power_near);
     st(&ENEMY_AIR_NEAR, air_near);
+    if air_peak_handle != 0 {
+        st(&ENEMY_AIR_PEAK_HANDLE, air_peak_handle);
+    }
+    if ground_peak_handle != 0 {
+        st(&ENEMY_GROUND_PEAK_HANDLE, ground_peak_handle);
+    }
     st(&ENEMY_POWER_FAR, power_far);
     st(&ENEMY_AIR_POWER_FAR, air_power_far);
     st(&ENEMY_AIR_FAR, air_far);
@@ -209,4 +422,5 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
     if contacts_dirty {
         crate::world_model::military::store_all(&contacts);
     }
+
 }

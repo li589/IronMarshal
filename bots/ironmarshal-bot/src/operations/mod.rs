@@ -3,5 +3,6 @@
 mod deploy;
 pub(crate) mod expedition;
 pub(crate) mod recovery;
+pub(crate) mod squad;
 
 pub(crate) use deploy::deploy;
