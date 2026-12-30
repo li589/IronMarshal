@@ -164,6 +164,8 @@ pub(crate) const YURI_SLAVE_ON: bool = false; // solo Yuri b4/65934 but team Dea
 pub(crate) const HARV_BALANCE_ON: bool = true;
 pub(crate) const DEF_LEAN_ON: bool = true;
 pub(crate) const ECON_STEAL_ON: bool = true;
+/// Kirov Doctrine: oil-well economy + Kirov air swarm (VERA AI recipe).
+pub(crate) const KIROV_DOC_ON: bool = true;
 /// The dispatch key of the bot's one trigger.
 pub(crate) const ON_REFUSED: i32 = 1;
 /// A scouted start counts as reached within this many cells.
@@ -1273,6 +1275,10 @@ pub(crate) fn tick() {
         }
     }
     let yard = owned(house, ty(YARD));
+    if KIROV_DOC_ON {
+        kirov_doc_entry(yard);
+        return;
+    }
     if yard.is_none() {
         if ld(&RELOCATE_CELL) != 0 && relocate_move() {
             return;

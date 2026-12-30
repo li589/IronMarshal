@@ -3274,3 +3274,210 @@ target/rush-final4. flat120 default-off 84/4/112 final_hash
 cd280674714a981d ironmarshal_sim=0.
 Left: 4v4 win vs Brutal (economy throughput gap remains),
 thief/disc trigger proof, rendering last.
+
+## Brutal breakthrough (2026-12-29, feature/brutal-breakthrough)
+
+Worktree D:/temp_desktop/Proj/IronMarshal-brutal off origin/main
+2b22cb80f7. Retail RA2 dir C:\games\Red\red2\WESTWOOD\RA2YR; fast
+sim-bench (namespace 34a3228e043f27d0). Parallel runner scripts and
+logs under target/brutal-lab/ (git-ignored).
+
+Merged-HEAD baseline (head-base): cut65 alive b35(-0) e-8 sp108k/71k
+(no win); Sov brutal alive b25(-2) e-0 sp75k/136k; Allied brutal DEAD
+25282; Yuri brutal alive b3(-10); amz1/7/13 alive (1/4/0 enemy bldg
+lost); 4v4 DEAD death1 35739 / death7 39685 / powdrkeg 29877 /
+roulette 42638 (roulette stopped=yes, ops_max 497415).
+
+Root causes established by probes and official --ai-report-dir:
+- Wasm queue_production executes asynchronously via due commands
+  (apply_one_due_command; default_input_delay_ticks() = 15; verified
+  by engine Backtrace trace). Bot visits every 15 ticks and read stale
+  Factory.Vehicle.Queued (excluding submitted-but-unexecuted orders),
+  re-submitted each visit and flooded the land Vehicle queue to its cap
+  (vqueued=30 constant for 11k frames). Non-core choices (HTK x6-8,
+  V3 x4-5, APOC x5, Kirov ZEP x2 at cost 2000, SMCV 3000) clogged the
+  queue and drove on_hold cash stalls; credits pinned at 2-20.
+- Low-power spiral: POWER targets capped at 5 (power_plant_wanted
+  standing<6), so with 6 power plants standing the bot never queued
+  power while BUILD_ORDER kept adding power-draining buildings -> lp=1
+  locked from ~38k tick onward in base.
+- Brutal Original AI (Allied seat in default amazon cell) turtles with
+  GAPILL x9-11, ATESLA x4-9 prism towers, SREF/MGTK/BFRT armor, ORCA jets
+  and GGI. Yet built-in VERA AI on the SAME player economy beats it.
+
+Failed / negative ablations (recorded honestly):
+- E1 harvester pipeline throttle: Sov DEAD 20329, Yuri DEAD 22474 (same
+  income-famine signature as 2/refinery starvation) -> OFF.
+- Half-full miner Enter-refinery nudge (M1 single-var): lowers turnover
+  (cut65 spent 108k->81k) though cut65 e-lost hit 16 -> OFF.
+- Bare engineer raids on enemy buildings (M3 single-var): Sov DEAD 19764,
+  All DEAD 14657 -> excluded bare raids. (Neutral oil wells differ: see
+  KD1 wins below.)
+- Vehicle-front / pure-tank partitions on legacy waves (M2/S6): Allied
+  all-brutal stays byte-identical DEAD 25282 (zero waves launched before
+  death); pure-tank waves on pure JIT cut cut65 kills from 20 to 9.
+- Early AA-pipeline attempts (B1/S3) had an implementation bug:
+  AA_PIPELINE increment was left inside `if AA_PIPELINE_ON` (false), so
+  queued AA never incremented the pipe -> recorded for transparency.
+
+Positive milestones:
+- Pure single-item JIT war-factory production (order 1 unit only when
+  Factory.Vehicle.Queued==0 and Vehicle.Type==0 and >=90f since last
+  order; VEHICLE + <=2 AA + <=8 harvesters; slow Kirov kept out of land
+  queue): cut65 kills rose 8 -> 20 (Brutal left with 7 buildings, ours
+  0 lost); 4v4 death1 survived to 60000 with 2/4 seats alive and 420k
+  spent (baseline 35739 all-dead, 203k spent).
+- Built-in VERA AI fair-economy reference: vera,hard WON at tick 32725
+  (Brutal 41/41 razed, VERA b39 lost 0); vera,hard cut65 WON at 24286
+  (b37 lost 0); 4v4 vera x4 vs hard x4 Death seed1 WON at 32133 (all 4
+  Brutal razed, 4/4 VERA alive, bldg losses 1/0/3/0). Official samples
+  recipe: early engineer capture of 3-4 neutral oil wells CAOILD, 6
+  refineries + 12 harvesters, 12 scout DOGs for fog, radar + LAB then
+  Kirov ZEP mass (4 -> 9 -> 22 ZEPs) with 6-7 war factories.
+
+KD1 — Kirov Doctrine (new module src/kirov_doc.rs, KIROV_DOC_ON=true;
+commit f9fffc575f):
+- 1v1 Soviet Brutal (sov-brutal): WIN at tick 35373 (Brutal 0 buildings
+  / defeated, ours b12 lost 13, spent 79k/100k).
+- cut65 touchstone: WIN at tick 39550 (Brutal 28/28 razed, ours b26
+  lost 0, spent 107k/51k).
+- Normal amazon seeds: amz1 WIN 31752, amz7 WIN 31581, amz13 WIN 35804.
+- All five wins: bot_audit all zero, stopped=no, ops_max 191651-296073.
+- Still failing: all-brutal DEAD 12048 (Allied fast air uses separate
+  Aircraft factory queue, so kd_train reading land vq==0 looped on air
+  and never built Grizzly armor); yuri-brutal DEAD 39694; 4v4 brutal
+  cells DEAD 32940-44732 with some seats stopped=yes on per-frame ops
+  budget (must profile & cap ops).
+- Pathfinding default-off guard: flat120 final_hash cd280674714a981d,
+  ironmarshal_sim=0 unchanged.
+
+### KD6 faction baseline and Allied aircraft cap (2026-12-30)
+
+KD3b (`da5d943229`) separated Allied aircraft and vehicle queues and gave
+no-yard recovery its own entry path. KD6 (`7fb64c0e14`) added single-order
+infantry production with ready-product pickup, and queues Yuri's `NAPSIS`
+before `YATECH`. Retail `Group(Radar)` contains `NAPSIS`, not `YAGRND`;
+`DISK` and `ZEP` use Vehicle, `ORCA` uses Aircraft. KD6 wins **6/11**
+standard skirmishes: `sov-brutal` 34947, `cut65` 39550, normal `amz1/7/13`
+31752/31581/35804, and 4v4 `roulette` 35420 (4/4 Bot seats alive).
+The `flat120` crossing is a separate guard, not a skirmish.
+
+Expanded 1v1 panel: 20 retail maps (Arena, Barrel, BayOPigs, Break, Carville,
+Dustbowl, GoldSt, Grinder, Hills, Kaliforn, Killer, NewHghts, Oceansid,
+Potomac, Rockets, Roulette, Round, Shrapnel, Tower, Valley), seed 1, up to
+60000 ticks, `normal,hard`, America or Yuri vs Russia. KD6 wins 4/40:
+Allied Roulette 49074 and Yuri Arena, Carville and Kaliforn. Separate
+additional Allied seed panel (8 matches): Carville/Roulette/Kaliforn
+seeds 7 and 13; Amazon seeds 3 and 13. It was not used to generate candidate
+caps. These deterministic panels are not population win-rate estimates.
+
+| Allied ORCA cap | Expanded 1v1 | Additional Allied seeds | Standard | 4v4 Roulette (all 4 seats alive) | Standard ops max |
+|---:|---|---|---:|---:|---:|
+| 16 (KD6) | 4/40 | 1/8 | 6/11 | 35420 | 394109 |
+| **4 (keep)** | **5/40** (+Carville) | **2/8** (+Roulette seed 13) | **6/11** | 44492 | **323638** |
+| 6 | 5/40 (+Carville) | 1/8 | 6/11 | 37594 | 323638 |
+| 8 | 5/40 (+Kaliforn) | 2/8 (+Kaliforn seed 13) | 6/11 | 42341 | 453374 |
+
+Each cap retained all four KD6 expanded wins and all six standard wins.
+Cap 4 makes Allied Carville seed 1 a win at 26090 with no buildings lost;
+Allied Roulette seed 1 improves to 44677, and seed 13 wins at 42203
+(previously unfinished at 60000). It matches cap 8 on extra wins while
+staying below the 400000 soft ops budget, and outperforms cap 6 on the
+extra seed panel. Trade-off: standard 4v4 Roulette takes 9072 more ticks
+and loses 23 buildings vs KD6's 10; it still eliminates all opponents.
+Standard `death1`, `death7`, and `powdrkeg` outcomes/ticks are unchanged.
+Amazon seed 1 Allied/Yuri still lose (28493/30803); changing the air cap
+alone is not a solution for that map. Only `kd_air_queue_other` changed;
+construction, Soviet production, Yuri DISK and fog visibility are untouched.
+
+Cap 4 validation: 59 skirmishes (40 + 8 + 11) used the same Wasm binary,
+rebuilt byte-for-byte from the retained source. Every Bot seat reports
+`domains=0xf`, `stopped=no`, and zero `bot_audit`; maximum ops 342280/500000.
+`ironmarshal_sim=0000000000000000`; default-off `flat120` hash remains
+`cd280674714a981d`. Local evidence: `wide-kd6`, `wide-v-oca{4,6,8}`,
+`hold-kd6`, `hold-v-oca{4,6,8}`, `kd6-napsis`, `std-v-oca{4,6,8}`,
+`resumed-flat120` under `target/brutal-lab/`.
+
+Rolled back: Yuri DISK cap 10 lost Kaliforn (3/40 total); stopping engineer
+replacement after tick 15000 lost Yuri Carville (3/40); KD22's combined
+Yuri ground rewrite and Allied air/ground rewrite managed only 1/40.
+Native domain-release trials on a Normal Bot seat did not substitute VERA:
+Original AI production without its own force/team logic under-produced,
+and passing force targeting to Original AI lost the Soviet mass-air wins.
+Do not adopt those strategy bundles from single-map survival results.
+
+### Yuri isolation and team economy follow-up (2026-12-30)
+
+Baseline: `b44d3de1f3` (Allied ORCA cap 4). Each Yuri variant below
+changed one decision. Screen: seven expanded Yuri maps, standard 1v1
+Yuri Amazon and four standard 4v4 games. Baseline screen wins: Yuri
+Arena, Carville, Kaliforn, and 4v4 Roulette. Audit zero/stopped=no for
+all screen cells; single-seat and team outcomes were judged separately.
+
+- `y-ref2` (early second Yuri refinery before NAPSIS): gained Yuri Roulette
+  (35471) but lost Arena and Kaliforn. Death seed 1 and PowdrKeg changed
+  from all defeated to 4/4 alive at 60000 with one Brutal seat eliminated
+  in each. Death seed 7 lost its surviving seat. Rejected as a universal
+  build-order change; its team-only form was tested separately.
+- `y-psy2` (two psychic towers after lab): survives Yuri Amazon but
+  sacrifices all three established expanded wins and the 4v4 win;
+  worst ops 453933.
+- `v-yt10` (Gatling target 5 -> 10 before discs): wins Potomac in 57598,
+  retains Arena and Carville but loses Kaliforn; worst ops 420133.
+- `y-wave6` (six discs instead of four to attack a visible building):
+  Death seed 7 ends with 4/4 alive, but none of the three Yuri wins
+  survive. Do not use as a universal raid threshold.
+- `y-cd1200` (keep, Yuri ground-wave cooldown 2400 -> 1200): the
+  full Yuri map panel retains 3/20 wins, eight extra Yuri seeds retain
+  1/8 (Arena seed 7), and the 11 standard matches retain all six wins.
+  Kaliforn seed 1 improves 39327 -> 37013; 4v4 Roulette 44492 -> 43546
+  (4/4 alive, same 23 own buildings lost). The force-size gate, air
+  strategy and home-defense threshold are unchanged. All 39 measured
+  skirmishes report audit zero, stopped=no, domains=0xf and max ops
+  323638/500000; the separate `flat120` guard matches. Evidence:
+  `yscreen-y-cd1200`, `r2-y-cd1200-wide`, `yhold-y-cd1200`, and
+  `std-y-cd1200` (latter six standard skirmishes + crossing).
+- Explicit Soviet mirror with the accepted Wasm (`Russia,Russia`, Amazon
+  seed 1, `normal,hard`, no income cut): wins at 32736, six buildings
+  lost, opponent eliminated, ops 171747. The default `sov-brutal` cell
+  is against Allied Original AI. Evidence: `confirmed-factions`.
+
+AI reports for baseline Death seed 1, PowdrKeg, and Roulette reproduce
+exact match hashes (`rep-oca4-*`). On Death, the first total refinery
+losses for Bot seats 1–4 are sampled at ticks 17715/13425/17160/15660.
+Seat 4 loses its yard at 9900; on PowdrKeg seat 1 loses its yard at
+10860. These early seat collapses happen before mass air is online;
+remaining cash alone does not restore production if the yard and war
+factory are gone. Compare to winning Roulette: the Yuri seat reaches
+22 discs on-map; it peaks at only five on Death and three on PowdrKeg.
+Report evidence supports a base/mining survival bottleneck, not a
+claim that a particular enemy unit caused the early losses.
+
+Team follow-up (the unchanged 4v4 win remains a hard regression guard):
+- `t-ref2`: use the early second refinery only for a Yuri seat with a
+  live playable teammate. Three protected Yuri solo wins reproduced.
+  Death1 and PowdrKeg retain 4/4 at 60000 vs 3/4 enemies, and Roulette
+  wins at 41131, but Death7 reverts from one survivor to all out at
+  50648. Moving the slot after NAPSIS or after the lab loses the early
+  survival improvement and worsens PowdrKeg (42969, all out).
+- With team-only `t-ref2` as the comparison, raising Yuri's visible-target
+  disc wave from four to six improves Death1 and saves all four on Death7,
+  but loses Roulette and leaves all four opponents alive on PowdrKeg.
+- `t-rebuild-ref`: preempt a non-power build only after losing the last
+  refinery. Death1 survives longer (all out at 53421), but PowdrKeg dies
+  earlier (35044) and Death7/Roulette do not improve. Prevention looks
+  more valuable than reactive rebuilding.
+- `t-ref-guard-live`: shift the existing home defense rally toward a
+  threatened refinery (visible enemies only). Death1 goes from 0 to 4
+  survivors, Death7 from 1 to 3, PowdrKeg ends 4v1 at 60000. Rejected as
+  written: Roulette no longer wins and worst ops is 424924. An earlier
+  prototype counted non-playing allied houses as teammates; the final
+  test requires a living teammate with faction units and reproduced the
+  solo tactical outcomes. On top of the accepted cooldown, limiting
+  refinery guarding to tick <21000 or to at most two refineries still
+  loses Roulette; the latter improves Death7 to 3/4 surviving but leaves
+  Death1 all out at 33774. Both are rejected. No team experiment was
+  accepted on survival alone.
+
+Team evidence: `r2-t-ref2`, `r2-t-rebuild-ref`, `r2-t-ref-guard-live`,
+`r3-t-ref2-*`, and `r4-t-ref-guard-*`, under `target/brutal-lab/`.

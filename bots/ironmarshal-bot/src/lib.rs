@@ -17,6 +17,7 @@
 mod crisis;
 mod decision;
 mod economy;
+mod kirov_doc;
 mod opening;
 mod state;
 mod strategy;
@@ -27,6 +28,7 @@ pub(crate) use core::sync::atomic::{AtomicI64, Ordering::Relaxed};
 pub(crate) use crisis::*;
 pub(crate) use decision::Mode;
 pub(crate) use economy::*;
+pub(crate) use kirov_doc::*;
 pub(crate) use opening::*;
 pub(crate) use state::*;
 pub(crate) use strategy::*;
