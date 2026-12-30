@@ -97,11 +97,8 @@ docs/ironmarshal/RULES.md。本轮假设：<在此填：改哪个参数/机制�
 
 执行规范：
 1. 从最新 main 开 feature/<主题> 分支，永不直接提交 main。
-2. 构建：cargo 用真实工具链
-   C:\Users\likr\.rustup\toolchains\stable-x86_64-pc-windows-msvc\bin\cargo.exe，
-   RUSTC 设同目录 rustc.exe，--target-dir 复用
-   D:\temp_desktop\Proj\IronMarshal\target\owned-worktrees\be1aa32cc7dfe9a8。
-   （~/.cargo/bin/cargo.exe 是软链，SSH/部分会话执行不了。）
+2. 构建：用当前环境实际可调用的 `cargo` / `rustc`，遵守仓库构建锁，
+   不在任务模板中记录任何开发机绝对工具链、用户名或编译缓存路径。
 3. 单项消融：一次只改一个变量，与基线同种子同地图对比；变差回退并记录，
    不要叠改动找补。
 4. 新机制必须有触发/成功/退出计数器；计数为零只能报"未验证"，不能报"有效"。
@@ -114,7 +111,7 @@ docs/ironmarshal/RULES.md。本轮假设：<在此填：改哪个参数/机制�
    冒烟 amazon 3000 tick stopped=no、audit 全零。
 
 红线：不改确定性核心（定点/种子RNG/稳定ID/寻路预算）、不改兼容指纹逻辑、
-不改寻路默认关、不碰原版游戏素材（C:\games\Red\red2 只读引用）、
+不改寻路默认关、不碰原版游戏素材（只读引用）、
 不透雾不经济作弊、audit 必须全零。
 
 搜索约束：沙箱 grep 全仓约 30 秒超时。只在 bots/ironmarshal-bot/src/ 与
