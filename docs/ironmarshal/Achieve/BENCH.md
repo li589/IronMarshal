@@ -3481,3 +3481,37 @@ Team follow-up (the unchanged 4v4 win remains a hard regression guard):
 
 Team evidence: `r2-t-ref2`, `r2-t-rebuild-ref`, `r2-t-ref-guard-live`,
 `r3-t-ref2-*`, and `r4-t-ref-guard-*`, under `target/brutal-lab/`.
+
+## AI 2.x 第二轮（2026-12-31，feature/ai-2x-next 67a3a437f5）
+
+合并上游引擎 `3400e9e562` 后重测基线（Wasm `d872643a6d` / `23d2dd8f`）：
+sov-brutal WIN 34947，all-brutal LOSS 28493，yuri-brutal LOSS 30803，
+amz1 WIN 31752，amz7 WIN 31760，amz13 DRAW 40000，cut65 WIN 39550，
+death1 LOSS 44750，death7 DRAW 60000（4/4 对 4/4），powdrkeg LOSS 52747，
+roulette WIN 43546（ops 392013）。合并引擎的 flat120 无 Bot 哈希为
+`d1d94e344859438c`（合并前 `cd280674714a981d`，由上游 110 个提交改变）。
+
+本轮改动：可见扫描按敌方房舍轮流翻页 + 批量 `get_many` 六属性 + 显示层
+识别基洛夫；扫描缓存前 8 敌建筑供 `kd_pick_enemy_building`；矿石点可见袭扰；
+`operations/squad.rs` 护矿任务生命周期（2 单位、预备队 4、清场 180 帧、
+超时 2400 帧、冷却 300 帧）；守家防空集火与 30 格内集结；`estimator::upsert`
+单趟化。
+
+关键发现：
+- 引擎按 Wasm 指令计 ops：扫描每个候选约 1,300–1,800 ops，主要来自循环体
+  本身而非宿主调用。逐建筑 `building_weight` 的 44 项查表在 4v4 一次扫描里
+  占 120–150k ops；改为扫描内局部类型缓存后 256 候选扫描约 210–240k。
+- 按房舍扫描必须用 `visible_enemies(me()).owned_by(...)`（保留 `seen_by`），
+  否则 `Visible`/`Relation` 子句在无视角下恒假，扫描候选为 0（exp14–17 回归
+  根因）。敌方房舍列表要用 `Find::houses` 关系查询，不能只从靠近基地的敌人
+  学习，否则只扫到 1 个房舍（roulette 由胜转平）。
+- 护矿小队是 Death7 退步的直接因素：去掉护矿后 Death7 回到 60,000 平局
+  2/4 对 2/4，但 Roulette 阵亡 2/4 席、尤里跌回败局；收紧派发（仅单目标或
+  近家威胁 <2）同样丢掉尤里平局，故保留现状并记录退步。
+- 结果（`150649cd`）：sov WIN 36332，all LOSS 34344，yuri DRAW 40000，
+  amz1 WIN 34145，amz7 WIN 32043，amz13 WIN 37950，cut65 WIN 38791，
+  death1 DRAW 60000（4/4 对 4/4），death7 LOSS 45552，powdrkeg DRAW 60000
+  （4/4 对 3/4），roulette WIN 38828（4/4 对 0/4）；全部 stopped=no、
+  audit=0、domains=0xf，ops 最高 333749。
+- 原始日志：`target/ai2x-lab/final1`、`exp19`、`exp25`–`exp28`、`bis-noescort`、
+  `escX`、`escY`、`dbgops26/27`（阶段 ops 剖析）。
