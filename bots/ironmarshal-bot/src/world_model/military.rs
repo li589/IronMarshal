@@ -23,14 +23,11 @@ pub(crate) static REFRESHED: AtomicI64 = AtomicI64::new(0);
 pub(crate) static EVICTED: AtomicI64 = AtomicI64::new(0);
 pub(crate) static EXPIRED: AtomicI64 = AtomicI64::new(0);
 
-pub(crate) fn observe(contact: Contact, now: i64) -> Upsert {
-    let mut slots = load();
-    let outcome = estimator::upsert(&mut slots, contact, now);
-    if outcome != Upsert::Invalid {
-        for (index, slot) in slots.iter().copied().enumerate() {
-            store(index, slot);
-        }
-    }
+/// Upsert into a table the caller already loaded; the caller stores the table
+/// once after its scan so a page of contacts costs one table pass, not one per
+/// contact.
+pub(crate) fn observe_in(slots: &mut [Contact; CAPACITY], contact: Contact, now: i64) -> Upsert {
+    let outcome = estimator::upsert(slots, contact, now);
     match outcome {
         Upsert::Added => { OBSERVED.fetch_add(1, Relaxed); }
         Upsert::Refreshed => { REFRESHED.fetch_add(1, Relaxed); }
@@ -40,18 +37,27 @@ pub(crate) fn observe(contact: Contact, now: i64) -> Upsert {
     outcome
 }
 
+pub(crate) fn expire_in(slots: &mut [Contact; CAPACITY], now: i64) -> u32 {
+    let count = estimator::expire(slots, now);
+    if count > 0 { EXPIRED.fetch_add(count as i64, Relaxed); }
+    count
+}
+
+pub(crate) fn observe(contact: Contact, now: i64) -> Upsert {
+    let mut slots = load();
+    let outcome = observe_in(&mut slots, contact, now);
+    if outcome != Upsert::Invalid { store_all(&slots); }
+    outcome
+}
+
 pub(crate) fn estimate(now: i64) -> Snapshot { estimator::estimate(&load(), now) }
 
 pub(crate) fn prune(now: i64) {
     let mut slots = load();
-    let count = estimator::expire(&mut slots, now);
-    if count > 0 {
-        for (index, slot) in slots.iter().copied().enumerate() { store(index, slot); }
-        EXPIRED.fetch_add(count as i64, Relaxed);
-    }
+    if expire_in(&mut slots, now) > 0 { store_all(&slots); }
 }
 
-fn load() -> [Contact; CAPACITY] {
+pub(crate) fn load() -> [Contact; CAPACITY] {
     let mut slots = [Contact::default(); CAPACITY];
     for (index, contact) in slots.iter_mut().enumerate() {
         let base = index * STRIDE;
@@ -73,4 +79,8 @@ fn store(index: usize, contact: Contact) {
     CONTACT_SLOTS[base + KIND].store(contact.kind as i64, Relaxed);
     CONTACT_SLOTS[base + POWER].store(contact.power, Relaxed);
     CONTACT_SLOTS[base + SEEN].store(contact.seen_frame, Relaxed);
+}
+
+pub(crate) fn store_all(slots: &[Contact; CAPACITY]) {
+    for (index, slot) in slots.iter().copied().enumerate() { store(index, slot); }
 }

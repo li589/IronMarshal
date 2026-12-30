@@ -6,7 +6,9 @@ use crate::*;
 /// (fair play: `Visible` only).
 pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
     let mut find = visible_enemies(me());
-    crate::world_model::military::prune(i64::from(frame()));
+    let now = i64::from(frame());
+    let mut contacts = crate::world_model::military::load();
+    let mut contacts_dirty = crate::world_model::military::expire_in(&mut contacts, now) > 0;
     let mut page = [NO_HANDLE; 32];
     let mut after = 0;
     let (mut air, mut inf, mut veh) = (0i64, 0i64, 0i64);
@@ -73,17 +75,21 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
                         None
                     };
                     if let Some(kind) = kind {
-                        crate::world_model::military::observe(
+                        if crate::world_model::military::observe_in(
+                            &mut contacts,
                             crate::world_model::estimator::Contact {
                                 handle: raw,
                                 cell: get(unit, Prop::Cell).unwrap_or(0),
                                 owner,
                                 kind,
                                 power,
-                                seen_frame: i64::from(frame()),
+                                seen_frame: now,
                             },
-                            i64::from(frame()),
-                        );
+                            now,
+                        ) != crate::world_model::estimator::Upsert::Invalid
+                        {
+                            contacts_dirty = true;
+                        }
                     }
                 }
                 if let Ok(cell) = get(unit, Prop::Cell).map(Cell) {
@@ -199,5 +205,8 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
         st(&INTEL_FRAME, i64::from(frame()));
         st(&INTEL_HARVESTERS, harv);
         st(&INTEL_REFINERY, 1);
+    }
+    if contacts_dirty {
+        crate::world_model::military::store_all(&contacts);
     }
 }
