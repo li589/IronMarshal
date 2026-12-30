@@ -1,53 +1,29 @@
 # IronMarshal Bot
 
-Wasm seat bot for VERA20K: economy, strategic and tactical layers (M5c defend micro). Decision
-design: `docs/ironmarshal/AI-DESIGN.md`; route decision:
-`docs/ironmarshal/AI-BOT-ROUTE.md`.
+A deterministic Rust/Wasm computer seat for VERA20K. See the [active architecture](../../docs/ironmarshal/AI-2.0-ARCHITECTURE.md) and [validation](../../docs/ironmarshal/AI-2.0-VALIDATION.md).
 
-- `src/decision.rs` — pure, SDK-free decision core (HFSM mode machine,
-  anti-hoard rules, build-order and utility scoring). Integer only,
-  deterministic, weights in one place.
-- `src/lib.rs` — observation/order adapter over `vera20k-sdk`
-  (pinned git revision in `Cargo.toml`).
+`src/runtime/` owns the one active visit loop and the saved Bot state. `src/adapter/` binds observations, ordinary orders and refusal events. `src/world_model/` owns visible hostile observations and bounded memory; it never issues orders. The current policy routes to `economy/`, `operations/`, and `tactical/` through `strategic/`. Legacy logic remains separate and does not run alongside the active policy.
 
-Behavior (M5b): deploy MCV; extended build order to three refineries /
-three war factories with surplus-money conversion; harvesters 3 per
-refinery, refineries placed by seen ore, idle harvesters sent back to
-ore and threatened harvesters guarded; deep production queues trained
-every visit; counter-composition from visible enemy counts (anti-air,
-infantry cap); attack threshold scales with money/refineries, combat
-production stops at the anti-hoard cap; defend mode when visible enemy
-combat units approach the base, with tactical micro there (low-health
-vehicles break off, healthy army focus-fires wounded attackers).
-Attack waves stay one deathball: formation splits, focus chasing and
-attack retreats were ablated on amazon and all lost a won game.
-Fair play: enemy information only via `Visible`; no cheat orders
-(`bot_audit` stays zero). Allied/Soviet/Yuri.
-
-Difficulty tiers: the seat's room difficulty selects the tier --
-easy (later waves, slower economy/reaction, no playbook), normal
-(the tuned baseline), hard/Marshal (playbook gates relaxed).
-Tiers only tune decision parameters; no money or fog cheats.
+The default keeps the tested three-faction policy. Enemy object reads use the Bot house's current visibility; no money, prerequisites or production cheats. The SDK revision in `Cargo.toml` is pinned.
 
 ## Build
 
+From this crate directory:
+
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo build --release
+cargo build --locked --release
 # -> target/wasm32-unknown-unknown/release/ironmarshal_bot.wasm
 ```
 
-Copy/rename to `IronMarshal.wasm` in the game's `Bots/` folder; it
-then appears in Skirmish computer rows. The `.wasm` artifact is not
-committed.
+Use the repository's shared build lock when running other worktrees. Copy the resulting binary into the game's `Bots/` folder only for deployment; the `.wasm` artifact is not committed. Use the same binary on every peer in a multiplayer match, and keep the original binary for resuming an existing match.
 
 ## Headless check
 
 ```sh
 sim-bench --map amazon.mmx --scenario skirmish --computers 2 \
   --bot 1=bots/IronMarshal.wasm --seed 1 --ticks 40000 --watchers 1 \
-  --ra2-dir <RA2YR dir>
+  --difficulty normal,hard --ra2-dir /path/to/RA2YR
 ```
 
-Watch the `bot` / `bot_audit` summary lines: `stopped=no`,
-`ops_max` far below 500000, audit all zero.
+Inspect per-seat `bot` and `bot_audit` lines: `stopped=no`, all audit counters zero and operations well below 500000. `src/policy.rs` has standalone Rust tests so the pure policy can be tested without calling the Wasm host. Native `cargo test` for the whole crate is not a substitute for the Wasm integration runs.

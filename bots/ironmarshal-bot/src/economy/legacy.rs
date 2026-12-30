@@ -88,7 +88,7 @@ pub(crate) fn queue_building_checked(slot: usize) -> bool {
     if busy != 0 {
         return false;
     }
-    if house.order(&Order::queue_production(ty(target))).is_ok() {
+    if send_order(house, &Order::queue_production(ty(target))).is_ok() {
         if target == LAB && ld(&ALLY_SEEN_MAX) == 0 {
             st(&LAB_QUEUED, ld(&LAB_QUEUED) + 1);
             st(&LAB_QUEUE_FRAME, i64::from(frame()));
@@ -140,7 +140,7 @@ pub(crate) fn build(yard_cell: Cell) {
         };
         let mut factories = [Techno(NO_HANDLE); 4];
         let flen = collect(slot, &mut factories, 0);
-        if flen >= 1 && house.order(&Order::sell(&[factories[flen - 1]])).is_ok() {
+        if flen >= 1 && send_order(house, &Order::sell(&[factories[flen - 1]])).is_ok() {
             Line::new()
                 .text("ironmarshal: sell surplus war factory to rebuild refinery")
                 .log();
@@ -152,7 +152,7 @@ pub(crate) fn build(yard_cell: Cell) {
         && count_standing(POWER) < 6
         && get(house, Prop::Factory_Building_Queued).unwrap_or(0) == 0
     {
-        let _ = house.order(&Order::queue_production(ty(POWER)));
+        let _ = send_order(house, &Order::queue_production(ty(POWER)));
         return;
     }
     // Opening close-start branch: nearest enemy start <= 52 cells
@@ -178,7 +178,7 @@ pub(crate) fn build(yard_cell: Cell) {
     {
         st(&OPEN_BUNKER_FRAME, i64::from(frame()));
         st(&OPEN_BUNKER_QUEUED, 1);
-        if house.order(&Order::queue_production(ty(DEFENSE))).is_ok() {
+        if send_order(house, &Order::queue_production(ty(DEFENSE))).is_ok() {
             Line::new()
                 .text("ironmarshal: opening close-start defense queued")
                 .log();
@@ -285,11 +285,11 @@ pub(crate) fn build(yard_cell: Cell) {
             for _ in 0..3 {
                 for cancel_slot in [POWER, REFINERY, BARRACKS, RADAR, WAR_FACTORY] {
                     if !ty(cancel_slot).is_none() {
-                        let _ = house.order(&Order::cancel_production(ty(cancel_slot)));
+                        let _ = send_order(house, &Order::cancel_production(ty(cancel_slot)));
                     }
                 }
             }
-            if house.order(&Order::queue_production(ty(DEPOT))).is_ok() {
+            if send_order(house, &Order::queue_production(ty(DEPOT))).is_ok() {
                 st(&DEPOT_INSURANCE_QUEUED, ld(&DEPOT_INSURANCE_QUEUED) + 1);
                 Line::new()
                     .text("ironmarshal: depot preempt queued frame ")
@@ -303,7 +303,7 @@ pub(crate) fn build(yard_cell: Cell) {
             && count_standing(LAB) >= 1
             && count_standing(DEPOT) == 0
             && get(house, Prop::Factory_Building_Queued).unwrap_or(0) == 0
-            && house.order(&Order::queue_production(ty(DEPOT))).is_ok()
+            && send_order(house, &Order::queue_production(ty(DEPOT))).is_ok()
         {
             st(&DEPOT_INSURANCE_QUEUED, ld(&DEPOT_INSURANCE_QUEUED) + 1);
             Line::new()
@@ -377,7 +377,7 @@ pub(crate) fn build(yard_cell: Cell) {
             if busy == 0 && money >= 600 {
                 st(&REBUILD_SLOT, slot as i64);
                 st(&REBUILD_FRAME, i64::from(frame()));
-                if house.order(&Order::queue_production(ty(slot))).is_ok() {
+                if send_order(house, &Order::queue_production(ty(slot))).is_ok() {
                     if slot == LAB && ld(&ALLY_SEEN_MAX) == 0 {
                         st(&LAB_QUEUED, ld(&LAB_QUEUED) + 1);
                         st(&LAB_QUEUE_FRAME, i64::from(frame()));
@@ -415,7 +415,7 @@ pub(crate) fn build(yard_cell: Cell) {
             if count_near(POWER, expansion) < 1
                 && get(house, Prop::Factory_Building_Queued).unwrap_or(0) == 0
                 && money >= 600
-                && house.order(&Order::queue_production(ty(POWER))).is_ok()
+                && send_order(house, &Order::queue_production(ty(POWER))).is_ok()
             {
                 Line::new()
                     .text("ironmarshal: expansion anchor power queued")
@@ -436,7 +436,7 @@ pub(crate) fn build(yard_cell: Cell) {
                 && (ld(&SIDE) == 2 || count_standing(RADAR) > 0)
                 && get(house, Prop::Factory_Defense_Queued).unwrap_or(0) == 0
                 && money >= 1000
-                && house.order(&Order::queue_production(ty(DEFENSE))).is_ok()
+                && send_order(house, &Order::queue_production(ty(DEFENSE))).is_ok()
             {
                 if count_near(DEFENSE, expansion) >= 2 {
                     st(&DEF_FRONTIER_ANCHOR, ld(&DEF_FRONTIER_ANCHOR) + 1);
@@ -518,7 +518,7 @@ pub(crate) fn build(yard_cell: Cell) {
             st(&WATER_NEAR, if water >= 24 && far >= 8 { water } else { 0 });
         }
         if ld(&WATER_NEAR) >= 8 {
-            if house.order(&Order::queue_production(ty(SHIPYARD))).is_ok() {
+            if send_order(house, &Order::queue_production(ty(SHIPYARD))).is_ok() {
                 Line::new()
                     .text("ironmarshal: shipyard queued water ")
                     .num(ld(&WATER_NEAR))
@@ -577,7 +577,7 @@ pub(crate) fn build(yard_cell: Cell) {
             } {
                 if !ty(slot).is_none() && count_standing(slot) == 0 {
                     st(&SW_QUEUE_FRAME, i64::from(frame()));
-                    if house.order(&Order::queue_production(ty(slot))).is_ok() {
+                    if send_order(house, &Order::queue_production(ty(slot))).is_ok() {
                         st(&SW_BUILDING_QUEUED, ld(&SW_BUILDING_QUEUED) + 1);
                         Line::new()
                             .text("ironmarshal: superweapon building queued slot ")
@@ -610,7 +610,7 @@ pub(crate) fn build(yard_cell: Cell) {
         && get(house, Prop::Money).unwrap_or(0) >= 1500
     {
         if count_standing(AA_DEFENSE) < aa_gun_cap {
-            let _ = house.order(&Order::queue_production(ty(AA_DEFENSE)));
+            let _ = send_order(house, &Order::queue_production(ty(AA_DEFENSE)));
             return;
         }
         st(&AA_GUN_SKIPS, ld(&AA_GUN_SKIPS) + 1);
@@ -656,7 +656,7 @@ pub(crate) fn build(yard_cell: Cell) {
                 army_size(),
                 mode() == Mode::Defend,
             ))
-        && house.order(&Order::queue_production(ty(DEPOT))).is_ok()
+        && send_order(house, &Order::queue_production(ty(DEPOT))).is_ok()
     {
         st(&DEPOT_INSURANCE_QUEUED, ld(&DEPOT_INSURANCE_QUEUED) + 1);
         Line::new()
@@ -714,7 +714,7 @@ pub(crate) fn build(yard_cell: Cell) {
             get(house, Prop::Factory_Building_Queued).unwrap_or(0)
         };
         if busy == 0 {
-            let _ = house.order(&Order::queue_production(ty(slot)));
+            let _ = send_order(house, &Order::queue_production(ty(slot)));
         }
         return;
     };
@@ -738,7 +738,7 @@ pub(crate) fn build(yard_cell: Cell) {
                 get(house, Prop::Factory_Building_Queued).unwrap_or(0)
             };
             if nbusy == 0 {
-                let _ = house.order(&Order::queue_production(ty(nslot)));
+                let _ = send_order(house, &Order::queue_production(ty(nslot)));
             }
         }
         return;
@@ -763,7 +763,7 @@ pub(crate) fn build(yard_cell: Cell) {
                     get(house, Prop::Factory_Building_Queued).unwrap_or(0)
                 };
                 if nbusy == 0 {
-                    let _ = house.order(&Order::queue_production(ty(nslot)));
+                    let _ = send_order(house, &Order::queue_production(ty(nslot)));
                 }
             }
             return;
@@ -822,7 +822,7 @@ pub(crate) fn build(yard_cell: Cell) {
                 && get(house, Prop::Factory_Building_Queued).unwrap_or(0) == 0
                 && !ty(missing).is_none()
                 && get(house, Prop::Money).unwrap_or(0) >= 600
-                && house.order(&Order::queue_production(ty(missing))).is_ok()
+                && send_order(house, &Order::queue_production(ty(missing))).is_ok()
             {
                 st(&RULE_REDIRECTS, ld(&RULE_REDIRECTS) + 1);
                 if ld(&RULE_REDIRECTS) <= 5 || ld(&RULE_REDIRECTS) % 20 == 0 {
@@ -866,7 +866,7 @@ pub(crate) fn build(yard_cell: Cell) {
             return;
         }
     }
-    if house.order(&Order::queue_production(ty(slot))).is_ok() {
+    if send_order(house, &Order::queue_production(ty(slot))).is_ok() {
         if slot == LAB && ld(&ALLY_SEEN_MAX) == 0 {
             st(&LAB_QUEUED, ld(&LAB_QUEUED) + 1);
             st(&LAB_QUEUE_FRAME, frame);
@@ -1103,8 +1103,7 @@ pub(crate) fn place(building: TypeRef, yard_cell: Cell) {
         after = next;
     }
     if best != NO_HANDLE {
-        if me()
-            .order(&Order::place_ready_building(building, Cell(best)))
+        if send_order(me(), &Order::place_ready_building(building, Cell(best)))
             .is_ok()
         {
             st(&PLACE_OK, ld(&PLACE_OK) + 1);
@@ -1219,7 +1218,7 @@ pub(crate) fn harvester_care(yard_cell: Cell, frame: i64) {
     }
     if idle_len > 0 {
         if let Some(ore) = nearest_ore(yard_cell) {
-            let _ = me().order(&Order::harvest(&idle[..idle_len], ore));
+            let _ = send_order(me(), &Order::harvest(&idle[..idle_len], ore));
             st(&HARV_RECOVERED, ld(&HARV_RECOVERED) + idle_len as i64);
         }
     }
@@ -1257,7 +1256,7 @@ pub(crate) fn harvester_care(yard_cell: Cell, frame: i64) {
     }
     if stuck_len > 0 {
         if let Some(ore) = nearest_ore(yard_cell) {
-            let _ = me().order(&Order::harvest(&stuck[..stuck_len], ore));
+            let _ = send_order(me(), &Order::harvest(&stuck[..stuck_len], ore));
             st(&HARV_RECOVERED, ld(&HARV_RECOVERED) + stuck_len as i64);
             Line::new()
                 .text("ironmarshal: harvester strike recovered ")
@@ -1274,7 +1273,7 @@ pub(crate) fn harvester_care(yard_cell: Cell, frame: i64) {
             let army_len = collect_army(&mut army);
             let guards = army_len.min(4);
             if guards > 0 {
-                let _ = me().order(&Order::guard(&army[..guards], victim));
+                let _ = send_order(me(), &Order::guard(&army[..guards], victim));
                 Line::new()
                     .text("ironmarshal: harvester guard dispatched")
                     .log();
@@ -1463,7 +1462,7 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
             }
         }
         if glen > 0 {
-            let _ = me().order(&Order::guard(&guards[..glen], mcv));
+            let _ = send_order(me(), &Order::guard(&guards[..glen], mcv));
         }
     }
     if frame % 3000 < 45 {
@@ -1506,9 +1505,9 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
             // yard's region either; deploy in place that try.
             if REGION_ON && !decision::yard_region_ok(yard_min_dist2(cell)) {
                 st(&REGION_REJECT, ld(&REGION_REJECT) + 1);
-                let _ = me().order(&Order::deploy_mcv(&[mcv]));
+                let _ = send_order(me(), &Order::deploy_mcv(&[mcv]));
             } else {
-                let _ = me().order(&Order::move_to(&[mcv], cell));
+                let _ = send_order(me(), &Order::move_to(&[mcv], cell));
             }
             st(&EXPAND_DEPLOY_FRAME, frame + 600);
             Line::new()
@@ -1516,7 +1515,7 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
                 .num(tries)
                 .log();
         } else {
-            let _ = me().order(&Order::deploy_mcv(&[mcv]));
+            let _ = send_order(me(), &Order::deploy_mcv(&[mcv]));
         }
         if frame - ld(&EXPAND_SINCE) > 9000 {
             // Deploy kept failing (blocked cell): pick a new field
@@ -1527,7 +1526,7 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
                 .log();
         }
     } else {
-        let _ = me().order(&Order::move_to(&[mcv], dest));
+        let _ = send_order(me(), &Order::move_to(&[mcv], dest));
     }
 }
 
@@ -1574,7 +1573,7 @@ pub(crate) fn sell_blocker(frame: i64) {
     if let Some(blocker) = best {
         st(&EXIT_BLOCKED, ld(&EXIT_BLOCKED) + 1);
         if decision::sell_blocker_worth(frame - ready_since, best_cost, 4000)
-            && me().order(&Order::sell(&[blocker])).is_ok()
+            && send_order(me(), &Order::sell(&[blocker])).is_ok()
         {
             st(&SELL_FRAME, frame);
             st(&SOLD_BLOCKERS, ld(&SOLD_BLOCKERS) + 1);
@@ -1645,8 +1644,7 @@ pub(crate) fn bridge_doctrine(yard_cell: Cell, frame: i64, current: Mode) {
     {
         let shooters = len.min(16);
         if shooters > 0
-            && me()
-                .order(&Order::new(
+            && send_order(me(), &Order::new(
                     Command::ForceAttackCell,
                     deck_cell,
                     0,
@@ -1767,8 +1765,7 @@ pub(crate) fn bridge_doctrine(yard_cell: Cell, frame: i64, current: Mode) {
                 }
                 if let Ok(cell) = get(hut, Prop::Cell).map(Cell) {
                     if distance2(cell, yard_cell) <= if team_disp && !is_hut { 900 } else { 3600 }
-                        && me()
-                            .order(&Order::capture_building(&[engineer], hut))
+                        && send_order(me(), &Order::capture_building(&[engineer], hut))
                             .is_ok()
                     {
                         st(&BRIDGE_REPAIR_FRAME, frame);
@@ -1927,8 +1924,7 @@ pub(crate) fn ally_aid(frame: i64, current: Mode) {
         return;
     }
     // Aid comes from the tail (reserve side), not the wave front.
-    if me()
-        .order(&Order::attack_move(&units[len - send..len], cell))
+    if send_order(me(), &Order::attack_move(&units[len - send..len], cell))
         .is_ok()
     {
         st(&ALLY_AID_FRAME, frame);
@@ -1971,7 +1967,7 @@ pub(crate) fn congestion_adjust(yard_cell: Cell, frame: i64, current: Mode) {
                 }
             }
             if n >= 4 {
-                let _ = me().order(&Order::attack_move(&near[..n], Cell(ld(&REGROUP_CELL))));
+                let _ = send_order(me(), &Order::attack_move(&near[..n], Cell(ld(&REGROUP_CELL))));
                 Line::new()
                     .text("ironmarshal: congestion regroup re-entry units ")
                     .num(n as i64)
@@ -2049,7 +2045,7 @@ pub(crate) fn congestion_adjust(yard_cell: Cell, frame: i64, current: Mode) {
     for &unit in &stuck[..stuck_len] {
         let is_harvester = get(unit, Prop::Type).unwrap_or(0) == ty(HARVESTER).0;
         if is_harvester {
-            let _ = me().order(&Order::move_to(&[unit], yard_cell));
+            let _ = send_order(me(), &Order::move_to(&[unit], yard_cell));
             yielded += 1;
         } else {
             let dx = [8i32, -8, 8, -8][(scattered % 4) as usize];
@@ -2058,7 +2054,7 @@ pub(crate) fn congestion_adjust(yard_cell: Cell, frame: i64, current: Mode) {
                 (i32::from(yard_cell.x()) + dx).clamp(1, 250) as u16,
                 (i32::from(yard_cell.y()) + dy).clamp(1, 250) as u16,
             );
-            let _ = me().order(&Order::move_to(&[unit], dest));
+            let _ = send_order(me(), &Order::move_to(&[unit], dest));
             scattered += 1;
         }
     }
@@ -2126,7 +2122,7 @@ pub(crate) fn naval_sortie(frame: i64) {
                     }
                 }
                 if hlen > 0 && hlen < len {
-                    let _ = me().order(&Order::move_to(&hurt[..hlen], ycell));
+                    let _ = send_order(me(), &Order::move_to(&hurt[..hlen], ycell));
                     st(&S5_NAVAL_RETREAT, ld(&S5_NAVAL_RETREAT) + hlen as i64);
                 }
             }
@@ -2146,8 +2142,7 @@ pub(crate) fn naval_sortie(frame: i64) {
     } else {
         return;
     };
-    if me()
-        .order(&Order::attack_move(&ships[..len], target))
+    if send_order(me(), &Order::attack_move(&ships[..len], target))
         .is_ok()
     {
         st(&NAVAL_SORTIE_FRAME, frame);
@@ -2304,7 +2299,7 @@ pub(crate) fn queue_engineer(money: i64, army: i64, priority: bool) {
         st(&OPEN_ENG_EARLY, ld(&OPEN_ENG_EARLY) + 1);
     }
     st(&ENGINEER_QUEUED_FRAME, i64::from(frame()));
-    if house.order(&Order::queue_production(ty(ENGINEER))).is_ok() {
+    if send_order(house, &Order::queue_production(ty(ENGINEER))).is_ok() {
         st(&ENG_QUEUED, ld(&ENG_QUEUED) + 1);
         if count_standing(YARD) == 0 {
             st(&ZOMBIE_ENG_QUEUED, ld(&ZOMBIE_ENG_QUEUED) + 1);
@@ -2358,9 +2353,9 @@ pub(crate) fn train() {
             let mut army_units = [Techno(NO_HANDLE); 96];
             let army_len = collect_army(&mut army_units);
             if army_len > 0 {
-                let _ = house.order(&Order::guard(&army_units[..army_len], war));
+                let _ = send_order(house, &Order::guard(&army_units[..army_len], war));
             }
-            let _ = house.order(&Order::new(Command::ToggleRepair, 0, 0, &[war]));
+            let _ = send_order(house, &Order::new(Command::ToggleRepair, 0, 0, &[war]));
             st(&MCV_GUARDS, ld(&MCV_GUARDS) + 1);
             Line::new()
                 .text("ironmarshal: mcv guard war factory units ")
@@ -2425,7 +2420,7 @@ pub(crate) fn train() {
     // barracks never idles while money lasts.
     if count_standing(BARRACKS) > 0 {
         if get(house, Prop::Factory_Infantry_Ready).unwrap_or(0) != 0 {
-            let _ = house.order(&Order::take_product(KIND_INFANTRY));
+            let _ = send_order(house, &Order::take_product(KIND_INFANTRY));
         }
         // Bot-hardening infantry discipline: basic + AA/AT share
         // one cap (cap + 2). The old split let inf 11-14 + inf2
@@ -2477,13 +2472,12 @@ pub(crate) fn train() {
                     Techno(raw[3]),
                 ];
                 if tlen == 0 {
-                    if house.order(&Order::queue_production(thief_ty)).is_ok() {
+                    if send_order(house, &Order::queue_production(thief_ty)).is_ok() {
                         st(&S6_THIEF_Q, ld(&S6_THIEF_Q) + 1);
                         st(&S6_THIEF_FRAME, i64::from(frame()));
                         Line::new().text("ironmarshal: thief queued").log();
                     }
-                } else if me()
-                    .order(&Order::move_to(&thieves[..tlen], Cell(ld(&INTEL_CELL))))
+                } else if send_order(me(), &Order::move_to(&thieves[..tlen], Cell(ld(&INTEL_CELL))))
                     .is_ok()
                 {
                     st(&S6_THIEF_DISP, ld(&S6_THIEF_DISP) + 1);
@@ -2513,7 +2507,7 @@ pub(crate) fn train() {
             } else {
                 INFANTRY
             };
-            if house.order(&Order::queue_production(ty(slot))).is_err() {
+            if send_order(house, &Order::queue_production(ty(slot))).is_err() {
                 break;
             }
             queued += 1;
@@ -2535,8 +2529,7 @@ pub(crate) fn train() {
             && money >= 300
         {
             st(&OPEN_SCOUT_QUEUED, 1);
-            if house
-                .order(&Order::queue_production(ty(SCOUT_UNIT)))
+            if send_order(house, &Order::queue_production(ty(SCOUT_UNIT)))
                 .is_ok()
             {
                 Line::new()
@@ -2559,7 +2552,7 @@ pub(crate) fn train() {
             && frame - ld(&HERO_QUEUED_FRAME) >= 2700
         {
             st(&HERO_QUEUED_FRAME, frame);
-            if house.order(&Order::queue_production(ty(HERO))).is_ok() {
+            if send_order(house, &Order::queue_production(ty(HERO))).is_ok() {
                 Line::new().text("ironmarshal: hero queued").log();
             }
         }
@@ -2572,7 +2565,7 @@ pub(crate) fn train() {
             if ld(&VEH_READY_SINCE) < 0 {
                 st(&VEH_READY_SINCE, i64::from(frame()));
             }
-            let _ = house.order(&Order::take_product(KIND_VEHICLE));
+            let _ = send_order(house, &Order::take_product(KIND_VEHICLE));
         } else {
             st(&VEH_READY_SINCE, -1);
         }
@@ -2768,8 +2761,7 @@ pub(crate) fn train() {
                     for _ in 0..10 {
                         for cancel_slot in [HARVESTER, VEHICLE, ANTI_AIR, VEHICLE2, SUPPORT] {
                             if !ty(cancel_slot).is_none()
-                                && house
-                                    .order(&Order::cancel_production(ty(cancel_slot)))
+                                && send_order(house, &Order::cancel_production(ty(cancel_slot)))
                                     .is_ok()
                             {
                                 st(&MCV_QUEUE_CANCELS, ld(&MCV_QUEUE_CANCELS) + 1);
@@ -2787,8 +2779,7 @@ pub(crate) fn train() {
                     for _ in 0..10 {
                         for cancel_slot in [INFANTRY, INFANTRY2, ENGINEER, HERO] {
                             if !ty(cancel_slot).is_none()
-                                && house
-                                    .order(&Order::cancel_production(ty(cancel_slot)))
+                                && send_order(house, &Order::cancel_production(ty(cancel_slot)))
                                     .is_ok()
                             {
                                 st(&MCV_QUEUE_CANCELS, ld(&MCV_QUEUE_CANCELS) + 1);
@@ -2807,7 +2798,7 @@ pub(crate) fn train() {
                             }
                         }
                     }
-                    if sell_len > 0 && house.order(&Order::sell(&sell_list[..sell_len])).is_ok() {
+                    if sell_len > 0 && send_order(house, &Order::sell(&sell_list[..sell_len])).is_ok() {
                         st(&MCV_FUND_SELLS, ld(&MCV_FUND_SELLS) + sell_len as i64);
                         Line::new()
                             .text("ironmarshal: mcv fund sold ")
@@ -2894,7 +2885,7 @@ pub(crate) fn train() {
             } else {
                 break;
             };
-            if house.order(&Order::queue_production(ty(slot))).is_err() {
+            if send_order(house, &Order::queue_production(ty(slot))).is_err() {
                 break;
             }
             vqueued += 1;
@@ -2967,7 +2958,7 @@ pub(crate) fn train() {
     // build time is absorbable, three at once was not.
     let fast_air = SIDES[ld(&SIDE).max(0) as usize].fast_air;
     if get(house, Prop::Factory_Aircraft_Ready).unwrap_or(0) != 0 {
-        let _ = house.order(&Order::take_product(KIND_AIRCRAFT));
+        let _ = send_order(house, &Order::take_product(KIND_AIRCRAFT));
     }
     if AIR_ON && tier().playbook && !ty(AIRCRAFT).is_none() && count_standing(RADAR) > 0 {
         st(&AIR_EVALS, ld(&AIR_EVALS) + 1);
@@ -3004,7 +2995,7 @@ pub(crate) fn train() {
             && mode() != Mode::Defend
         {
             st(&AIR_QUEUE_FRAME, frame);
-            if house.order(&Order::queue_production(ty(AIRCRAFT))).is_ok() {
+            if send_order(house, &Order::queue_production(ty(AIRCRAFT))).is_ok() {
                 st(&AIR_QUEUED, ld(&AIR_QUEUED) + 1);
                 if ld(&AIR_PIPELINE) == 0 {
                     st(&AIR_PIPELINE_SINCE, frame);
@@ -3030,7 +3021,7 @@ pub(crate) fn train() {
         && ld(&WATER_NEAR) >= 8
     {
         if get(house, Prop::Factory_Naval_Ready).unwrap_or(0) != 0 {
-            let _ = house.order(&Order::take_product(4));
+            let _ = send_order(house, &Order::take_product(4));
         }
         // One queue per visit: Factory_Naval_Queued does not
         // reflect same-visit orders, so the old 3-loop overshot
@@ -3050,7 +3041,7 @@ pub(crate) fn train() {
                 && count_standing(NAVAL2) < 2
                 && money >= 2500;
             let slot = if capital { NAVAL2 } else { NAVAL };
-            if house.order(&Order::queue_production(ty(slot))).is_err() {
+            if send_order(house, &Order::queue_production(ty(slot))).is_err() {
                 break;
             }
             st(&NAVAL_QUEUED, ld(&NAVAL_QUEUED) + 1);

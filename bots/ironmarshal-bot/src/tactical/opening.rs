@@ -132,8 +132,7 @@ pub(crate) fn opening(yard_cell: Cell, frame: i64, current: Mode) {
             st(&SCOUT_ORDER_FRAME, frame);
             for slot in OPEN_SCOUT.iter() {
                 if ld(slot) != 0
-                    && me()
-                        .order(&Order::move_to(&[Techno(ld(slot))], target))
+                    && send_order(me(), &Order::move_to(&[Techno(ld(slot))], target))
                         .is_ok()
                 {
                     st(&OPEN_SCOUT_ORDERS, ld(&OPEN_SCOUT_ORDERS) + 1);
@@ -169,8 +168,7 @@ pub(crate) fn opening(yard_cell: Cell, frame: i64, current: Mode) {
                 if get(unit, Prop::Cell)
                     .map(Cell)
                     .is_ok_and(|c| distance2(c, Cell(ld(&OPEN_SCOUT_CELL))) > 36)
-                    && me()
-                        .order(&Order::move_to(&[unit], Cell(ld(&OPEN_SCOUT_CELL))))
+                    && send_order(me(), &Order::move_to(&[unit], Cell(ld(&OPEN_SCOUT_CELL))))
                         .is_ok()
                 {
                     st(&SCOUT_ORDER_FRAME, frame);
@@ -188,7 +186,7 @@ pub(crate) fn opening(yard_cell: Cell, frame: i64, current: Mode) {
                 st(&OPEN_SCOUT_LEG, 2);
                 st(&OPEN_SCOUT_CELL, yard_cell.0);
                 st(&OPEN_SCOUT_SINCE, frame);
-                let _ = me().order(&Order::move_to(&[unit], yard_cell));
+                let _ = send_order(me(), &Order::move_to(&[unit], yard_cell));
             }
         }
     }
@@ -300,8 +298,7 @@ pub(crate) fn opening(yard_cell: Cell, frame: i64, current: Mode) {
             }
             if !best_unit.is_none()
                 && best_d <= 18 * 18
-                && me()
-                    .order(&Order::move_to(&[best_unit], Cell(crate_cell)))
+                && send_order(me(), &Order::move_to(&[best_unit], Cell(crate_cell)))
                     .is_ok()
             {
                 st(&OPEN_CRATE_FRAME, frame);
@@ -457,8 +454,7 @@ pub(crate) fn opening(yard_cell: Cell, frame: i64, current: Mode) {
                 <= if NEUTRAL_EXT_ON { 50 * 50 } else { 42 * 42 }
             && frame - ld(&OPEN_CAPTURE_FRAME) >= if NEUTRAL_EXT_ON { 3000 } else { 4500 }
             && current != Mode::Defend
-            && me()
-                .order(&Order::capture_building(&[engineer], tech))
+            && send_order(me(), &Order::capture_building(&[engineer], tech))
                 .is_ok()
         {
             eng_reserve(engineer.0, 2);
@@ -498,8 +494,7 @@ pub(crate) fn opening(yard_cell: Cell, frame: i64, current: Mode) {
                 }
             }
             if n == 3
-                && me()
-                    .order(&Order::new(Command::Enter, gar.0, 0, &squad))
+                && send_order(me(), &Order::new(Command::Enter, gar.0, 0, &squad))
                     .is_ok()
             {
                 st(&OPEN_GARRISON_FRAME, frame);
@@ -540,8 +535,7 @@ pub(crate) fn opening(yard_cell: Cell, frame: i64, current: Mode) {
                         .is_ok_and(|c| distance2(c, yard_cell) <= 45 * 45);
                     if is_yard
                         && near
-                        && me()
-                            .order(&Order::capture_building(&[engineer], building))
+                        && send_order(me(), &Order::capture_building(&[engineer], building))
                             .is_ok()
                     {
                         eng_reserve(engineer.0, 3);
