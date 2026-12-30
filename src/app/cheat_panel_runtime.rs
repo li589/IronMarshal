@@ -15,11 +15,14 @@ use winit::event::MouseButton;
 use winit::keyboard::Key;
 
 use crate::app::cheat_panel::{
-    AiComputerEntry, CheatPanelAction, CheatPanelSnapshot, CheatPanelState, CheatPanelTheme,
-    CheatTab, CheatToggle, PanelRect, SpawnHouseEntry, SuperweaponStatusEntry, ai_difficulty_label,
-    spawn_label,
+    DIAG_OVERLAYS, AiComputerEntry, CheatPanelAction, CheatPanelSnapshot, CheatPanelState,
+    CheatPanelTheme, CheatTab, CheatToggle, PanelRect, SpawnHouseEntry, SuperweaponStatusEntry,
+    ai_difficulty_label, spawn_label,
 };
 use crate::app::cheat_rpc::CheatRpcOwner;
+#[cfg(feature = "dev-overlays")]
+use crate::app::diagnostics::state::DebugOverlay;
+use crate::app::diagnostics::state::DebugOverlays;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::app::cheat_rpc::{protocol, query};
 use crate::app::input::chat::SpawnOrder;
@@ -74,6 +77,8 @@ struct CheatApplyContext<'a> {
     strings: &'a Strings,
     panel: &'a mut CheatPanelState,
     cheat_rpc: &'a mut CheatRpcOwner,
+    #[cfg_attr(not(feature = "dev-overlays"), allow(dead_code))]
+    overlays: &'a mut DebugOverlays,
 }
 
 /// Whether the floating Cheat Panel is allowed in this match right now.
@@ -143,6 +148,7 @@ fn sync_sim_and_drain(
     sidebar_gadgets: &mut SidebarGadgetState,
     sandbox_full_visibility: &mut bool,
     watching_whole_map: bool,
+    overlays: &mut DebugOverlays,
     panel: &mut CheatPanelState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -232,6 +238,7 @@ fn sync_sim_and_drain(
             strings,
             panel,
             cheat_rpc,
+            overlays,
         };
         for action in queued {
             apply_action(&mut ctx, action);
@@ -248,6 +255,7 @@ fn sync_sim_and_drain(
             sidebar_gadgets,
             sandbox_full_visibility,
             watching_whole_map,
+            overlays,
             panel,
             strings,
             settings,
@@ -299,6 +307,7 @@ pub fn service(
     sidebar_gadgets: &mut SidebarGadgetState,
     sandbox_full_visibility: &mut bool,
     watching_whole_map: bool,
+    overlays: &mut DebugOverlays,
     panel: &mut CheatPanelState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -315,6 +324,7 @@ pub fn service(
         sidebar_gadgets,
         sandbox_full_visibility,
         watching_whole_map,
+        overlays,
         panel,
         strings,
         settings,
@@ -445,6 +455,27 @@ pub fn service(
     } else {
         Vec::new()
     };
+    let diag_houses = sim_runtime
+        .home_runtime()
+        .map(|rt| {
+            let sim = &rt.simulation;
+            let markers =
+                sim.ext_modules()
+                    .ironmarshal_diag_markers(sim.session().binary_frame());
+            let mut houses: Vec<usize> =
+                markers.iter().map(|(house, _, _, _)| *house).collect();
+            houses.sort_unstable();
+            houses.dedup();
+            houses
+        })
+        .unwrap_or_default();
+    let ironmarshal_state_on = sim_runtime
+        .home_runtime()
+        .map(|rt| {
+            rt.simulation.congestion_state().is_some()
+                || rt.simulation.bridge_lock_state().is_some()
+        })
+        .unwrap_or(false);
     panel.sync_snapshot(CheatPanelSnapshot {
         theme,
         flags,
@@ -455,6 +486,10 @@ pub fn service(
         houses: houses.spawn_houses,
         superweapons,
         ai_computers: houses.ai_computers,
+        overlays: DIAG_OVERLAYS.map(|overlay| overlays.shows(overlay)),
+        diag_seat: overlays.diag_house(),
+        diag_houses,
+        ironmarshal_state_on,
         viewport,
         frame_bounds,
         window_size,
@@ -1395,6 +1430,19 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             }
             ctx.panel.set_status(tr("VERA:CheatResetDone"));
         }
+        CheatPanelAction::ToggleOverlay(overlay) => {
+            #[cfg(feature = "dev-overlays")]
+            crate::app::input::dispatch::toggle_debug_overlay(ctx.overlays, overlay);
+            #[cfg(not(feature = "dev-overlays"))]
+            let _ = overlay;
+        }
+        CheatPanelAction::CycleDiagSeat => {
+            #[cfg(feature = "dev-overlays")]
+            crate::app::input::dispatch::cycle_ironmarshal_diag_seat(
+                ctx.overlays,
+                ctx.sim_runtime,
+            );
+        }
         CheatPanelAction::ToggleRpc => {
             if ctx.cheat_rpc.is_running() {
                 ctx.cheat_rpc.stop();
@@ -1427,6 +1475,7 @@ fn service_cheat_rpc(
     sidebar_gadgets: &mut SidebarGadgetState,
     sandbox_full_visibility: &mut bool,
     watching_whole_map: bool,
+    overlays: &mut DebugOverlays,
     panel: &mut CheatPanelState,
     strings: &Strings,
     settings: &RetailOptionsProfile,
@@ -1456,6 +1505,7 @@ fn service_cheat_rpc(
         strings,
         panel,
         cheat_rpc,
+        overlays,
     };
     for call in calls {
         if call.is_cancelled() {
@@ -1939,6 +1989,7 @@ mod tests {
             &mut SidebarGadgetState::default(),
             &mut visible,
             false,
+            &mut DebugOverlays::default(),
             &mut panel,
             &Strings::new(None),
             &profile,
@@ -1976,6 +2027,7 @@ mod tests {
                 &mut gadgets,
                 &mut vis,
                 false,
+                &mut DebugOverlays::default(),
                 &mut panel,
                 &strings,
                 &profile,
@@ -2000,6 +2052,7 @@ mod tests {
             &mut gadgets,
             &mut vis,
             false,
+            &mut DebugOverlays::default(),
             &mut panel,
             &strings,
             &profile,
@@ -2018,6 +2071,7 @@ mod tests {
                 &mut gadgets,
                 &mut vis,
                 false,
+                &mut DebugOverlays::default(),
                 &mut panel,
                 &strings,
                 &profile,
@@ -2042,6 +2096,7 @@ mod tests {
             &mut gadgets,
             &mut vis,
             false,
+            &mut DebugOverlays::default(),
             &mut panel,
             &strings,
             &profile,
@@ -2060,6 +2115,7 @@ mod tests {
                 &mut gadgets,
                 &mut vis,
                 false,
+                &mut DebugOverlays::default(),
                 &mut panel,
                 &strings,
                 &profile,
@@ -2092,6 +2148,7 @@ mod tests {
             &mut gadgets,
             &mut vis,
             false,
+            &mut DebugOverlays::default(),
             &mut panel,
             &strings,
             &profile,
@@ -2221,6 +2278,7 @@ mod tests {
             &mut gadgets,
             &mut vis,
             false,
+            &mut DebugOverlays::default(),
             &mut panel,
             &strings,
             &profile,
@@ -2249,6 +2307,7 @@ mod tests {
             &mut gadgets,
             &mut vis,
             false,
+            &mut DebugOverlays::default(),
             &mut panel,
             &strings,
             &profile,
@@ -2278,6 +2337,7 @@ mod tests {
             &mut gadgets,
             &mut vis,
             false,
+            &mut DebugOverlays::default(),
             &mut panel,
             &strings,
             &profile,
@@ -2361,6 +2421,7 @@ RechargeTime=1
             &mut gadgets,
             &mut vis,
             false,
+            &mut DebugOverlays::default(),
             &mut panel,
             &strings,
             &profile,
@@ -2394,6 +2455,7 @@ RechargeTime=1
             &mut gadgets,
             &mut vis,
             false,
+            &mut DebugOverlays::default(),
             &mut panel,
             &strings,
             &profile,
@@ -2425,6 +2487,7 @@ RechargeTime=1
             &mut gadgets,
             &mut vis,
             false,
+            &mut DebugOverlays::default(),
             &mut panel,
             &strings,
             &profile,
@@ -2464,6 +2527,7 @@ RechargeTime=1
             &mut gadgets,
             &mut vis,
             false,
+            &mut DebugOverlays::default(),
             &mut panel,
             &strings,
             &profile,
@@ -2498,6 +2562,7 @@ RechargeTime=1
             &mut gadgets,
             &mut vis,
             false,
+            &mut DebugOverlays::default(),
             &mut panel,
             &strings,
             &profile,
@@ -2526,6 +2591,7 @@ RechargeTime=1
             &mut gadgets,
             &mut vis,
             false,
+            &mut DebugOverlays::default(),
             &mut panel,
             &strings,
             &profile,
@@ -2552,6 +2618,7 @@ RechargeTime=1
             &mut gadgets,
             &mut vis,
             false,
+            &mut DebugOverlays::default(),
             &mut panel,
             &strings,
             &profile,
@@ -2669,6 +2736,7 @@ SuperWeapon=ChronoSphereSpecial
             &mut gadgets,
             &mut vis,
             false,
+            &mut DebugOverlays::default(),
             &mut panel,
             &strings,
             &profile,
@@ -2696,6 +2764,7 @@ SuperWeapon=ChronoSphereSpecial
             &mut gadgets,
             &mut vis,
             false,
+            &mut DebugOverlays::default(),
             &mut panel,
             &strings,
             &profile,
@@ -2721,6 +2790,7 @@ SuperWeapon=ChronoSphereSpecial
             &mut gadgets,
             &mut vis,
             false,
+            &mut DebugOverlays::default(),
             &mut panel,
             &strings,
             &profile,
@@ -2795,6 +2865,7 @@ SuperWeapon=ChronoSphereSpecial
             &mut gadgets,
             &mut vis,
             false,
+            &mut DebugOverlays::default(),
             &mut panel,
             &strings,
             &profile,
@@ -2818,6 +2889,7 @@ SuperWeapon=ChronoSphereSpecial
             &mut gadgets,
             &mut vis,
             false,
+            &mut DebugOverlays::default(),
             &mut panel,
             &strings,
             &profile,
@@ -2851,6 +2923,7 @@ SuperWeapon=ChronoSphereSpecial
             &mut gadgets,
             &mut vis,
             false,
+            &mut DebugOverlays::default(),
             &mut panel,
             &strings,
             &profile,
@@ -2921,6 +2994,7 @@ Color=00FFFF
             &mut gadgets,
             &mut vis,
             false,
+            &mut DebugOverlays::default(),
             &mut panel,
             &strings,
             &profile,
@@ -2949,6 +3023,7 @@ Color=00FFFF
             strings: &strings,
             panel: &mut panel,
             cheat_rpc: &mut cheat_rpc,
+            overlays: &mut DebugOverlays::default(),
         };
         let capabilities = execute_rpc_call(&mut ctx, protocol::RpcMethod::Capabilities, &json!({}))
             .expect("capabilities");
@@ -2989,6 +3064,7 @@ Color=00FFFF
             ctx.sidebar_gadgets,
             ctx.sandbox_full_visibility,
             false,
+            &mut DebugOverlays::default(),
             ctx.panel,
             ctx.strings,
             &profile,

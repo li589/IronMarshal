@@ -509,7 +509,7 @@ fn client_statics_are_pinned_per_file_and_kind_with_a_reason() {
 const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("app/diagnostics/core_load.rs", "OnceLock", 1, PROCESS_INPUT),
     ("app/diagnostics/core_load.rs", "other", 1, FFI_STATIC),
-    ("app/diagnostics/debug_overlays.rs", "Once", 1, LOG_ONCE),
+    ("app/diagnostics/debug_overlays.rs", "Once", 3, LOG_ONCE),
     ("app/diagnostics/map_view.rs", "OnceLock", 1, PROCESS_INPUT),
     ("app/diagnostics/tactical_capture/manifest.rs", "Atomic*", 1, SERIAL),
     ("app/handler.rs", "Mutex", 1, LOG_ONCE),

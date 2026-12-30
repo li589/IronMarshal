@@ -17,9 +17,9 @@ use crate::render::retained_hud::{Rest, RetainedHud};
 use crate::render::text_engine::Fit;
 
 use super::{
-    AI_DIFFICULTY_ORDER, CheatPanelData, CheatPanelState, CheatPanelTheme, CheatTab, CheatToggle,
-    HitTarget, PanelButton, PanelLayout, PanelRect, SPAWN_VISIBLE_ROWS, SUPER_VISIBLE_ROWS,
-    TextFieldId, ai_difficulty_label,
+    AI_DIFFICULTY_ORDER, DIAG_OVERLAYS, CheatPanelData, CheatPanelState, CheatPanelTheme,
+    CheatTab, CheatToggle, HitTarget, PanelButton, PanelLayout, PanelRect, SPAWN_VISIBLE_ROWS,
+    SUPER_VISIBLE_ROWS, TextFieldId, ai_difficulty_label, diag_overlay_label,
 };
 
 pub const SOLID_POOL_KEY: &str = "cheat_panel_solid";
@@ -656,6 +656,7 @@ fn build_view(
         CheatTab::Superweapons => draw_superweapons_tab(view, state, layout, font, &pal),
         CheatTab::Spawn => draw_spawn_tab(view, state, layout, font, &pal),
         CheatTab::Ai => draw_ai_tab(view, state, layout, font, &pal),
+        CheatTab::Diagnostics => draw_diag_tab(view, state, layout, font, &pal),
     }
 
     // Active map-spawn banner (visible across all tabs while armed).
@@ -1593,6 +1594,130 @@ fn draw_ai_tab(
             );
         }
     }
+}
+
+fn draw_diag_tab(
+    view: &mut CheatPanelView,
+    state: &CheatPanelData,
+    layout: &PanelLayout,
+    font: &BitFont,
+    pal: &ConsolePalette,
+) {
+    view.group_box(
+        font,
+        layout.diag_group,
+        layout.diag_group_header,
+        &tr("VERA:CheatDiagOverlays"),
+        pal,
+    );
+    for (overlay, rect) in &layout.diag_toggles {
+        let checked = DIAG_OVERLAYS
+            .iter()
+            .position(|&o| o == *overlay)
+            .and_then(|i| state.snapshot.overlays.get(i))
+            .copied()
+            .unwrap_or(false);
+        let target = HitTarget::Button(PanelButton::DiagOverlay(*overlay));
+        let hovered = state.hovered == Some(target);
+        let pressed = state.pressed == Some(target);
+        let bg = if pressed {
+            pal.btn_pressed
+        } else if checked {
+            if hovered { PRIMARY_HOVER } else { LED_ON_BG }
+        } else if hovered {
+            pal.btn_hover
+        } else {
+            pal.btn_bg
+        };
+        let hi = if hovered {
+            RA2_YELLOW
+        } else if checked {
+            PRIMARY_HI
+        } else {
+            pal.btn_hi
+        };
+        let lo = if checked { PRIMARY_LO } else { pal.btn_lo };
+        view.bevel_plate(*rect, bg, Some(pal.btn_sheen), hi, lo, pressed);
+
+        let led_w = 5.0 * view.scale;
+        let led = PanelRect::new(
+            rect.x + 4.0 * view.scale,
+            rect.y + 4.0 * view.scale,
+            led_w,
+            (rect.h - 8.0 * view.scale).max(4.0),
+        );
+        view.fill(led, if checked { LED_ON } else { LED_OFF });
+        view.outline(led, BLACK_SEAM, 1.0);
+
+        let pill_w = 34.0 * view.scale;
+        let pill_h = (rect.h - 10.0 * view.scale).max(14.0 * view.scale);
+        let pill = PanelRect::new(
+            rect.right() - pill_w - 6.0 * view.scale,
+            rect.y + (rect.h - pill_h) * 0.5,
+            pill_w,
+            pill_h,
+        );
+        view.fill(pill, if checked { PRIMARY_BG } else { LED_OFF_BG });
+        view.outline(pill, if checked { LED_ON } else { pal.bevel_lo }, 1.0);
+        view.text_at(
+            font,
+            pill,
+            &tr(if checked { "VERA:CheatOn" } else { "VERA:CheatOff" }),
+            if checked { LED_ON } else { TEXT_MUTED },
+            true,
+        );
+
+        let shift = if pressed { view.scale } else { 0.0 };
+        let label_rect = PanelRect::new(
+            led.right() + 7.0 * view.scale + shift,
+            rect.y + shift,
+            (pill.x - led.right() - 11.0 * view.scale).max(1.0),
+            rect.h,
+        );
+        view.text_at(
+            font,
+            label_rect,
+            &diag_overlay_label(*overlay),
+            if checked { RA2_YELLOW } else { TEXT_BRIGHT },
+            false,
+        );
+    }
+
+    // Seat row: which bot house the IronMarshal markers and the
+    // faction congestion view follow. Cycles the publishing seats.
+    view.text_at(
+        font,
+        layout.diag_seat_label,
+        &tr("VERA:CheatDiagSeat"),
+        TEXT_BRIGHT,
+        false,
+    );
+    let seat = if state.snapshot.diag_houses.is_empty() {
+        tr("VERA:CheatDiagSeatNone")
+    } else {
+        match state.snapshot.diag_seat {
+            Some(house) => format!("h{house}"),
+            None => tr("VERA:CheatDiagSeatAuto"),
+        }
+    };
+    draw_button(
+        view,
+        font,
+        layout.diag_seat_btn,
+        &seat,
+        HitTarget::Button(PanelButton::DiagSeat),
+        state,
+        pal,
+        ButtonTone::Normal,
+    );
+
+    view.text_at(
+        font,
+        layout.diag_hint_text,
+        &tr("VERA:CheatDiagHint"),
+        TEXT_MUTED,
+        false,
+    );
 }
 
 fn draw_owner_pill(

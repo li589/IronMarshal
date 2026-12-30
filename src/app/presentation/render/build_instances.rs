@@ -108,6 +108,9 @@ pub(super) struct DebugInstances {
     pub foot_nodes: Vec<SpriteInstance>,
     pub foot_text: Vec<SpriteInstance>,
     pub heightmap: Vec<SpriteInstance>,
+    /// IronMarshal congestion heat: one tinted diamond per stamped
+    /// cell of the live density snapshot.
+    pub congestion: Vec<SpriteInstance>,
 }
 
 /// In-game UI overlays: health bars, placement preview, cursor.
@@ -1421,6 +1424,19 @@ pub(super) fn build_debug_instances(
         foot_path.nodes.extend(diag.nodes);
         foot_path.text.extend(diag.text);
     }
+    // IronMarshal bottleneck status shares the foot-path channels too
+    // (outlines, labels); default off.
+    if overlays.shows(DebugOverlay::Bottleneck) {
+        let bottleneck = debug_overlays::build_bottleneck_overlay_instances(
+            match_state,
+            bit_font,
+            sw,
+            sh,
+        );
+        foot_path.stroke.extend(bottleneck.stroke);
+        foot_path.nodes.extend(bottleneck.nodes);
+        foot_path.text.extend(bottleneck.text);
+    }
     DebugInstances {
         pathgrid: if overlays.shows(DebugOverlay::TerrainCosts) {
             debug_overlays::build_terrain_cost_overlay_instances(overlays, match_state, sw, sh)
@@ -1442,6 +1458,11 @@ pub(super) fn build_debug_instances(
         foot_text: foot_path.text,
         heightmap: if overlays.shows(DebugOverlay::Heightmap) {
             debug_overlays::build_heightmap_overlay_instances(match_state, sw, sh)
+        } else {
+            Vec::new()
+        },
+        congestion: if overlays.shows(DebugOverlay::Congestion) {
+            debug_overlays::build_congestion_overlay_instances(overlays, match_state, sw, sh)
         } else {
             Vec::new()
         },

@@ -48,7 +48,12 @@ IronMarshal 是 [VERA20K](https://github.com/YuriPlanet/vera20k) 的一个开源
 - [x] **M1 bench 骨架**（2026-12-25 完成）：`sim-bench --scenario crossing`
   对穿场景 + 零售地图桥簇打印，到达/死亡/卡死/重寻路请求/展开步/final hash
   自动采集，固定种子 A/B 对照（数据见 `BENCH.md`）。
-- [ ] **M2 诊断叠层**：trainer 加拥堵热力与瓶颈状态显示（离线 only）。未做。
+- [x] **M2 诊断叠层**（2026-12-30 完成）：作弊面板新增「诊断」标签页
+  （第 6 页）开关全部 7 个只读叠层 + Bot 席位选择；新增拥堵热力
+  （Ctrl+Shift+G：A* 实时密度快照，绿→红，阵营视图含洋红敌情接触）与
+  桥方向锁状态（Ctrl+Shift+D：方向/放行/争夺暂停、出口走廊、两端等待
+  数）；点击单位看路线沿用既有 O 叠层（蓝线 + 步序编号 + 粉红下一步 +
+  黄终点），并入诊断页提示。只读访问器，默认关，不改模拟/存档/哈希。
 - [x] **M3 拥堵代价 v1**（2026-12-25 完成）：opt-in `--congestion alpha`
   区域拥堵场。alpha=0.5 窄桥到达 20→60，但平地对穿单调变差
   （84→62），不能默认开启（见下「定版组合」与「已否方案」）。
@@ -572,3 +577,17 @@ Release packaging should cover all of them:
   4v4 still not won; gap is economy throughput, not one gate.
 
 - Rush economy (2026-12-29): lean defense + harvester caps retained; Yuri slave cap / thief / disc unverified or harmful in team seats; 4v4 Brutal still open, rendering last.
+
+- M2 diagnostic overlay (2026-12-30, feature/m2-diagnostic-overlay):
+  cheat panel gains a Diagnostics tab (6th tab) with toggle cards for
+  all seven dev overlays and a bot-seat cycle button (U's work);
+  new congestion heat overlay (G: live A* density snapshot green->red,
+  faction view adds magenta enemy-contact stamps) and bridge lock
+  status overlay (D: locked direction blue/orange, draining red,
+  contested/suspended purple, cyan exit corridor, W+/- waiter counts);
+  per-unit route display is the existing O foot-path overlay (numbered
+  polyline, magenta next step, yellow arrival), surfaced on the tab
+  with a hint. Read-only sim accessors (CongestionField diagnostics,
+  BridgeLockState::segment_views, Simulation::congestion_state pub);
+  overlays default off, no sim/save/hash change. 14 language files
+  carry the new panel strings.

@@ -29,6 +29,16 @@ pub enum DebugOverlay {
     /// off, read-only: rendering reads host bookkeeping the bot
     /// publishes, never simulation state it can change.
     IronMarshalDiag,
+    /// IronMarshal congestion-pricing heat (G): the live per-cell
+    /// density snapshot A* prices routes against, red hot through
+    /// green. Opt-in, default off, read-only; nothing when the
+    /// congestion mode is off (upstream behaviour).
+    Congestion,
+    /// IronMarshal bottleneck status (D): bridge direction locks —
+    /// each locked segment's direction, drain, contention and the
+    /// waiting counts at its ends. Opt-in, default off, read-only;
+    /// nothing when the bridge lock is off.
+    Bottleneck,
 }
 
 /// Which debug overlays draw, and the SpeedType the terrain-cost wash reads.
@@ -39,6 +49,8 @@ pub struct DebugOverlays {
     heightmap: bool,
     foot_path: bool,
     ironmarshal_diag: bool,
+    congestion: bool,
+    bottleneck: bool,
     /// Selected IronMarshal bot house index for the diagnostic
     /// overlay; `None` picks the first publishing seat.
     diag_house: Option<usize>,
@@ -60,7 +72,16 @@ impl DebugOverlays {
             DebugOverlay::Heightmap => self.heightmap,
             DebugOverlay::FootPath => self.foot_path,
             DebugOverlay::IronMarshalDiag => self.ironmarshal_diag,
+            DebugOverlay::Congestion => self.congestion,
+            DebugOverlay::Bottleneck => self.bottleneck,
         }
+    }
+
+    /// Whether the congestion or the bottleneck overlay is on: both
+    /// read the same IronMarshal pathfinding state, so the panel's
+    /// admission rows and the renderer's shared pass share this gate.
+    pub fn shows_ironmarshal_state(&self) -> bool {
+        self.congestion || self.bottleneck
     }
 
     /// Selected diagnostic bot house, if the user cycled to one.
@@ -105,6 +126,8 @@ impl DebugOverlays {
             DebugOverlay::Heightmap => &mut self.heightmap,
             DebugOverlay::FootPath => &mut self.foot_path,
             DebugOverlay::IronMarshalDiag => &mut self.ironmarshal_diag,
+            DebugOverlay::Congestion => &mut self.congestion,
+            DebugOverlay::Bottleneck => &mut self.bottleneck,
         };
         *switch = !*switch;
         let shown = *switch;

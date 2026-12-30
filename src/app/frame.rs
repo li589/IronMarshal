@@ -845,6 +845,7 @@ impl App {
                 sidebar_gadgets,
                 sandbox_full_visibility,
                 watching_whole_map,
+                &mut state.diag.overlays,
                 panel,
                 &state.strings,
                 &state.settings,

@@ -678,7 +678,10 @@ impl Simulation {
         self.congestion.as_ref().and_then(|state| state.field())
     }
 
-    pub(crate) fn congestion_state(&self) -> Option<&crate::sim::pathfinding::CongestionState> {
+    /// The IronMarshal congestion-pricing state (opt-in, default
+    /// off): the live per-tick density snapshots, read-only for the
+    /// renderer's diagnostic overlay. `None` is upstream behaviour.
+    pub fn congestion_state(&self) -> Option<&crate::sim::pathfinding::CongestionState> {
         self.congestion.as_ref()
     }
 

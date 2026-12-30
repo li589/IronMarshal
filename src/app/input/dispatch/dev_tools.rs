@@ -126,6 +126,16 @@ pub fn toggle_debug_overlay(overlays: &mut DebugOverlays, overlay: DebugOverlay)
             "IronMarshal diagnostic overlay",
             "ON (selected bot seat decision markers; U cycles seat)",
         ),
+        DebugOverlay::Congestion => (
+            "IronMarshal congestion overlay",
+            "ON (density heat green..red, magenta = enemy contact; shows the \
+             selected seat's faction view)",
+        ),
+        DebugOverlay::Bottleneck => (
+            "IronMarshal bottleneck overlay",
+            "ON (blue/orange = locked direction, red = draining, purple = \
+             contested or suspended; W = waiters)",
+        ),
     };
     log::info!("{name}: {}", if shown { on } else { "OFF" });
 }

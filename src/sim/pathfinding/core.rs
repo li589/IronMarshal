@@ -903,6 +903,49 @@ impl CongestionField {
         f32::from(self.alpha_quarters) * f32::from(density.min(16)) / 16.0
     }
 
+    // -- Read-only diagnostics view (the renderer's congestion overlay) --
+
+    /// The field width in cells.
+    pub fn width(&self) -> u16 {
+        self.width
+    }
+
+    /// The field height in cells.
+    pub fn height(&self) -> u16 {
+        self.height
+    }
+
+    /// The stamped density at `cell`: the 5x5 kernel's saturating
+    /// sum, the raw number the pricing reads capped at 16. 0 outside
+    /// the field.
+    pub fn density_at(&self, cell: (u16, u16)) -> u8 {
+        if cell.0 >= self.width || cell.1 >= self.height {
+            return 0;
+        }
+        self.density[usize::from(cell.1) * usize::from(self.width) + usize::from(cell.0)]
+    }
+
+    /// The stamped enemy-contact flag at `cell` (the faction view's
+    /// radius-6 stamp). Always 0 on the global snapshot: contact only
+    /// exists on a house's own view.
+    pub fn contact_at(&self, cell: (u16, u16)) -> u8 {
+        if !self.faction || cell.0 >= self.width || cell.1 >= self.height {
+            return 0;
+        }
+        self.contact[usize::from(cell.1) * usize::from(self.width) + usize::from(cell.0)]
+    }
+
+    /// The pricing alpha in quarters: one full density cell costs
+    /// this many quarter steps extra.
+    pub fn alpha_quarters(&self) -> u8 {
+        self.alpha_quarters
+    }
+
+    /// The number of mobile units stamped into this snapshot.
+    pub fn unit_count(&self) -> u32 {
+        self.unit_count
+    }
+
     /// Stamp one unit travelling in `heading` (an eight-way step) at
     /// `cell` into the flow field, with the density kernel's weights.
     /// (A forward-projected cone was tried and made flat120 worse:
@@ -1527,6 +1570,34 @@ impl CongestionState {
             house_fields: Vec::new(),
         }
     }
+}
+
+/// One bridge segment's read-only view for the diagnostic overlay:
+/// the state the bottleneck overlay draws, never sim state to write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BridgeSegmentView {
+    /// Segment bounds: (x0, y0, x1, y1), inclusive.
+    pub bounds: (u16, u16, u16, u16),
+    /// True when the segment's long axis is x.
+    pub axis_x: bool,
+    /// Locked travel direction along the axis: +1, -1, or 0 idle.
+    pub direction: i8,
+    /// The gate is closed to new entrants while the segment drains.
+    pub draining: bool,
+    /// Enemy houses in the segment zone: the lock suspends for all.
+    pub contested: bool,
+    /// Short deck with nearby bypasses: the lock suspends.
+    pub suspended: bool,
+    /// The only traffic is infantry: the lock stays inactive.
+    pub infantry_only: bool,
+    /// Units on the segment, by travel sign (`[+1, -1]`).
+    pub holders: [u32; 2],
+    /// Units waiting on each side, by travel sign (`[+1, -1]`).
+    pub waiters: [u32; 2],
+    /// Graded exit-corridor clear depth in cells.
+    pub clear: i32,
+    /// Waiting rectangle depth in cells.
+    pub setback: i32,
 }
 
 /// IronMarshal M4 bottleneck direction lock (opt-in; see
@@ -2420,6 +2491,28 @@ impl BridgeLockState {
             .max()
             .unwrap_or(0);
         (contested, wait)
+    }
+
+    /// One bridge segment's read-only view for the diagnostic
+    /// overlay: the state the bottleneck overlay draws, with the
+    /// segment's graded depths resolved.
+    pub fn segment_views(&self) -> Vec<BridgeSegmentView> {
+        self.segments
+            .iter()
+            .map(|segment| BridgeSegmentView {
+                bounds: segment.bounds,
+                axis_x: segment.axis_x,
+                direction: segment.direction,
+                draining: segment.draining,
+                contested: segment.contested,
+                suspended: segment.suspended,
+                infantry_only: segment.infantry_only,
+                holders: segment.holders,
+                waiters: segment.waiters,
+                clear: self.clear_for(segment),
+                setback: self.setback_for(segment),
+            })
+            .collect()
     }
 
     pub fn flips(&self) -> u64 {

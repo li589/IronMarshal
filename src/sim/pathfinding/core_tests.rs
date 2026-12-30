@@ -732,3 +732,66 @@ fn owner_order_cancels_convoy_yield() {
     );
     assert!(lock.yielded.is_empty());
 }
+
+#[test]
+fn congestion_field_diagnostics_view_reads_density_and_contact() {
+    let mut field = CongestionField::new(16, 16, 2);
+    field.set_faction(true);
+    field.unit_count = 3;
+    field.stamp((3, 3));
+    field.stamp_contact((5, 5));
+    assert_eq!(field.width(), 16);
+    assert_eq!(field.height(), 16);
+    // The centre of a single stamp carries the kernel's weight 4.
+    assert_eq!(field.density_at((3, 3)), 4);
+    assert_eq!(field.density_at((3, 5)), 1, "ring 2 of the kernel weighs 1");
+    assert_eq!(field.density_at((12, 3)), 0, "a cleared cell stays zero");
+    assert_eq!(field.density_at((16, 3)), 0, "out of field reads zero");
+    assert_eq!(field.contact_at((5, 5)), 1);
+    assert_eq!(
+        field.contact_at((12, 12)),
+        0,
+        "outside the radius-6 stamp"
+    );
+    assert_eq!(field.contact_at((16, 16)), 0, "out of field reads zero");
+    assert_eq!(field.alpha_quarters(), 2);
+    assert_eq!(field.unit_count(), 3);
+    assert!(field.faction_on());
+
+    // The global snapshot never reports contact: the contact
+    // stamps only exist on a faction view.
+    let mut global = CongestionField::new(8, 8, 2);
+    global.stamp_contact((2, 2));
+    assert_eq!(global.contact_at((2, 2)), 0);
+    assert!(!global.faction_on());
+}
+
+#[test]
+fn bridge_lock_segment_views_report_the_state_the_overlay_draws() {
+    let mut lock = BridgeLockState::new(1200);
+    assert!(lock.segment_views().is_empty(), "no grid, no segments");
+    assert_eq!(lock.flips(), 0);
+
+    // Rebuild segments from a path grid with one 3x2 bridge deck
+    // running east-west, and check the view fields render reads.
+    let (width, height) = (12u16, 8u16);
+    let mut grid = super::PathGrid::new(width, height);
+    for y in 3..=4 {
+        for x in 4..=6 {
+            grid.set_cell_for_test(x, y, 0, true, false);
+        }
+    }
+    // The public refresh entry: no units, so the rebuilt segment
+    // reads an idle lock with nobody holding or waiting.
+    lock.refresh(100, &grid, &[], 1, &|a, b| a == b);
+    let views = lock.segment_views();
+    assert_eq!(views.len(), 1, "one connected bridge component");
+    let view = views[0];
+    assert_eq!(view.bounds, (4, 3, 6, 4));
+    assert!(view.axis_x, "the deck is wider than tall");
+    assert_eq!(view.direction, 0, "no traffic, the lock idles");
+    assert!(!view.draining);
+    assert!(!view.contested);
+    assert_eq!(view.holders, [0, 0]);
+    assert_eq!(view.waiters, [0, 0]);
+}

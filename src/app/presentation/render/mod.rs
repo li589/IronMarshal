@@ -2083,6 +2083,7 @@ fn upload_to_gpu(
     pool.upload("debug_foot_nodes", &debug.foot_nodes);
     pool.upload("debug_foot_text", &debug.foot_text);
     pool.upload("debug_heightmap", &debug.heightmap);
+    pool.upload("debug_congestion", &debug.congestion);
 
     // Terrain + overlays
     pool.upload("terrain", &world.terrain.normal);

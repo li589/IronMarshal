@@ -11,6 +11,7 @@ pub mod view;
 use winit::event::MouseButton;
 use winit::keyboard::{Key, NamedKey};
 
+use crate::app::diagnostics::state::DebugOverlay;
 use crate::assets::csf_file::CsfFile;
 use crate::i18n::{tr, tr_fill};
 use crate::rules::locomotor_type::SpeedType;
@@ -27,6 +28,16 @@ pub const SPAWN_VISIBLE_ROWS: usize = 7;
 pub const SUPER_VISIBLE_ROWS: usize = 6;
 /// The panel's fixed logical height fits this many computer rows; the rest are not drawn and the list does not scroll.
 pub const AI_VISIBLE_ROWS: usize = 8;
+/// The dev overlays the Diagnostics tab toggles, in row order.
+pub const DIAG_OVERLAYS: [DebugOverlay; 7] = [
+    DebugOverlay::TerrainCosts,
+    DebugOverlay::FootPath,
+    DebugOverlay::CellGrid,
+    DebugOverlay::Heightmap,
+    DebugOverlay::IronMarshalDiag,
+    DebugOverlay::Congestion,
+    DebugOverlay::Bottleneck,
+];
 /// The three difficulty buttons left to right. Layout, hit testing and drawing all index this array, so they cannot disagree about which button is which.
 pub const AI_DIFFICULTY_ORDER: [HouseDifficulty; 3] = [
     HouseDifficulty::Easy,
@@ -39,6 +50,19 @@ pub fn ai_difficulty_label(difficulty: HouseDifficulty) -> String {
         HouseDifficulty::Easy => "VERA:DifficultyEasy",
         HouseDifficulty::Normal => "VERA:DifficultyNormal",
         HouseDifficulty::Hard => "VERA:DifficultyHard",
+    })
+}
+
+/// The Diagnostics tab's label for one dev overlay.
+pub fn diag_overlay_label(overlay: DebugOverlay) -> String {
+    tr(match overlay {
+        DebugOverlay::TerrainCosts => "VERA:DiagTerrainCosts",
+        DebugOverlay::FootPath => "VERA:DiagFootPath",
+        DebugOverlay::CellGrid => "VERA:DiagCellGrid",
+        DebugOverlay::Heightmap => "VERA:DiagHeightmap",
+        DebugOverlay::IronMarshalDiag => "VERA:DiagBotMarkers",
+        DebugOverlay::Congestion => "VERA:DiagCongestion",
+        DebugOverlay::Bottleneck => "VERA:DiagBottleneck",
     })
 }
 
@@ -110,15 +134,17 @@ pub enum CheatTab {
     Superweapons,
     Spawn,
     Ai,
+    Diagnostics,
 }
 
 impl CheatTab {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::General,
         Self::Combat,
         Self::Superweapons,
         Self::Spawn,
         Self::Ai,
+        Self::Diagnostics,
     ];
 
     pub fn label(self) -> String {
@@ -128,6 +154,7 @@ impl CheatTab {
             Self::Superweapons => "VERA:Superweapons",
             Self::Spawn => "VERA:CheatSpawner",
             Self::Ai => "VERA:CheatAi",
+            Self::Diagnostics => "VERA:CheatDiagnostics",
         })
     }
 }
@@ -301,6 +328,10 @@ pub enum PanelButton {
     CancelSpawn,
     AiDifficulty(usize, HouseDifficulty),
     ResetAll,
+    /// Flip one dev diagnostic overlay from the Diagnostics tab.
+    DiagOverlay(DebugOverlay),
+    /// Cycle the IronMarshal diagnostic seat (the U hotkey's work).
+    DiagSeat,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -374,6 +405,16 @@ pub struct CheatPanelSnapshot {
     pub superweapons: Vec<SuperweaponStatusEntry>,
     /// Living, non-observer computer houses the AI tab can retune.
     pub ai_computers: Vec<AiComputerEntry>,
+    /// The dev overlays' current states, in [`DIAG_OVERLAYS`] order.
+    pub overlays: [bool; 7],
+    /// The IronMarshal diagnostic seat the overlays show (a house
+    /// index), when one was cycled to.
+    pub diag_seat: Option<usize>,
+    /// Bot seats currently publishing diagnostic markers.
+    pub diag_houses: Vec<usize>,
+    /// Whether the IronMarshal pathfinding state exists to draw at
+    /// all: congestion pricing or the bridge lock is on.
+    pub ironmarshal_state_on: bool,
     /// Tactical battlefield area in window pixels (used to anchor the collapsed
     /// `[CHEATS]` chip next to the sidebar and default panel placement).
     pub viewport: PanelRect,
@@ -398,6 +439,10 @@ impl Default for CheatPanelSnapshot {
             houses: Vec::new(),
             superweapons: Vec::new(),
             ai_computers: Vec::new(),
+            overlays: [false; 7],
+            diag_seat: None,
+            diag_houses: Vec::new(),
+            ironmarshal_state_on: false,
             viewport: PanelRect::new(0.0, 0.0, 800.0, 600.0),
             frame_bounds: PanelRect::new(0.0, 0.0, 800.0, 600.0),
             window_size: [800.0, 600.0],
@@ -449,6 +494,11 @@ pub enum CheatPanelAction {
         difficulty: HouseDifficulty,
     },
     ResetAll,
+    /// Flip one dev diagnostic overlay (the Diagnostics tab's cards).
+    ToggleOverlay(DebugOverlay),
+    /// Cycle the IronMarshal diagnostic seat to the next seat
+    /// publishing markers (the U hotkey's work from the panel).
+    CycleDiagSeat,
 }
 
 /// Complete geometry of every interactive control for one frame. Both rendering
@@ -462,7 +512,7 @@ pub struct PanelLayout {
     pub title_bar: PanelRect,
     pub credits_meter: PanelRect,
     pub close_btn: PanelRect,
-    pub tabs: [(CheatTab, PanelRect); 5],
+    pub tabs: [(CheatTab, PanelRect); 6],
     // General tab
     pub money_group: PanelRect,
     pub money_group_header: PanelRect,
@@ -538,6 +588,17 @@ pub struct PanelLayout {
     pub ai_rows: [PanelRect; AI_VISIBLE_ROWS],
     /// Difficulty buttons: `[row][index into AI_DIFFICULTY_ORDER]`.
     pub ai_difficulty_btns: [[PanelRect; 3]; AI_VISIBLE_ROWS],
+    // Diagnostics tab
+    pub diag_group: PanelRect,
+    pub diag_group_header: PanelRect,
+    /// The dev overlays' toggle cards, two per row.
+    pub diag_toggles: [(DebugOverlay, PanelRect); DIAG_OVERLAYS.len()],
+    /// Cycles the IronMarshal diagnostic seat (the U hotkey's work).
+    pub diag_seat_btn: PanelRect,
+    /// Label naming the current seat, beside `diag_seat_btn`.
+    pub diag_seat_label: PanelRect,
+    /// One-line hint: click a unit to see its route with the foot path on.
+    pub diag_hint_text: PanelRect,
     // Shared overlays/footer
     pub spawn_banner: PanelRect,
     pub cancel_spawn_btn: PanelRect,
@@ -1488,7 +1549,7 @@ impl CheatPanelData {
         let tabs_y = title_bar.bottom() + 4.0 * s;
         let tab_h = 26.0 * s;
         let tab_gap = 5.0 * s;
-        let tab_w = (inner_w - 4.0 * tab_gap) / 5.0;
+        let tab_w = (inner_w - 5.0 * tab_gap) / 6.0;
         let tabs = std::array::from_fn(|i| {
             (
                 CheatTab::ALL[i],
@@ -1819,6 +1880,38 @@ impl CheatPanelData {
             })
         });
 
+        // --- Diagnostics Tab ---
+        // Four rows of toggle cards in the General tab's two-column
+        // grid, then a seat row inside the group and the
+        // click-to-see-route hint below it.
+        let diag_group = PanelRect::new(inner_x, body_y, inner_w, 238.0 * s);
+        let diag_group_header =
+            PanelRect::new(g_inner_x, diag_group.y + 5.0 * s, g_inner_w, 16.0 * s);
+        let diag_grid_y = diag_group.y + 27.0 * s;
+        let diag_toggles = std::array::from_fn(|i| {
+            let col = i % 2;
+            let row = i / 2;
+            (
+                DIAG_OVERLAYS[i],
+                PanelRect::new(
+                    g_inner_x + col as f32 * (col_w + col_gap),
+                    diag_grid_y + row as f32 * (card_h + row_gap),
+                    col_w,
+                    card_h,
+                ),
+            )
+        });
+        let diag_seat_row_y = diag_grid_y + 3.0 * (card_h + row_gap) + card_h + row_gap;
+        let diag_seat_label = PanelRect::new(g_inner_x, diag_seat_row_y, 150.0 * s, 22.0 * s);
+        let diag_seat_btn =
+            PanelRect::new(diag_seat_label.right() + gap, diag_seat_row_y, 160.0 * s, 22.0 * s);
+        let diag_hint_text = PanelRect::new(
+            inner_x,
+            diag_group.bottom() + 8.0 * s,
+            inner_w,
+            52.0 * s,
+        );
+
         PanelLayout {
             scale: s,
             collapsed_chip,
@@ -1896,6 +1989,12 @@ impl CheatPanelData {
             ai_group_header,
             ai_rows,
             ai_difficulty_btns,
+            diag_group,
+            diag_group_header,
+            diag_toggles,
+            diag_seat_btn,
+            diag_seat_label,
+            diag_hint_text,
             spawn_banner,
             cancel_spawn_btn,
             footer,
@@ -2164,6 +2263,16 @@ impl CheatPanelData {
                             )));
                         }
                     }
+                }
+            }
+            CheatTab::Diagnostics => {
+                for (overlay, rect) in &layout.diag_toggles {
+                    if rect.contains(px, py) {
+                        return Some(HitTarget::Button(PanelButton::DiagOverlay(*overlay)));
+                    }
+                }
+                if layout.diag_seat_btn.contains(px, py) {
+                    return Some(HitTarget::Button(PanelButton::DiagSeat));
                 }
             }
         }
@@ -2782,6 +2891,10 @@ impl CheatPanelData {
                         difficulty,
                     })
                 }
+                PanelButton::DiagOverlay(overlay) => {
+                    Some(CheatPanelAction::ToggleOverlay(overlay))
+                }
+                PanelButton::DiagSeat => Some(CheatPanelAction::CycleDiagSeat),
                 PanelButton::ResetAll => {
                     self.damage_input = "1".to_owned();
                     Some(CheatPanelAction::ResetAll)
@@ -2798,6 +2911,7 @@ fn next_field(tab: CheatTab, current: TextFieldId) -> TextFieldId {
         CheatTab::General => TextFieldId::MoneyAmount,
         CheatTab::Combat => TextFieldId::DamageScale,
         CheatTab::Superweapons => TextFieldId::SuperSearch,
+        CheatTab::Diagnostics | CheatTab::Ai => TextFieldId::MoneyAmount,
         CheatTab::Spawn => match current {
             TextFieldId::SpawnSearch => TextFieldId::SpawnCount,
             _ => TextFieldId::SpawnSearch,
@@ -3340,6 +3454,51 @@ RechargeTime=1
         // action for a row that does not exist.
         let empty = state.layout().ai_difficulty_btns[2][0];
         assert!(state.data.hit_test(empty.x + 4.0, empty.y + 4.0).is_none());
+    }
+
+    #[test]
+    fn diagnostics_tab_toggles_overlay_and_cycles_seat() {
+        let mut state = open_state();
+
+        // Diagnostics is the last tab, index 5.
+        let diag_tab = state.layout().tabs[5].1;
+        state.pointer_button(diag_tab.x + 4.0, diag_tab.y + 4.0, MouseButton::Left, true);
+        state.pointer_button(diag_tab.x + 4.0, diag_tab.y + 4.0, MouseButton::Left, false);
+        assert_eq!(state.active_tab(), CheatTab::Diagnostics);
+
+        // The congestion heat card is DIAG_OVERLAYS index 5; clicking it
+        // emits the overlay toggle the runtime applies to DebugOverlays.
+        let congestion = state.layout().diag_toggles[5].1;
+        state.pointer_button(congestion.x + 4.0, congestion.y + 4.0, MouseButton::Left, true);
+        let (consumed, action) = state.pointer_button(
+            congestion.x + 4.0,
+            congestion.y + 4.0,
+            MouseButton::Left,
+            false,
+        );
+        assert!(consumed);
+        assert_eq!(
+            action,
+            Some(CheatPanelAction::ToggleOverlay(DebugOverlay::Congestion))
+        );
+
+        // The seat button emits the cycle action.
+        let seat = state.layout().diag_seat_btn;
+        state.pointer_button(seat.x + 4.0, seat.y + 4.0, MouseButton::Left, true);
+        let (consumed, action) = state.pointer_button(seat.x + 4.0, seat.y + 4.0, MouseButton::Left, false);
+        assert!(consumed);
+        assert_eq!(action, Some(CheatPanelAction::CycleDiagSeat));
+
+        // Render the tab once to cover the drawing branch.
+        let font = crate::render::bit_font::tests::make_vector_test_font();
+        assert!(view::rebuild_for_test(&mut state, &font));
+
+        // With no bot publishing, the seat reads the none label; the
+        // cards still hit-test because they are plain toggles.
+        assert_eq!(
+            state.data.hit_test(seat.x + 4.0, seat.y + 4.0),
+            Some(HitTarget::Button(PanelButton::DiagSeat))
+        );
     }
 
     #[test]

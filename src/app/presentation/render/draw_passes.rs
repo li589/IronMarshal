@@ -950,7 +950,7 @@ pub(super) fn dispatch_draw_passes<S>(
     // --- Step 8: Debug overlays ---
     // Drawn above entities, below fog and UI, in a pass that opens only while
     // one of them is on.
-    const DEBUG_OVERLAYS: [&str; 7] = [
+    const DEBUG_OVERLAYS: [&str; 8] = [
         "debug_pathgrid",
         "debug_cell_grid",
         "debug_path",
@@ -958,6 +958,7 @@ pub(super) fn dispatch_draw_passes<S>(
         "debug_foot_nodes",
         "debug_foot_text",
         "debug_heightmap",
+        "debug_congestion",
     ];
     if DEBUG_OVERLAYS.iter().any(|&key| pool.get(key).is_some()) {
         let mut pass = begin_main_load_pass(encoder, view, &world_depth);
@@ -1030,6 +1031,15 @@ pub(super) fn dispatch_draw_passes<S>(
             pool,
             debug_diamond_tex,
             "debug_heightmap",
+        );
+        // IronMarshal congestion heat: tinted diamonds like the cost
+        // wash, from the live density snapshot instead of terrain.
+        draw_pooled_no_depth(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            debug_diamond_tex,
+            "debug_congestion",
         );
     }
 

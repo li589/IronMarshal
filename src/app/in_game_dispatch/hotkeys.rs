@@ -1928,6 +1928,18 @@ fn handle_dev_hotkey_pressed(
                 DebugOverlay::IronMarshalDiag,
             );
         }
+        KeyCode::KeyG => {
+            crate::app::input::dispatch::toggle_debug_overlay(
+                &mut diag.overlays,
+                DebugOverlay::Congestion,
+            );
+        }
+        KeyCode::KeyD => {
+            crate::app::input::dispatch::toggle_debug_overlay(
+                &mut diag.overlays,
+                DebugOverlay::Bottleneck,
+            );
+        }
         KeyCode::KeyU => {
             crate::app::input::dispatch::cycle_ironmarshal_diag_seat(
                 &mut diag.overlays,

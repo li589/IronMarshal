@@ -467,6 +467,16 @@ fn cell_center(sx: f32, sy: f32) -> [f32; 2] {
     [sx + TILE_WIDTH / 2.0, sy + TILE_HEIGHT / 2.0]
 }
 
+/// Screen centre of a map cell, projected at its own terrain height.
+fn cell_point(match_state: &PresentationMatch<'_>, cell: (u16, u16)) -> [f32; 2] {
+    let z: u8 = match_state
+        .resolved_terrain()
+        .and_then(|terrain| terrain.cell(cell.0, cell.1))
+        .map_or(0, |c| c.level);
+    let (sx, sy) = crate::map::terrain::iso_to_screen(cell.0, cell.1, z);
+    cell_center(sx, sy)
+}
+
 /// The halo/digit submission order, as the drawing loop uses it.
 ///
 /// Instances of one texture do not blend against each other — later quads
@@ -908,6 +918,286 @@ pub(crate) fn build_ironmarshal_diag_instances(
     }
 }
 
+// -- IronMarshal congestion heat overlay (Ctrl+Shift+G) --
+
+/// Density heat ramp, read the way A* reads it: the kernel's
+/// saturating sum capped at 16, the bucket edges of the pricing
+/// scale. Green = light, red = the priced-out top of the scale.
+fn congestion_heat_tint(density: u8) -> Option<[f32; 3]> {
+    if density == 0 {
+        return None;
+    }
+    let bucket = (density.min(16) - 1) / 4;
+    let (red, green) = match bucket {
+        0 => (0.05, OVERLAY_ALPHA),
+        1 => (OVERLAY_ALPHA * 0.8, OVERLAY_ALPHA * 0.8),
+        2 => (OVERLAY_ALPHA, OVERLAY_ALPHA * 0.45),
+        _ => (OVERLAY_ALPHA, 0.08),
+    };
+    Some([red, green, 0.0])
+}
+
+/// Build the congestion heat overlay: one diamond per stamped cell,
+/// tinted by the density snapshot A* prices routes against. With a
+/// bot seat selected the seat's own faction view draws (its density
+/// and its red enemy-contact stamps); otherwise the global snapshot.
+/// Nothing when the congestion mode is off — that is upstream
+/// behaviour, and the overlay must not imply the pricing is active.
+pub(crate) fn build_congestion_overlay_instances(
+    overlays: &DebugOverlays,
+    match_state: PresentationMatch<'_>,
+    sw: f32,
+    sh: f32,
+) -> Vec<SpriteInstance> {
+    let Some(sim) = match_state
+        .sim_runtime
+        .home_runtime()
+        .map(|rt| &rt.simulation)
+    else {
+        return Vec::new();
+    };
+    let Some(state) = sim.congestion_state() else {
+        static LOGGED: std::sync::Once = std::sync::Once::new();
+        LOGGED.call_once(|| {
+            log::info!("Congestion overlay: congestion pricing is off; nothing to draw");
+        });
+        return Vec::new();
+    };
+    let field = match overlays.diag_house() {
+        Some(house) => state.field_for(house as u32).or_else(|| state.field()),
+        None => state.field(),
+    };
+    let Some(field) = field else {
+        return Vec::new();
+    };
+    let cam_x: f32 = match_state.input.camera_x();
+    let cam_y: f32 = match_state.input.camera_y();
+    let mut instances: Vec<SpriteInstance> = Vec::with_capacity(2048);
+    let (width, height) = (field.width(), field.height());
+    for ry in 0..height {
+        for rx in 0..width {
+            let contact = field.contact_at((rx, ry));
+            let density = field.density_at((rx, ry));
+            let tint = if contact != 0 {
+                // Faction view: enemy contact, stamped radius 6.
+                [0.55, 0.1, 0.55]
+            } else {
+                match congestion_heat_tint(density) {
+                    Some(tint) => tint,
+                    None => continue,
+                }
+            };
+            let z: u8 = match_state
+                .resolved_terrain()
+                .and_then(|terrain| terrain.cell(rx, ry))
+                .map_or(0, |cell| cell.level);
+            let (sx, sy) = crate::map::terrain::iso_to_screen(rx, ry, z);
+            if !in_view(sx, sy, TILE_WIDTH, TILE_HEIGHT, cam_x, cam_y, sw, sh, 60.0) {
+                continue;
+            }
+            instances.push(SpriteInstance {
+                position: [sx, sy],
+                size: [TILE_WIDTH, TILE_HEIGHT],
+                uv_origin: [0.0, 0.0],
+                uv_size: [1.0, 1.0],
+                depth: DEBUG_OVERLAY_DEPTH,
+                tint,
+                alpha: 1.0,
+                ..Default::default()
+            });
+        }
+    }
+    instances
+}
+
+// -- IronMarshal bottleneck status overlay (Ctrl+Shift+D) --
+
+/// Segment deck tint by locked direction: blue = the +axis travel
+/// sign holds the bridge, orange = the -axis sign does.
+const BOTTLENECK_PLUS_TINT: [f32; 3] = [0.35, 0.55, 0.98];
+const BOTTLENECK_MINUS_TINT: [f32; 3] = [0.95, 0.45, 0.10];
+/// Idle or inactive segment: dim grey.
+const BOTTLENECK_IDLE_TINT: [f32; 3] = [0.3, 0.3, 0.3];
+/// Draining: the gate is closed and the deck flushes before a flip.
+const BOTTLENECK_DRAIN_TINT: [f32; 3] = [0.98, 0.25, 0.20];
+/// Contested (enemy in the zone) or suspended (short deck with
+/// bypasses): the lock is not driving traffic right now.
+const BOTTLENECK_SUSPENDED_TINT: [f32; 3] = [0.75, 0.35, 0.95];
+/// Exit-corridor outline, the space the crossing column drains into.
+const BOTTLENECK_EXIT_TINT: [f32; 3] = [0.0, 0.9, 0.9];
+
+/// Build the bottleneck status overlay: for each bridge direction
+/// lock, tint its deck cells by the locked direction, outline the
+/// exit corridor the crossing column drains into, and label the
+/// segment with its direction, waiters and state.
+///
+/// Read-only: `BridgeLockState::segment_views` is a snapshot the
+/// renderer never writes, and with the lock off nothing draws.
+pub(crate) fn build_bottleneck_overlay_instances(
+    match_state: PresentationMatch<'_>,
+    bit_font: &crate::render::bit_font::BitFont,
+    sw: f32,
+    sh: f32,
+) -> FootPathInstances {
+    let mut stroke: Vec<SpriteInstance> = Vec::with_capacity(256);
+    let mut nodes: Vec<SpriteInstance> = Vec::with_capacity(64);
+    let mut text: Vec<SpriteInstance> = Vec::with_capacity(64);
+    let view = FootPathView {
+        cam_x: match_state.input.camera_x(),
+        cam_y: match_state.input.camera_y(),
+        sw,
+        sh,
+    };
+    let Some(sim) = match_state
+        .sim_runtime
+        .home_runtime()
+        .map(|rt| &rt.simulation)
+    else {
+        return FootPathInstances {
+            stroke,
+            nodes,
+            text,
+        };
+    };
+    let Some(lock) = sim.bridge_lock_state() else {
+        static LOGGED: std::sync::Once = std::sync::Once::new();
+        LOGGED.call_once(|| {
+            log::info!("Bottleneck overlay: bridge direction lock is off; nothing to draw");
+        });
+        return FootPathInstances {
+            stroke,
+            nodes,
+            text,
+        };
+    };
+    let point = |cell: (u16, u16)| cell_point(&match_state, cell);
+    let segment_centre = |bounds: (u16, u16, u16, u16)| {
+        point(((bounds.0 + bounds.2) / 2, (bounds.1 + bounds.3) / 2))
+    };
+    for segment in lock.segment_views() {
+        if segment.contested || segment.suspended || segment.infantry_only {
+            // The lock is not driving traffic on this segment right
+            // now; mark it suspended instead of drawing a direction.
+            draw_segment_rect(
+                segment.bounds,
+                BOTTLENECK_SUSPENDED_TINT,
+                point,
+                &view,
+                &mut stroke,
+            );
+            push_bottleneck_label(
+                "SUSP",
+                segment_centre(segment.bounds),
+                BOTTLENECK_SUSPENDED_TINT,
+                bit_font,
+                &mut text,
+            );
+            continue;
+        }
+        // Deck cells, tinted by the locked travel direction.
+        let deck_tint = if segment.draining {
+            BOTTLENECK_DRAIN_TINT
+        } else {
+            match segment.direction {
+                1 => BOTTLENECK_PLUS_TINT,
+                -1 => BOTTLENECK_MINUS_TINT,
+                _ => BOTTLENECK_IDLE_TINT,
+            }
+        };
+        draw_segment_rect(segment.bounds, deck_tint, point, &view, &mut stroke);
+        // The exit corridor the crossing column drains into.
+        if segment.clear > 0 && segment.direction != 0 {
+            let (low, high) = if segment.axis_x {
+                (i64::from(segment.bounds.0), i64::from(segment.bounds.2))
+            } else {
+                (i64::from(segment.bounds.1), i64::from(segment.bounds.3))
+            };
+            let corridor = match segment.direction {
+                1 => (high, high + i64::from(segment.clear)),
+                _ => (low - i64::from(segment.clear), low),
+            };
+            let bounds = if segment.axis_x {
+                (
+                    corridor.0.clamp(0, 511) as u16,
+                    segment.bounds.1,
+                    corridor.1.clamp(0, 511) as u16,
+                    segment.bounds.3,
+                )
+            } else {
+                (
+                    segment.bounds.0,
+                    corridor.0.clamp(0, 511) as u16,
+                    segment.bounds.2,
+                    corridor.1.clamp(0, 511) as u16,
+                )
+            };
+            if bounds != segment.bounds {
+                draw_segment_rect(bounds, BOTTLENECK_EXIT_TINT, point, &view, &mut stroke);
+            }
+        }
+        // Segment label: the direction, the waiters at each end and
+        // a draining marker, so queue growth reads at a glance.
+        let label = if segment.draining {
+            "DRN".to_string()
+        } else {
+            format!(
+                "D{:?} W{}/{}",
+                segment.direction, segment.waiters[0], segment.waiters[1]
+            )
+        };
+        push_bottleneck_label(&label, segment_centre(segment.bounds), deck_tint, bit_font, &mut text);
+    }
+    FootPathInstances {
+        stroke,
+        nodes,
+        text,
+    }
+}
+
+/// Outline one inclusive cell rectangle with four stroked edges,
+/// each corner projected by `point` (the caller's terrain height).
+fn draw_segment_rect(
+    bounds: (u16, u16, u16, u16),
+    tint: [f32; 3],
+    point: impl Fn((u16, u16)) -> [f32; 2],
+    view: &FootPathView,
+    stroke: &mut Vec<SpriteInstance>,
+) {
+    let (x0, y0, x1, y1) = bounds;
+    let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+    for i in 0..4 {
+        let a = point(corners[i]);
+        let b = point(corners[(i + 1) % 4]);
+        push_stroke_along(a, b, tint, view, stroke);
+    }
+}
+
+/// One label with the halo passes, anchored above a segment centre.
+fn push_bottleneck_label(
+    label: &str,
+    point: [f32; 2],
+    tint: [f32; 3],
+    bit_font: &crate::render::bit_font::BitFont,
+    text: &mut Vec<SpriteInstance>,
+) {
+    for (dx, dy, _) in LABEL_PASSES {
+        let colour = if dx == 0.0 && dy == 0.0 {
+            tint
+        } else {
+            PATH_LABEL_HALO_TINT
+        };
+        text.extend(bit_font.build_text(
+            label,
+            point[0] - 10.0 + dx,
+            point[1] - 20.0 + dy,
+            PATH_LABEL_SCALE,
+            FOOT_PATH_DEPTH,
+            colour,
+            NO_CAMERA_OFFSET,
+        ));
+    }
+}
+
 #[cfg(all(test, any(tests_app_presentation_chrome, tests_app_presentation)))]
 mod tests {
     use super::*;
@@ -1048,6 +1338,37 @@ mod tests {
             ((9, 9), 1, [10.0, 10.0]),
         ]);
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn congestion_heat_tint_maps_the_pricing_scale_the_way_edge_extra_reads_it() {
+        // Nothing stamped draws nothing: zero density is not a colour.
+        assert_eq!(congestion_heat_tint(0), None);
+        // The pricing caps the kernel sum at 16, so 16 and 255 share
+        // the hottest bucket and the buckets climb red-ward evenly.
+        assert_eq!(congestion_heat_tint(1), congestion_heat_tint(4));
+        assert_eq!(congestion_heat_tint(16), congestion_heat_tint(255));
+        let light = congestion_heat_tint(1).unwrap();
+        let mid = congestion_heat_tint(9).unwrap();
+        let hot = congestion_heat_tint(16).unwrap();
+        assert!(light[1] > hot[1], "green channel falls toward the hot end");
+        assert!(hot[0] > light[0], "red channel rises toward the hot end");
+        assert!(mid[0] >= hot[0] * 0.7, "the top two buckets both read red-hot");
+    }
+
+    #[test]
+    fn segment_rect_outline_is_culled_far_offscreen() {
+        // The bottleneck rect follows the stroke rasteriser, so a rect
+        // whose box misses the viewport adds no instances.
+        let view = FootPathView {
+            cam_x: 0.0,
+            cam_y: 0.0,
+            sw: 640.0,
+            sh: 480.0,
+        };
+        let mut out = Vec::new();
+        draw_segment_rect((5000, 5000, 5200, 5100), BOTTLENECK_PLUS_TINT, |_| [0.0, 0.0], &view, &mut out);
+        assert!(out.is_empty(), "a far-away segment draws nothing");
     }
 
     #[cfg(feature = "dev-overlays")]
