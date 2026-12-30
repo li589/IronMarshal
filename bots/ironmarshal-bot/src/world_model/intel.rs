@@ -6,6 +6,7 @@ use crate::*;
 /// (fair play: `Visible` only).
 pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
     let mut find = visible_enemies(me());
+    crate::world_model::military::prune(i64::from(frame()));
     let mut page = [NO_HANDLE; 32];
     let mut after = 0;
     let (mut air, mut inf, mut veh) = (0i64, 0i64, 0i64);
@@ -61,6 +62,30 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
                 let hp = get(unit, Prop::HealthPercent).unwrap_or(100);
                 let power = decision::unit_power(cost, hp, 100);
                 power_total += power;
+                if let Ok(owner) = get(unit, Prop::Owner) {
+                    let kind = if category == Category::Aircraft as i64 {
+                        Some(crate::world_model::estimator::AIR)
+                    } else if category == Category::Infantry as i64 {
+                        Some(crate::world_model::estimator::INFANTRY)
+                    } else if category == Category::Vehicle as i64 {
+                        Some(crate::world_model::estimator::GROUND)
+                    } else {
+                        None
+                    };
+                    if let Some(kind) = kind {
+                        crate::world_model::military::observe(
+                            crate::world_model::estimator::Contact {
+                                handle: raw,
+                                cell: get(unit, Prop::Cell).unwrap_or(0),
+                                owner,
+                                kind,
+                                power,
+                                seen_frame: i64::from(frame()),
+                            },
+                            i64::from(frame()),
+                        );
+                    }
+                }
                 if let Ok(cell) = get(unit, Prop::Cell).map(Cell) {
                     if ld(&SIDE) == 1 {
                         let d = isqrt(distance2(cell, yard_cell));
