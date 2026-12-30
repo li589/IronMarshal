@@ -91,7 +91,7 @@ pub(crate) fn micro(yard_cell: Cell, frame: i64, _current: Mode) -> bool {
             && !is_retreating(unit, frame)
         {
             mark_retreating(unit, frame);
-            let _ = me().order(&Order::move_to(&[unit], yard_cell));
+            let _ = send_order(me(), &Order::move_to(&[unit], yard_cell));
             broke_off = true;
             continue;
         }
@@ -186,8 +186,7 @@ pub(crate) fn micro(yard_cell: Cell, frame: i64, _current: Mode) -> bool {
                 }
             }
             if shooters_len >= 3 {
-                if me()
-                    .order(&Order::attack(&shooters[..shooters_len], target))
+                if send_order(me(), &Order::attack(&shooters[..shooters_len], target))
                     .is_ok()
                 {
                     st(&FOCUS, target.0);
@@ -249,8 +248,7 @@ pub(crate) fn superweapon(yard_cell: Cell, frame: i64) {
     if frame - ld(&SW_CHRONO_SINCE) < 2700 && offensive.0 != 0 {
         let warp = TypeRef(ld(&SW_TYPES[side][2]));
         if !warp.is_none()
-            && me()
-                .order(&Order::launch_super_weapon(warp, offensive))
+            && send_order(me(), &Order::launch_super_weapon(warp, offensive))
                 .is_ok()
         {
             st(&SW_CHRONO_SINCE, -100000);
@@ -293,8 +291,7 @@ pub(crate) fn superweapon(yard_cell: Cell, frame: i64) {
             }
             offensive
         };
-        if me()
-            .order(&Order::launch_super_weapon(ty_ref, target))
+        if send_order(me(), &Order::launch_super_weapon(ty_ref, target))
             .is_ok()
         {
             st(&SW_LAST_FRAME, frame);
@@ -453,7 +450,7 @@ pub(crate) fn ambush(yard_cell: Cell, frame: i64, current: Mode) {
                 } else {
                     cell
                 };
-                let _ = me().order(&Order::attack_move(&squad[..n], target));
+                let _ = send_order(me(), &Order::attack_move(&squad[..n], target));
             }
             st(&AMBUSH_START, 0);
             st(&AMBUSH_UNTIL, frame + decision::AMBUSH_COOLDOWN);
@@ -484,7 +481,7 @@ pub(crate) fn ambush(yard_cell: Cell, frame: i64, current: Mode) {
                 }
             }
             if n > 0 {
-                let _ = me().order(&Order::move_to(&squad[..n], yard_cell));
+                let _ = send_order(me(), &Order::move_to(&squad[..n], yard_cell));
             }
             st(&AMBUSH_START, 0);
             st(&AMBUSH_UNTIL, frame + decision::AMBUSH_COOLDOWN);
@@ -545,7 +542,7 @@ pub(crate) fn ambush(yard_cell: Cell, frame: i64, current: Mode) {
     let ax = (i64::from(yard_cell.x()) * 1 + i64::from(peak.x()) * 2) / 3;
     let ay = (i64::from(yard_cell.y()) * 1 + i64::from(peak.y()) * 2) / 3;
     let cell = Cell::at((ax + 4).clamp(1, 250) as u16, (ay - 4).clamp(1, 250) as u16);
-    if me().order(&Order::move_to(&squad[..n], cell)).is_ok() {
+    if send_order(me(), &Order::move_to(&squad[..n], cell)).is_ok() {
         for (i, h) in AMBUSH.iter().enumerate() {
             st(h, if i < n { squad[i].0 } else { 0 });
         }
@@ -594,9 +591,9 @@ pub(crate) fn dual_exit_check(yard_cell: Cell, frame: i64) {
             // Intact flank converges on the main target (second
             // prong closes); mauled flank retreats home.
             if alive * 2 > ld(&DUAL_START) && ld(&DUAL_MAIN_CELL) != 0 {
-                let _ = me().order(&Order::attack_move(&squad[..n], Cell(ld(&DUAL_MAIN_CELL))));
+                let _ = send_order(me(), &Order::attack_move(&squad[..n], Cell(ld(&DUAL_MAIN_CELL))));
             } else {
-                let _ = me().order(&Order::move_to(&squad[..n], yard_cell));
+                let _ = send_order(me(), &Order::move_to(&squad[..n], yard_cell));
             }
         }
         st(&DUAL_START, 0);
@@ -748,7 +745,7 @@ pub(crate) fn harass(yard_cell: Cell, frame: i64, current: Mode) {
                 }
             }
             if n > 0 {
-                let _ = me().order(&Order::move_to(&squad[..n], yard_cell));
+                let _ = send_order(me(), &Order::move_to(&squad[..n], yard_cell));
             }
             st(&HARASS_START, 0);
             st(&HARASS_UNTIL, frame + decision::HARASS_COOLDOWN);
@@ -848,8 +845,7 @@ pub(crate) fn harass(yard_cell: Cell, frame: i64, current: Mode) {
         st(h, if i < n { picked[i].0 } else { 0 });
     }
     let target = Cell(ld(&INTEL_CELL));
-    if me()
-        .order(&Order::attack_move(&picked[..n], target))
+    if send_order(me(), &Order::attack_move(&picked[..n], target))
         .is_ok()
     {
         st(&HARASS_START, squad_size);
@@ -923,7 +919,7 @@ pub(crate) fn air_strike(yard_cell: Cell, frame: i64, current: Mode) {
         if frame - ld(&AIR_SINCE) >= sortie_limit
             || decision::air_should_return(ammo, hp_loss, target_alive)
         {
-            let _ = me().order(&Order::move_to(&wing[..len], yard_cell));
+            let _ = send_order(me(), &Order::move_to(&wing[..len], yard_cell));
             st(&AIR_SINCE, 0);
             st(&AIR_UNTIL, frame + decision::AIR_COOLDOWN);
             Line::new()
@@ -999,8 +995,7 @@ pub(crate) fn air_strike(yard_cell: Cell, frame: i64, current: Mode) {
     } else {
         Cell(ld(&WAVE_TARGET_CELL))
     };
-    if me()
-        .order(&Order::attack_move(&wing[..len], target))
+    if send_order(me(), &Order::attack_move(&wing[..len], target))
         .is_ok()
     {
         st(&AIR_SINCE, frame);
@@ -1155,7 +1150,7 @@ pub(crate) fn hero(yard_cell: Cell, frame: i64, current: Mode) {
                 st(h, 0);
             }
         }
-        let _ = me().order(&Order::move_to(&squad[..n], yard_cell));
+        let _ = send_order(me(), &Order::move_to(&squad[..n], yard_cell));
         st(&HERO_SINCE, 0);
         st(&HERO_UNTIL, frame + decision::HERO_COOLDOWN);
         st(&HERO_RETREATS, ld(&HERO_RETREATS) + 1);
@@ -1223,7 +1218,7 @@ pub(crate) fn hero(yard_cell: Cell, frame: i64, current: Mode) {
     if (n as i64) < escort_n + 1 {
         return;
     }
-    if me().order(&Order::attack_move(&squad[..n], cell)).is_ok() {
+    if send_order(me(), &Order::attack_move(&squad[..n], cell)).is_ok() {
         for (i, h) in ESCORT.iter().enumerate() {
             st(h, if i + 1 < n { squad[i + 1].0 } else { 0 });
         }
@@ -1354,7 +1349,7 @@ pub(crate) fn kite(yard_cell: Cell, frame: i64, current: Mode) {
             ((i64::from(cell.x()) + i64::from(yard_cell.x())) / 2).clamp(1, 250) as u16,
             ((i64::from(cell.y()) + i64::from(yard_cell.y())) / 2).clamp(1, 250) as u16,
         );
-        if me().order(&Order::attack_move(&[unit], back)).is_ok() {
+        if send_order(me(), &Order::attack_move(&[unit], back)).is_ok() {
             st(&KITE_UNIT, unit.0);
             st(&KITE_SINCE, frame);
             st(&KITE_START_HP, hp);
@@ -1437,7 +1432,7 @@ pub(crate) fn lure(yard_cell: Cell, frame: i64, current: Mode) {
         {
             continue;
         }
-        if me().order(&Order::move_to(&[unit], yard_cell)).is_ok() {
+        if send_order(me(), &Order::move_to(&[unit], yard_cell)).is_ok() {
             mark_retreating(unit, frame);
             st(&LURE_UNIT, unit.0);
             st(&LURE_SINCE, frame);
@@ -1493,8 +1488,7 @@ pub(crate) fn gi_deploy(yard_cell: Cell, frame: i64, current: Mode) {
         st(&S5_GI_DEPLOYED_MAX, deployed);
     }
     if tlen > 0
-        && me()
-            .order(&Order::toggle_infantry_deploy(&toggle[..tlen]))
+        && send_order(me(), &Order::toggle_infantry_deploy(&toggle[..tlen]))
             .is_ok()
     {
         st(&S5_GI_FRAME, frame);
@@ -1534,8 +1528,7 @@ pub(crate) fn support_standoff(yard_cell: Cell, frame: i64) {
         let ady = dy.abs().max(1);
         let nx = (i64::from(cell.x()) + dx * 6 / adx.max(ady)).clamp(0, 511) as u16;
         let ny = (i64::from(cell.y()) + dy * 6 / adx.max(ady)).clamp(0, 511) as u16;
-        if me()
-            .order(&Order::move_to(&[unit], Cell::at(nx, ny)))
+        if send_order(me(), &Order::move_to(&[unit], Cell::at(nx, ny)))
             .is_ok()
         {
             st(&S5_STANDOFF, ld(&S5_STANDOFF) + 1);

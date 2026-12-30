@@ -3,7 +3,8 @@
 > an extensible AI commander, and offline debugging tools.
 > This is **not** an official VERA20K release. It is distributed under GPL-3.0-only
 > with the additional terms in [`LEGAL.md`](LEGAL.md); upstream branding artwork
-> replacement is tracked in [`docs/ironmarshal/ROADMAP.md`](docs/ironmarshal/ROADMAP.md).
+> replacement is tracked in the [historical roadmap](docs/ironmarshal/Achieve/ROADMAP.md).
+> The current Bot design is in [IronMarshal AI 2.x](docs/ironmarshal/AI-2.0-ARCHITECTURE.md).
 > Bring your own copy of the original game — no retail assets are distributed here.
 > Everything below is the upstream VERA20K README, kept for reference.
 

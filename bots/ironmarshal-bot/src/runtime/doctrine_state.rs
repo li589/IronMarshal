@@ -1,0 +1,24 @@
+//! Persisted counters for the active doctrine; one writer per decision lane.
+
+use crate::*;
+
+pub(crate) static KD_BQUEUE_AT: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static KD_LAST_SLOT: AtomicI64 = AtomicI64::new(-1);
+pub(crate) static KD_LAST_SLOT_AT: AtomicI64 = AtomicI64::new(0);
+pub(crate) static KD_SKIP_UNTIL: [AtomicI64; SLOTS] = [const { AtomicI64::new(0) }; SLOTS];
+pub(crate) static KD_BREADY_SINCE: AtomicI64 = AtomicI64::new(-1);
+pub(crate) static KD_DREADY_SINCE: AtomicI64 = AtomicI64::new(-1);
+pub(crate) static KD_VQ_AT: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static KD_INF_Q_AT: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static KD_ENG_Q_AT: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static KD_OIL_SCAN_AT: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static KD_HOME_ORDER_AT: AtomicI64 = AtomicI64::new(0);
+pub(crate) static KD_SW_ARMY_AT: AtomicI64 = AtomicI64::new(0);
+pub(crate) static KD_LAST_ENEMY_BLD: AtomicI64 = AtomicI64::new(0);
+pub(crate) static KD_SCOUT_IDX: AtomicI64 = AtomicI64::new(0);
+pub(crate) static KD_RAIDS: AtomicI64 = AtomicI64::new(0);
+pub(crate) static KD_AQ_AT: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static KD_GROUND_AT: AtomicI64 = AtomicI64::new(0);
+pub(crate) static KD_BAR_AT: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static KD_NAPSIS_AT: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static KD_YARD_POS: AtomicI64 = AtomicI64::new(0);

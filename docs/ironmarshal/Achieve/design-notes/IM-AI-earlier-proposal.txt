@@ -1,0 +1,1434 @@
+### IronMarshal 下一阶段技术路线：从规则型 Bot 到可进化的智能指挥官
+
+你的三个选择确定了下一阶段的技术边界：
+
+* 产品目标： 三者结合——强大的电脑对手、真人级指挥官、能够自主进化的研究型 AI。
+
+* 学习范式： 规则系统 + 离线机器学习优化。
+
+* 开发范围： 只修改 WASM Bot，不大幅修改 VERA20K 游戏引擎。
+
+我认为这是一个很合理的方向。尤其是第三个约束，它实际上能够帮助你建立一个更清晰的系统架构：把 IronMarshal 做成一个独立于游戏引擎的智能决策系统，通过现有 `vera20k-sdk` 获取观测、下达命令。
+
+这里有一个重要的技术判断：
+
+不要把现有 IronMarshal 推倒重写，也不要急于把规则 AI 替换成神经网络。应该保留确定性规则内核，在其上增加认知、规划、评估和离线进化能力。
+
+最终希望实现的不是一个每隔几秒执行一批 if-else 的 Bot，而是一个能够：
+
+* 理解当前战场及其不确定性。
+
+* 推断敌人的经济、科技和作战意图。
+
+* 形成长期战略目标。
+
+* 将战略目标分解为具体战役和战术任务。
+
+* 根据执行结果修正决策。
+
+* 通过离线对战持续优化自身策略。
+
+而且，所有游戏内决策仍然保持确定性、可审计和可复现。
+
+### 一、总体技术路线
+
+我建议把下一代系统命名为：
+
+IronMarshal Adaptive Intelligence（IM-AI）
+
+版本可以采用 IM 2.x 系列，而不是另起一个完全独立的项目。
+
+### IRONMARSHAL
+
+IM-AI · Target Architecture
+
+Deterministic Runtime · Offline Evolution
+
+01 · World Model
+
+战场认知：观测、情报记忆、敌军估计、威胁地图、不确定性
+
+02 · Strategic Intelligence
+
+战略推理：发展、扩张、压制、进攻、防守、战略切换
+
+Economy
+
+经济生产
+
+Operations
+
+战役管理
+
+Defense
+
+基地防御
+
+03 · Tactical Intelligence
+
+编组、局部兵力评估、集火、伏击、包围、撤退、目标选择
+
+04 · Deterministic Execution
+
+WASM SDK Adapter、命令调度、预算管理、审计和反馈
+
+05 · Offline Evolution Lab
+
+自我对战、回放分析、数据集、参数优化、策略评估、版本晋级
+
+只向 WASM Runtime 发布经过验证的参数与策略配置，不在对局中训练。
+
+这里要区分两个系统：
+
+| 系统              | 运行位置     | 职责          |
+| --------------- | -------- | ----------- |
+| IM Runtime      | 游戏内 WASM | 感知、推理、规划、执行 |
+| IM Research Lab | 游戏外离线    | 训练、实验、优化、评估 |
+
+这是整个架构最重要的边界。
+
+### 二、结合当前代码，先确定现有基础和真正的技术缺口
+
+我重新核对了仓库当前默认分支，而不是只依据之前的讨论。
+
+当前代码基准
+
+已核对
+
+### 2b22cb80
+
+main · 2026-12-29 · HEAD
+
+[li589/IronMarshal](https://github.com/li589/IronMarshal/tree/main?utm_source=chatgpt.com)
+
+| 关键资源       | 当前情况            |
+| ---------- | --------------- |
+| 运行环境       | Rust + WASM     |
+| SDK        | 固定 Git revision |
+| 决策核心       | decision.rs     |
+| 共享状态       | state.rs        |
+| 经济系统       | economy.rs      |
+| 战略系统       | strategy.rs     |
+| 战术系统       | tactics.rs      |
+| 危机处理       | crisis.rs       |
+| 开局行为       | opening.rs      |
+| 决策周期       | 15 帧            |
+| 单 Bot 运算预算 | 500,000 ops/帧   |
+| WASM 内存限制  | 32 MiB          |
+
+### 2.1 现有代码应该怎样处理
+
+我建议采用渐进式架构演进。
+
+| 现有模块        | 处理方式   | 新职责            |
+| ----------- | ------ | -------------- |
+| decision.rs | 保留并扩展  | 决策规则、效用函数、参数接口 |
+| state.rs    | 拆分部分职责 | 运行时状态、记忆、调度器   |
+| economy.rs  | 保留     | 经济评估和生产决策      |
+| strategy.rs | 重构为协调层 | 战略评估与任务分配      |
+| tactics.rs  | 保留并扩展  | Squad 和战术行为    |
+| crisis.rs   | 保留     | 危机评估和恢复决策      |
+| opening.rs  | 保留     | 开局策略           |
+| lib.rs      | 尽量瘦身   | SDK 观测与命令适配    |
+
+最重要的不是增加文件，而是建立统一的数据流。
+
+现在很多功能已经存在，但部分决策仍然通过不同模块直接读取属性、计算门槛、下达命令。
+
+未来应该统一成：
+
+```text
+SDK Observation
+      │
+      ▼
+World Model Update
+      │
+      ▼
+Situation Assessment
+      │
+      ▼
+Strategic Decision
+      │
+      ▼
+Operation Scheduler
+      │
+      ▼
+Tactical Decision
+      │
+      ▼
+Action Validation
+      │
+      ▼
+SDK Orders
+      │
+      ▼
+Outcome Feedback
+```
+
+这样才能避免经济、危机、战术等模块相互覆盖命令。
+
+### 2.2 当前最重要的实测问题
+
+我认为有三个问题必须排在新增 AI 算法之前。
+
+问题 A：4v4 对战仍未突破 Brutal。
+
+最新记录的 2026-12-29 测试：
+
+| 场景              | 最后被击败帧数 |
+| --------------- | ------- |
+| Death seed 1    | 56,317  |
+| Death seed 7    | 47,471  |
+| PowdrKeg seed 1 | 28,174  |
+| Roulette seed 1 | 49,596  |
+
+最新审计还发现，IronMarshal 每席花费约 58k–89k，而 Brutal 对手约 136k–185k；IronMarshal 对敌方建筑的有效破坏也非常有限。
+
+这说明现在不是缺少某个高级战术，而是整个经济—生产—作战循环还没有形成足够有效的军事压力。
+
+问题 B：敌情记忆已经有了，但还没有完整的敌方态势模型。
+
+你已经实现了 24 槽、5400 帧过期的 Visible-only 敌情记忆表，并且已经证明它在实际决策中被读取。
+
+但目前它还不能完整回答：
+
+* 敌方到底有多少军事力量？
+
+* 敌方经济是否正在扩张？
+
+* 敌方是否在准备一波进攻？
+
+* 当前未被观察到的部队可能在哪里？
+
+* 过去的情报现在还有多大可信度？
+
+这是 World Model 应该接管的工作。
+
+问题 C：运算预算已经很紧张。
+
+最新记录中，部分 4v4 测试的 `ops_max` 已经达到约 487,632，距离 500,000 的硬上限非常近。
+
+因此，我建议把 450,000 继续作为运行软上限，最好为复杂战场预留至少 50,000 ops 的安全余量。
+
+这意味着新架构必须采用：
+
+* 增量更新，而非每次完整重算。
+
+* 有界数组，而非无界动态分配。
+
+* 分层决策频率。
+
+* 共享观测结果，避免重复扫描。
+
+* 按预算动态降级非关键计算。
+
+这也决定了我不建议现在引入游戏内神经网络推理。
+
+### 三、IM 2.x 核心架构设计
+
+我建议正式建立六个子系统。
+
+### 3.1 World Model：战场世界模型
+
+P0 · 首个核心模块
+
+建议目录：
+
+```text
+src/world_model/
+├── mod.rs
+├── observation.rs
+├── entity_memory.rs
+├── enemy_economy.rs
+├── enemy_military.rs
+├── enemy_technology.rs
+├── threat_map.rs
+├── influence_map.rs
+├── uncertainty.rs
+└── prediction.rs
+```
+
+这里不应该简单地把所有历史单位都记录下来，而应该建立一个有容量限制的战场状态模型。
+
+### A. 实体记忆
+
+每个观察到的重要敌方实体记录：
+
+```rust
+struct EntityMemory {
+    entity_type: i32,
+    owner: i32,
+    last_cell: i64,
+    last_seen_frame: i64,
+    health_estimate: i32,
+    confidence: u8,
+    category: u8,
+    importance: u8,
+}
+```
+
+实际实现时应优先复用现有 SDK 类型与项目类型，不要为了这个结构重复存储已有信息。
+
+建议把敌情分为：
+
+| 类别     | 记忆策略          |
+| ------ | ------------- |
+| 敌方建筑   | 长期记忆，记录位置和功能  |
+| 敌方战斗单位 | 中期记忆，数量随时间衰减  |
+| 敌方矿车   | 记录活动区域与经济活动   |
+| 敌方科技建筑 | 记录科技进度和生产可能性  |
+| 敌方超级武器 | 记录已确认的威胁与冷却推断 |
+
+尤其要区分：
+
+* 已经确认存在。
+
+* 历史上曾经存在。
+
+* 根据情报推断可能存在。
+
+不能把历史记录当成当前事实。
+
+### B. Enemy Military Estimator
+
+这是我认为最值得优先开发的功能之一。
+
+建立敌方兵力估计：
+
+\\hat{A}_{enemy}(t)
+=
+\\sum_i w_i \\cdot c_i \\cdot
+e^{-\\lambda_i(t-t_i)}
+
+其中：
+
+* ：单位战斗价值。
+
+* ：情报可信度。
+
+* ：最后观察时间。
+
+* ：不同类别的信息衰减率。
+
+单位消失不等于被摧毁，所以这只是估计值，不能当作精确兵力统计。
+
+同时区分：
+
+* 敌方总兵力估计。
+
+* 敌方进攻兵力估计。
+
+* 敌方基地防御兵力估计。
+
+* 敌方可能的预备队。
+
+这样进攻判断才能从简单的数量门槛升级为战场局部兵力评估。
+
+### C. Enemy Economy Estimator
+
+通过已发现的矿场、重工、矿车和经济相关建筑推断敌方经济能力。
+
+例如：
+
+E_{enemy} =
+\\alpha R +
+\\beta H +
+\\gamma M +
+\\delta T
+
+这里 分别代表已观察到的矿场、矿车、生产能力和科技发展指标。
+
+注意不能直接读取敌方隐藏资金。
+
+这个模型主要服务于战略判断：敌方是否正在快速发展、是否需要提前压制、是否适合采取持久战。
+
+### D. Uncertainty Model
+
+这是一个容易被忽略但非常重要的模块。
+
+每个推断都应该同时输出：
+
+```text
+estimated_value
+confidence
+last_update
+evidence_count
+```
+
+例如：
+
+敌方态势推断示例
+
+敌方坦克兵力 18–26
+
+估计可信度
+
+中等
+
+敌方经济扩张 较高可能性
+
+敌方准备进攻 尚无充分证据
+
+仅为模型输出示意，并非实际对局数据。
+
+当情报不足时，AI 应该选择风险更低的策略，而不是凭空认定敌方很弱。
+
+### 3.2 Strategic Intelligence：战略智能
+
+P0
+
+建议目录：
+
+```text
+src/strategic/
+├── mod.rs
+├── assessment.rs
+├── utility.rs
+├── planner.rs
+├── mode_selector.rs
+├── objective_selector.rs
+├── risk.rs
+└── recovery.rs
+```
+
+这里建议保留原来的 HFSM，但把战略模式从三个扩展到六个：
+
+| 战略模式    | 主要目标      |
+| ------- | --------- |
+| Develop | 建立经济和科技   |
+| Expand  | 争夺资源和地图控制 |
+| Attack  | 主动打击敌方    |
+| Defend  | 防御基地和关键区域 |
+| Recover | 从重大损失中恢复  |
+| Endgame | 建立终局优势    |
+
+其中 Recover 非常重要。
+
+你目前的试玩记录已经发现：部分遭到早期攻击的席位，失去基地后无法恢复，甚至出现生产建筑还在但经济与建造场无法重新建立的情况。
+
+因此不能仅依赖现有 `crisis.rs` 的 MCV 转移判断。
+
+应该把危机处理升级为独立的恢复效用评估：
+
+U_{\\text{recover}} =
+V_{\\text{surviving assets}}
++
+V_{\\text{rebuild potential}}
+-
+C_{\\text{rebuild}}
+-
+R_{\\text{enemy pressure}}
+
+然后比较：
+
+* 坚守基地。
+
+* 打包 MCV 转移。
+
+* 放弃外围建筑。
+
+* 卖出非必要建筑。
+
+* 依靠剩余生产建筑恢复。
+
+* 寻找盟友基地附近重建。
+
+这比简单地设置某个 MCV 打包阈值更合理。
+
+### 目标选择：Utility Scoring
+
+战略层不再直接规定固定攻击目标，而是对候选目标评分。
+
+U(g) =
+w_1V(g)+
+w_2M(g)+
+w_3I(g)-
+w_4R(g)-
+w_5C(g)
+
+其中：
+
+* ：目标价值。
+
+* ：军事收益。
+
+* ：情报可信度。
+
+* ：攻击风险。
+
+* ：行动成本。
+
+例如敌方矿场、重工、电厂、基地建造场、孤立分基地等目标。
+
+需要注意，目标价值应考虑敌方实际损失、我方行军成本、预计战损和地图控制变化，而不是单纯认为重工比矿场重要。
+
+### 3.3 Operations：战役与任务管理
+
+P1
+
+这是现有代码中相对值得新增的部分。
+
+```text
+src/operations/
+├── mod.rs
+├── theater.rs
+├── task.rs
+├── task_allocator.rs
+├── squad.rs
+├── force_ratio.rs
+├── reinforcement.rs
+└── lifecycle.rs
+```
+
+你现有的 `tactics.rs` 已经有多线作战、骚扰、双路和围魏救赵等功能。
+
+我不建议重新实现这些打法，而是把它们统一成任务系统。
+
+### Squad 数据结构
+
+```rust
+struct SquadState {
+    id: u8,
+    role: u8,
+    target: i64,
+    rally: i64,
+    created_frame: i64,
+    deadline_frame: i64,
+    expected_strength: i32,
+    reserve_percent: u8,
+    status: u8,
+}
+```
+
+角色可以包括：
+
+* Main Assault：主力进攻。
+
+* Defense：基地防御。
+
+* Harassment：骚扰。
+
+* Ambush：伏击。
+
+* Recon：侦察。
+
+* Reserve：预备队。
+
+每个 Squad 应当拥有完整生命周期：
+
+```text
+Created
+   ↓
+Assembling
+   ↓
+Ready
+   ↓
+Executing
+   ↓
+Evaluating
+   ↓
+Completed / Retreated / Cancelled
+```
+
+这样可以避免现有某些打法只要触发一次，就可能因为状态不清晰而重复下令。
+
+### 局部兵力评估
+
+我建议建立统一的 `force_ratio.rs`。
+
+F =
+\\frac{\\sum_i V_i \\cdot H_i \\cdot P_i}
+{\\sum_j V_j^{enemy} \\cdot H_j^{enemy} \\cdot P_j^{enemy}}
+
+这里 是兵种战斗价值， 是健康系数， 是位置、射程及战场可达性系数。
+
+不要仅仅比较坦克数量。
+
+一支拥有大量防空车但缺乏反装甲能力的部队，不应该被简单评估为强大的进攻力量。
+
+建议把战斗能力分为：
+
+* Anti-Armor。
+
+* Anti-Infantry。
+
+* Anti-Air。
+
+* Siege。
+
+* Support。
+
+* Survivability。
+
+这样才能实现更可靠的兵种组合评估。
+
+### 一个非常重要的原则
+
+不要破坏已经验证有效的集群进攻。
+
+你的消融实验已经证明，攻击过程中随意拆分编队、逐个追击残血敌军、频繁重新下令，可能导致整体战斗力下降。
+
+所以新架构应该首先优化 Squad 的目标、时机和退出条件，而不是不断给每个单位增加微操。
+
+### 3.4 Tactical Intelligence：战术智能
+
+P1
+
+建议目录：
+
+```text
+src/tactical/
+├── mod.rs
+├── behavior_tree.rs
+├── target_selection.rs
+├── engagement.rs
+├── retreat.rs
+├── formation.rs
+├── ambush.rs
+└── squad_control.rs
+```
+
+我建议采用：
+
+HFSM + Utility Scoring + 轻量行为树。
+
+三者分别负责：
+
+* HFSM：决定当前应该处于什么战略状态。
+
+* Utility：选择当前最值得执行的行动。
+
+* Behavior Tree：执行有条件、有退出机制的战术任务。
+
+例如：
+
+```text
+Squad: Main Assault
+
+├── Check Intelligence
+│   ├── Fresh intel
+│   └── Stale intel
+│
+├── Evaluate Local Force
+│   ├── Advantage
+│   │   └── Engage
+│   ├── Balanced
+│   │   └── Engage with reserve
+│   └── Disadvantage
+│       ├── Wait for reinforcement
+│       └── Retreat
+│
+└── Evaluate Outcome
+    ├── Target destroyed → Select next objective
+    ├── Excessive losses → Retreat
+    └── Target inaccessible → Replan
+```
+
+这里不需要完整 GOAP，也不需要昂贵的全局搜索。
+
+你原来的 `AI-DESIGN.md` 已经明确倾向只借用 HTN/GOAP 的任务分解思想，这个判断我仍然赞同。
+
+### 3.5 Economy Intelligence：经济智能
+
+P0
+
+这一层不建议大改现有 `economy.rs`，而是在上面增加一个经济评估接口。
+
+```text
+src/economy_ai/
+├── mod.rs
+├── income_model.rs
+├── production_demand.rs
+├── queue_optimizer.rs
+├── harvester_allocator.rs
+├── tech_priority.rs
+└── spending_controller.rs
+```
+
+最重要的是把三个指标分开：
+
+* 当前经济收入。
+
+* 当前军事生产需求。
+
+* 未来一段时间的资金需求。
+
+例如：
+
+D_{\\text{production}} =
+D_{\\text{defense}}+
+D_{\\text{attack}}+
+D_{\\text{counter}}+
+D_{\\text{technology}}
+
+再与当前收入、生产队列和资金储备一起评估。
+
+这样 AI 不会因为资金很多就无限生产某一种坦克，也不会因为重工正在排队就忽略其他关键生产需求。
+
+特别需要考虑：
+
+* 不同阵营的经济结构。
+
+* Yuri Slave Miner 与普通矿车的区别。
+
+* 不同地图的矿石分布。
+
+* 矿车生存率。
+
+* 多建造场的生产吞吐。
+
+* 生产建筑被摧毁后的恢复。
+
+经济优化必须按阵营、地图和对局类型分别验证。你 12 月 29 日的 rush economy 消融已经证明，简单地降低矿车比例可能导致严重的经济崩溃。
+
+### 3.6 Offline Evolution：离线进化实验室
+
+P1 · 长期核心
+
+这个系统完全放在游戏外，不需要修改 WASM SDK。
+
+建议独立建立：
+
+```text
+ai-research/
+├── README.md
+├── configs/
+│   ├── baseline.json
+│   ├── candidate.json
+│   └── parameter_schema.json
+├── optimizer/
+│   ├── random_search.py
+│   ├── evolution.py
+│   ├── cma_es.py
+│   └── evaluation.py
+├── runner/
+│   ├── match_runner.py
+│   ├── batch_runner.py
+│   └── result_collector.py
+├── analytics/
+│   ├── match_metrics.py
+│   ├── strategy_metrics.py
+│   └── failure_analysis.py
+├── datasets/
+└── reports/
+```
+
+这里可以使用 Python 作为研究平台，调用现有 `sim-bench` 和 WASM 编译流程。
+
+Rust 负责游戏内推理，Python 负责游戏外优化。
+
+这并不意味着要把 Python 引入 WASM。
+
+### 四、机器学习应该怎么引入？
+
+这是本次技术路线最关键的部分。
+
+我建议采用三个阶段，而不是一开始就训练神经网络。
+
+### 4.1 第一阶段：参数自动优化
+
+最先实施
+
+这是最容易与你现有系统结合的方式。
+
+当前 `decision.rs` 中有大量人工设定的参数：
+
+```rust
+ATTACK_THRESHOLD
+HOARD_CAP
+WAVE_COOLDOWN
+RESERVE_PERCENT
+THREAT_UNITS
+HARVESTER_CAP
+INFANTRY_CAP
+```
+
+此外还有大量分散在各模块中的效用权重、距离门槛、冷却时间和战术触发阈值。
+
+这些参数不应该永远依赖人工调整。
+
+首先建立统一参数配置：
+
+```json
+{
+  "schema_version": 1,
+  "strategy": {
+    "attack_threshold": 18,
+    "wave_cooldown": 1950,
+    "reserve_percent": 32
+  },
+  "economy": {
+    "hoard_cap": 46,
+    "harvesters_per_refinery": 3,
+    "harvester_cap": 18
+  },
+  "tactical": {
+    "retreat_health": 35,
+    "local_force_ratio": 120
+  }
+}
+```
+
+上面是结构示意，具体数值应以经过验证的当前代码为准，不能把示例当作新默认参数。
+
+然后让 Rust 决策核心读取一个经过编译的参数结构：
+
+```rust
+pub struct AiParameters {
+    pub attack_threshold: i32,
+    pub wave_cooldown: i32,
+    pub reserve_percent: i32,
+
+    pub hoard_cap: i32,
+    pub harvester_cap: i32,
+
+    pub retreat_health: i32,
+    pub local_force_ratio: i32,
+}
+```
+
+离线优化器只负责生成候选配置，不直接修改代码。
+
+### 优化算法选择
+
+我建议按以下顺序实施：
+
+| 算法                     | 用途          | 优先级 |
+| ---------------------- | ----------- | --- |
+| Random Search          | 建立参数搜索基线    | P0  |
+| Latin Hypercube        | 提高初始采样覆盖率   | P0  |
+| Differential Evolution | 优化混合参数      | P1  |
+| CMA-ES                 | 优化连续权重及耦合参数 | P1  |
+| Bayesian Optimization  | 减少昂贵对局评估次数  | P2  |
+
+为什么我推荐 CMA-ES？
+
+因为你的问题属于典型的黑箱优化：
+
+* 没有可用梯度。
+
+* 参数之间存在复杂耦合。
+
+* 胜负结果具有非线性。
+
+* 不同地图、阵营和对手会改变最优参数。
+
+* 对局评估可以并行执行。
+
+CMA-ES 通过候选参数采样、适应度排序和协方差更新寻找更好的参数组合。它适合这类连续参数优化问题。arxiv.org +1
+
+但有一个重要限制：
+
+你的参数大量是整数和离散选项，不能直接把全部参数不加处理地交给 CMA-ES。
+
+例如：
+
+* 进攻冷却时间：连续/整数参数。
+
+* 预备队比例：有界连续参数。
+
+* 是否启用伏击：离散开关。
+
+* 兵种生产模式：类别参数。
+
+* 不同阵营的策略：条件参数。
+
+应该采用混合优化：
+
+```text
+Continuous Parameters
+        │
+        ▼
+      CMA-ES
+        │
+        ▼
+Integer Encoding / Repair
+        │
+        ├──── Discrete Search
+        │
+        ▼
+Candidate Configuration
+        │
+        ▼
+Sim-Bench Evaluation
+```
+
+另外，要把参数约束写进优化器，避免产生不合法配置，例如预备队比例超过 100%、冷却时间为负数等。
+
+### 4.2 第二阶段：策略选择器学习
+
+参数优化只能告诉 AI 某个阈值应该是多少，却不能直接教会它什么时候选择不同战术。
+
+因此第二阶段应该引入一个轻量策略选择器。
+
+例如：
+
+```rust
+struct TacticalContext {
+    own_force: i32,
+    enemy_force: i32,
+    local_force_ratio: i32,
+
+    enemy_defense: i32,
+    intel_confidence: u8,
+
+    distance_to_target: i32,
+    reserve_strength: i32,
+
+    is_under_attack: bool,
+}
+```
+
+输出：
+
+```rust
+enum TacticalAction {
+    Attack,
+    Wait,
+    Reinforce,
+    Harass,
+    Retreat,
+    Defend,
+}
+```
+
+可以先用离线训练的决策树、梯度提升树，或者基于特征的线性效用模型。
+
+我更建议先从线性效用模型和浅层决策树开始：
+
+Q(s,a)=
+\\sum_{i=1}^{n}w_i\\phi_i(s,a)
+
+其中：
+
+* ：当前战场状态。
+
+* ：候选战术。
+
+* ：状态特征。
+
+* ：离线学习得到的权重。
+
+在线运行时：
+
+a^\*=\\arg\\max_a Q(s,a)
+
+再通过规则护栏过滤不合法、不安全或不满足战术前提的行动。
+
+例如模型认为应该分兵，但兵力不足，那么规则层直接拒绝。
+
+这能兼顾机器学习的适应能力与规则系统的安全性。
+
+### 4.3 第三阶段：Self-play 和策略进化
+
+当参数优化和策略选择器成熟之后，再建设真正的自我进化系统。
+
+建议建立策略池：
+
+```text
+Strategy Pool
+    │
+    ├── Baseline
+    ├── Aggressive
+    ├── Defensive
+    ├── Economic
+    ├── Counter-Attack
+    └── Experimental
+          │
+          ▼
+      Self-Play
+          │
+          ▼
+      Match Evaluation
+          │
+          ▼
+      Strategy Ranking
+          │
+          ▼
+      Candidate Promotion
+```
+
+但这里有一个非常重要的实验设计问题：
+
+不要让 AI 只与自己当前版本对战。
+
+否则可能形成策略循环：A 克制 B，B 克制 C，C 又克制 A。
+
+应该采用多对手评估：
+
+* IronMarshal 历史版本。
+
+* VERA AI。
+
+* Brutal。
+
+* 不同风格的 IronMarshal。
+
+* 不同随机种子的对手。
+
+* 不同地图和阵营组合。
+
+最终形成策略评估矩阵，而不是只看单局胜负。
+
+### 建议使用多目标适应度
+
+不能只优化生存时间。
+
+例如：
+
+J =
+w_1W+
+w_2S+
+w_3E+
+w_4M-
+w_5C-
+w_6O
+
+其中：
+
+| 指标  | 含义     |
+| --- | ------ |
+|     | 胜率     |
+|     | 生存表现   |
+|     | 经济效率   |
+|     | 军事交换效率 |
+|     | 资源浪费   |
+|     | 运算预算消耗 |
+
+具体权重需要通过实验确定。
+
+而且应当把胜率作为核心指标，生存时间、资源效率、建筑损失和军事交换比作为辅助指标，防止 AI 为了延长存活时间而消极防守。
+
+建议采用 Pareto 前沿筛选候选策略，而不是把所有指标简单加权后只保留一个冠军。
+
+### 五、代码目录最终建议
+
+我建议最终形成下面的目录。注意这是目标结构，不是要求一次性创建全部文件。
+
+```text
+bots/ironmarshal-bot/
+│
+├── src/
+│   ├── lib.rs
+│   │
+│   ├── adapter/
+│   │   ├── observation.rs
+│   │   ├── commands.rs
+│   │   └── sdk_bridge.rs
+│   │
+│   ├── world_model/
+│   │   ├── mod.rs
+│   │   ├── observation.rs
+│   │   ├── entity_memory.rs
+│   │   ├── enemy_economy.rs
+│   │   ├── enemy_military.rs
+│   │   ├── enemy_technology.rs
+│   │   ├── threat_map.rs
+│   │   ├── influence_map.rs
+│   │   ├── uncertainty.rs
+│   │   └── prediction.rs
+│   │
+│   ├── strategic/
+│   │   ├── mod.rs
+│   │   ├── assessment.rs
+│   │   ├── utility.rs
+│   │   ├── planner.rs
+│   │   ├── mode_selector.rs
+│   │   └── recovery.rs
+│   │
+│   ├── operations/
+│   │   ├── mod.rs
+│   │   ├── theater.rs
+│   │   ├── task.rs
+│   │   ├── task_allocator.rs
+│   │   ├── squad.rs
+│   │   ├── force_ratio.rs
+│   │   └── lifecycle.rs
+│   │
+│   ├── tactical/
+│   │   ├── mod.rs
+│   │   ├── behavior_tree.rs
+│   │   ├── engagement.rs
+│   │   ├── retreat.rs
+│   │   ├── target_selection.rs
+│   │   └── squad_control.rs
+│   │
+│   ├── economy_ai/
+│   │   ├── mod.rs
+│   │   ├── income_model.rs
+│   │   ├── production_demand.rs
+│   │   └── spending_controller.rs
+│   │
+│   ├── learning/
+│   │   ├── mod.rs
+│   │   ├── policy.rs
+│   │   ├── features.rs
+│   │   └── model_params.rs
+│   │
+│   ├── runtime/
+│   │   ├── scheduler.rs
+│   │   ├── budget.rs
+│   │   ├── action_validator.rs
+│   │   └── feedback.rs
+│   │
+│   ├── crisis.rs
+│   ├── decision.rs
+│   ├── economy.rs
+│   ├── opening.rs
+│   ├── state.rs
+│   ├── strategy.rs
+│   └── tactics.rs
+│
+└── Cargo.toml
+
+ai-research/
+├── configs/
+├── optimizer/
+├── runner/
+├── analytics/
+├── datasets/
+└── reports/
+```
+
+这里有两个设计约束：
+
+第一，不能让新模块和旧模块长期形成两套互相独立的决策体系。
+
+迁移时应逐步把旧逻辑封装到新接口下，避免两套战略层同时下令。
+
+第二，World Model 不直接控制游戏单位。
+
+它只负责产生状态和推断，Strategic Intelligence 决定意图，Operations 分配任务，Tactical Intelligence 执行任务。
+
+这可以显著减少模块之间的耦合。
+
+### 六、具体实施计划：建议分成七个阶段
+
+我建议每个阶段独立 feature 分支、独立提交、独立消融，不要一次性大规模合并。
+
+### IM 2.x 开发路线
+
+* Phase 0 · 基线与参数治理
+
+    第一优先级
+
+    * 建立统一参数表。
+
+    * 收集当前所有决策权重和阈值。
+
+    * 固定基准 WASM。
+
+    * 建立对局配置和结果记录格式。
+
+    * 增加预算分模块统计。
+
+    验收：同参数、同种子结果与现有基线一致。
+
+* Phase 1 · World Model
+
+    * 扩展已有 24 槽敌情记忆。
+
+    * 增加敌军数量和战斗力估计。
+
+    * 增加敌方经济与科技推断。
+
+    * 增加情报可信度和时间衰减。
+
+    * 不增加不必要的 SDK 扫描。
+
+    验收：情报数据确实影响决策；无透雾；预算不超限。
+
+* Phase 2 · Strategic Intelligence
+
+    * 建立统一局势评估。
+
+    * 引入 Recover 模式。
+
+    * 改进进攻目标效用评分。
+
+    * 增加敌我局部兵力对比。
+
+    * 解决进攻不足和无效攻击。
+
+    验收：攻击目标质量、胜率、建筑摧毁量改善。
+
+* Phase 3 · Operations
+
+    * 统一 Squad 生命周期。
+
+    * 建立战区任务分配。
+
+    * 建立预备队与援军管理。
+
+    * 加入战役执行结果反馈。
+
+    * 逐步迁移现有骚扰、伏击和双路打法。
+
+    验收：减少添油、重复命令和无效分兵。
+
+* Phase 4 · Tactical Intelligence
+
+    * 引入轻量行为树。
+
+    * 完善目标价值计算。
+
+    * 改进战斗损失预估。
+
+    * 增加进攻失败退出条件。
+
+    * 保留经过验证的集群进攻行为。
+
+    验收：战损交换比、进攻收益和预备队存活表现改善。
+
+* Phase 5 · Offline Learning
+
+    * 参数配置外置。
+
+    * 实现批量候选生成。
+
+    * 接入随机搜索和进化优化。
+
+    * 建立多种子、多地图、多阵营评估。
+
+    * 自动生成优化报告。
+
+    验收：优化版本在独立测试集上优于人工基线。
+
+* Phase 6 · 策略进化与版本晋级
+
+    * 引入策略池。
+
+    * 建立 Self-play。
+
+    * 建立历史版本对抗矩阵。
+
+    * 引入 Pareto 筛选。
+
+    * 自动生成可回滚的候选 WASM。
+
+    验收：新版本持续优于历史基线，且没有严重退化场景。
+
+### 各阶段验收矩阵
+
+这部分建议直接成为 `docs/ironmarshal/AI-2.0-VALIDATION.md`。
+
+| 维度  | 验收标准                |
+| --- | ------------------- |
+| 正确性 | bot_audit 全零        |
+| 稳定性 | stopped=no          |
+| 预算  | ops_max 目标不超过 450k  |
+| 经济  | 实际资金利用率和军事产出改善      |
+| 进攻  | 敌方建筑损失和有效攻击次数改善     |
+| 防守  | 基地存活和危机恢复能力改善       |
+| 战术  | 交换比与无效命令比例改善        |
+| 泛化  | 多地图、多阵营、多种子不出现严重退化  |
+| 确定性 | 相同输入与配置产生相同决策       |
+| 兼容性 | WASM 运行、存档恢复和联机校验正常 |
+
+特别强调：单局胜利不代表优化成功。至少需要固定的训练种子集、验证种子集和从未参与调参的最终测试集。
+
+对于 4v4，还应按席位、阵营和地图分别统计，避免总体胜率掩盖某一个阵营的系统性退化。
+
+### 七、关键工程约束：不要让 AI 变聪明后反而变得不稳定
+
+这部分我建议写进架构设计的硬性规范。
+
+### 7.1 确定性
+
+游戏内 Runtime 必须保持：
+
+* 不使用系统时间参与决策。
+
+* 不使用未受控随机数。
+
+* 相同输入、相同参数得到相同结果。
+
+* 不依赖浮点运算的跨平台差异。
+
+* 所有排序使用稳定的平局裁决规则。
+
+离线训练可以随机采样，但生成的最终参数必须固定、版本化。
+
+### 7.2 资源管理
+
+建议：
+
+| 资源    | 设计要求         |
+| ----- | ------------ |
+| 内存    | 不超过 32 MiB   |
+| 运算预算  | 软上限 450k ops |
+| 观测扫描  | 每次扫描尽可能多模块复用 |
+| 实体记忆  | 固定容量         |
+| 影响力地图 | 有界、低频更新      |
+| 战略评估  | 低频更新         |
+| 战术评估  | 按需更新         |
+| 命令下发  | 变化时下发，避免重复下令 |
+
+建议采用三个决策周期：
+
+| 周期          | 频率        | 任务          |
+| ----------- | --------- | ----------- |
+| Tactical    | 30–75 帧   | 局部战场、目标、撤退  |
+| Operational | 150–300 帧 | Squad、任务和战区 |
+| Strategic   | 450–900 帧 | 经济、战略模式、扩张  |
+
+这里的频率是建议起点，不应直接全部替换现有调度。需要先检查 SDK 的调用频率和现有每 15 帧的主循环，再通过预算测试决定。
+
+尤其是危机预警和紧急防御，不能因为战略层低频运行而延误。
+
+### 7.3 参数与版本管理
+
+建议每份参数配置包含：
+
+```text
+schema_version
+ai_version
+parameter_hash
+faction_profile
+difficulty_profile
+optimizer_version
+training_dataset_id
+```
+
+这样可以明确区分：
+
+* IronMarshal 程序版本。
+
+* AI 策略版本。
+
+* 参数配置版本。
+
+* 训练数据版本。
+
+以后如果发现某一版本表现下降，就可以准确回滚，而不是重新编译和猜测究竟改了什么。
+
+另外，参数配置必须有明确的默认值和范围检查。对于影响联机行为的参数，必须确保所有客户端加载相同 WASM 和相同配置，不能允许每个玩家在联机中自行加载不同的隐藏策略。
+
+### 八、我建议第一轮实际开发这样开始
+
+不要一开始就做七个阶段。
+
+我建议先用一个小规模开发周期完成 Phase 0 和 Phase 1 的基础部分。
+
+### 首轮开发任务清单
+
+建议分支：feature/im-ai-world-model
+
+实施进度
+
+### 0/9
+
+建立 AI 参数统一定义
+
+从 decision.rs、state.rs、economy.rs、tactics.rs 提取可调参数，保持原默认值。
+
+建立参数配置序列化格式
+
+确定 JSON Schema、版本号、参数范围及 WASM 编译配置生成方式。
+
+建立 World Model 数据结构
+
+定义 EnemyMemory、MilitaryEstimate、EconomyEstimate、IntelConfidence。
+
+迁移已有敌情记忆
+
+复用现有 24 槽记忆，不重复扫描敌方单位。
+
+实现兵力估计器
+
+实现按兵种、健康度、情报年龄和可信度加权的估计。
+
+实现敌方经济估计
+
+只使用 Visible 和已确认的历史观察。
+
+建立模块预算计数器
+
+测量新增模型的真实 ops 开销。
+
+接入现有战略层
+
+先只输出诊断信息，再逐步影响攻击与防御判断。
+
+运行消融测试
+
+分别比较旧版、仅兵力估计版、兵力加经济估计版。
+
+首轮验收最好使用以下场景：
+
+* Amazon 1v1：三个阵营。
+
+* Death 4v4：seed 1、seed 7。
+
+* PowdrKeg、Roulette：验证地图泛化。
+
+* 对 Brutal 和 VERA AI 分别测试。
+
+建议先建立一个只记录、不干预决策的 World Model 版本。
+
+等确认估计值与真实可见情报相符，再让它影响进攻决策。
+
+这是非常重要的隔离实验：否则你无法判断性能变化究竟来自模型本身，还是来自新增规则对原有决策的干扰。
+
+### 九、建议新增的项目技术文档
+
+为了让后续 AI Agent 可以持续开发，而不是每次都重新理解架构，我建议建立以下文档：
+
+| 文件                     | 内容           |
+| ---------------------- | ------------ |
+| AI-2.0-ARCHITECTURE.md | 整体架构和模块职责    |
+| AI-2.0-WORLD-MODEL.md  | 战场认知和敌情估计    |
+| AI-2.0-STRATEGY.md     | 战略状态机与目标效用   |
+| AI-2.0-OPERATIONS.md   | 战区、任务和 Squad |
+| AI-2.0-LEARNING.md     | 离线优化与自我进化    |
+| AI-2.0-VALIDATION.md   | 测试矩阵与晋级条件    |
+| AI-2.0-PARAMETERS.md   | 参数定义、范围和默认值  |
+
+原来的 `AI-DESIGN.md` 可以作为历史设计依据，后续将新架构作为正式版本文档，不必一次性重写原始设计历史。
+
+### 十、最终技术决策
+
+我把建议归纳为一张表，方便你直接作为后续项目开发的技术决策依据。
+
+| 技术问题  | 最终建议                        |
+| ----- | --------------------------- |
+| 游戏内语言 | Rust                        |
+| 运行环境  | WASM                        |
+| 决策内核  | 确定性规则系统                     |
+| 战略算法  | HFSM + Utility              |
+| 战术算法  | Behavior Tree + Utility     |
+| 任务规划  | 轻量 HTN 思想                   |
+| 战场认知  | Bounded World Model         |
+| 敌情推断  | 时间衰减 + 可信度模型                |
+| 经济决策  | 规则 + 需求评估                   |
+| 参数优化  | Random Search → DE / CMA-ES |
+| 策略学习  | 决策树 / 线性效用模型                |
+| 长期进化  | Self-play + 策略池             |
+| 研究平台  | Python                      |
+| 对局评估  | sim-bench                   |
+| 模型部署  | 编译时参数注入                     |
+| 在线训练  | 不采用                         |
+
+我的核心建议是：先让 IronMarshal 学会正确判断，再让它学会更优判断，最后让它通过大量对局不断进化。
+
+还有一点需要特别强调：不要把 4v4 Brutal 胜利设为唯一目标。真正优秀的 IronMarshal 应当在不同阵营、不同地图、不同对手和不同规模的战斗中都具备稳定表现。
+
+### 参考资料与技术依据
+
+* Hansen, N. (2016). [The CMA Evolution Strategy: A Tutorial](https://arxiv.org/abs/1604.00772?utm_source=chatgpt.com)。用于离线参数优化方案。arxiv.org
+
+* [CMA-ES 官方实现与实践建议](https://cma-es.github.io/cmaes_sourcecode_page.html?utm_source=chatgpt.com)。涉及参数编码、搜索空间和优化实践。cma-es.github.io
+
+* [IronMarshal 当前 AI 设计文档](https://github.com/li589/IronMarshal/blob/main/docs/ironmarshal/AI-DESIGN.md?utm_source=chatgpt.com)。
+
+* [IronMarshal BENCH 实验记录](https://github.com/li589/IronMarshal/blob/main/docs/ironmarshal/BENCH.md?utm_source=chatgpt.com)。
+
+* [IronMarshal 当前 Bot 源代码](https://github.com/li589/IronMarshal/tree/main/bots/ironmarshal-bot/src?utm_source=chatgpt.com)。
+
+最后一个建议： 第一阶段不要急着开发复杂的策略学习器。先完成统一参数体系、World Model 和进攻局势评估。这三项会为后面所有机器学习工作提供可靠的数据、接口和评估基础。
+
+如果让我决定实际开发顺序，我会选择：
+
+参数治理 → World Model → 局部兵力评估 → 战略决策升级 → Offline Optimizer → Self-play。
+
+这条路线既能保留现有 IronMarshal 已经验证的成果，也能让它真正迈向可持续进化的 RTS 智能指挥系统。

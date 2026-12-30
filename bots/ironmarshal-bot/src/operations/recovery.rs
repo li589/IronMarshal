@@ -1,7 +1,98 @@
-//! Crisis handling: relocation destination scoring, crisis
-//! evaluation, and MCV relocation movement.
+//! Active yard-loss recovery and the retained crisis policy.
 
 use crate::*;
+use crate::tactical::defense::kd_home_defense;
+
+/// Recovery when the construction yard is temporarily not on-map (packed
+/// MCV or lost yard): handles MCV deploy or replacement MCV queueing
+/// directly inside kirov_doc so control never falls into legacy zombie or
+/// crisis-relocation branches (which abandon/sell base buildings).
+pub(crate) fn kd_no_yard_recovery(frame: i64) {
+    let house = me();
+    let anchor = if ld(&KD_YARD_POS) != 0 {
+        Cell(ld(&KD_YARD_POS))
+    } else {
+        // Use first standing structure's cell as defense anchor.
+        let mut b: Option<Techno> = None;
+        for s in [REFINERY, WAR_FACTORY, BARRACKS, POWER, RADAR] {
+            let t = owned(house, ty(s));
+            if !t.is_none() {
+                b = Some(t);
+                break;
+            }
+        }
+        b.and_then(|t| get(t, Prop::Cell).map(Cell).ok()).unwrap_or(Cell::at(100, 100))
+    };
+
+    // Pull any ready factory product so queues keep flowing.
+    if get(house, Prop::Factory_Vehicle_Ready).unwrap_or(0) != 0 {
+        let _ = send_order(house, &Order::take_product(KIND_VEHICLE));
+    }
+    if get(house, Prop::Factory_Building_Ready).unwrap_or(0) != 0 {
+        let bt = TypeRef(get(house, Prop::Factory_Building_Type).unwrap_or(0));
+        place(bt, anchor);
+    }
+
+    // Try to queue the support depot needed for MCV production if war stands.
+    if count_standing(WAR_FACTORY) > 0 && count_standing(DEPOT) == 0
+        && get(house, Prop::Factory_Building_Queued).unwrap_or(0) == 0
+        && frame - ld(&KD_BQUEUE_AT) >= 300 && !ty(DEPOT).is_none()
+    {
+        if send_order(house, &Order::queue_production(ty(DEPOT))).is_ok() {
+            st(&KD_BQUEUE_AT, frame);
+        }
+    }
+
+    // MCV on map: reuse mature original deploy() (handles footprint scatter
+    // and adjacent moves). No MCV: JIT replacement MCV plus ongoing tank and
+    // infantry defense production so factories never sit idle.
+    let mcv = owned(house, ty(MCV));
+    if !mcv.is_none() {
+        deploy();
+    }
+    if count_standing(WAR_FACTORY) > 0 {
+        let vq = get(house, Prop::Factory_Vehicle_Queued).unwrap_or(0);
+        let vt = get(house, Prop::Factory_Vehicle_Type).unwrap_or(0);
+        if vq == 0 && vt == 0 && frame - ld(&KD_VQ_AT) >= crate::policy::JIT_SETTLE_FRAMES && !ty(VEHICLE).is_none() {
+            // Queue MCV first if none on map and cooldown since last MCV attempt >= 2700f,
+            // otherwise build main tanks to fight and rebuild.
+            let mcv_due = mcv.is_none()
+                && count_standing(MCV) == 0
+                && frame - ld(&EXPAND_QUEUED_FRAME) >= 2400
+                && !ty(MCV).is_none();
+            let slot = if mcv_due { MCV } else { VEHICLE };
+            if send_order(house, &Order::queue_production(ty(slot))).is_ok() {
+                st(&KD_VQ_AT, frame);
+                if slot == MCV {
+                    st(&EXPAND_QUEUED_FRAME, frame);
+                }
+            }
+        }
+    }
+    if count_standing(BARRACKS) > 0 {
+        let iq = get(house, Prop::Factory_Infantry_Queued).unwrap_or(0);
+        if iq == 0 && count_standing(INFANTRY) < 12 && !ty(INFANTRY).is_none() && frame - ld(&KD_INF_Q_AT) >= 300 {
+            if send_order(house, &Order::queue_production(ty(INFANTRY))).is_ok() {
+                st(&KD_INF_Q_AT, frame);
+            }
+        }
+    }
+
+    // Defend surviving structures and MCV with remaining ground units.
+    let mut units = [Techno(NO_HANDLE); 96];
+    let mut n = collect(VEHICLE, &mut units, 0);
+    n = collect(INFANTRY, &mut units, n);
+    if !mcv.is_none() {
+        if frame - ld(&KD_HOME_ORDER_AT) >= 600 {
+            st(&KD_HOME_ORDER_AT, frame);
+            if let Ok(mc) = get(mcv, Prop::Cell).map(Cell) {
+                let _ = order_attack_move(&units[..n.min(80)], mc);
+            }
+        }
+    } else {
+        kd_home_defense(anchor, frame);
+    }
+}
 
 pub(crate) fn crisis_dest(yard_cell: Cell, peak: Cell) -> Option<(Cell, bool)> {
     // Team-play: relocate toward the ally building cluster when
@@ -759,7 +850,7 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
             }
         }
     }
-    if sell_len > 0 && me().order(&Order::sell(&sell_list[..sell_len])).is_ok() {
+    if sell_len > 0 && send_order(me(), &Order::sell(&sell_list[..sell_len])).is_ok() {
         st(&CRISIS_SOLD, ld(&CRISIS_SOLD) + sell_len as i64);
         Line::new()
             .text("ironmarshal: crisis stop-loss sold buildings ")
@@ -780,7 +871,7 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
             (i64::from(yard_cell.x()) + dx).clamp(2, 249) as u16,
             (i64::from(yard_cell.y()) + dy).clamp(2, 249) as u16,
         );
-        let _ = me().order(&Order::move_to(&[unit], ring));
+        let _ = send_order(me(), &Order::move_to(&[unit], ring));
     }
     st(&PREV_YARD_CELL, yard_cell.0);
     st(&RELOCATE_CELL, dest.0);
@@ -886,7 +977,7 @@ pub(crate) fn relocate_move() -> bool {
                         (i64::from(cell.x()) + dx).clamp(2, 249) as u16,
                         (i64::from(cell.y()) + dy).clamp(2, 249) as u16,
                     );
-                    let _ = me().order(&Order::attack_move(&[unit], ring));
+                    let _ = send_order(me(), &Order::attack_move(&[unit], ring));
                 }
             }
             Line::new()
@@ -907,6 +998,6 @@ pub(crate) fn relocate_move() -> bool {
             .log();
         return false;
     }
-    let _ = me().order(&Order::move_to(&[mcv], dest));
+    let _ = send_order(me(), &Order::move_to(&[mcv], dest));
     true
 }
