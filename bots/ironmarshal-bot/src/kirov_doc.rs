@@ -500,7 +500,8 @@ fn kd_air_strikes_other(yard_cell: Cell, frame: i64) {
     tn = collect(VEHICLE, &mut tanks, tn.min(96));
     let v2_n = if ty(VEHICLE2).is_none() { 0 } else { count_standing(VEHICLE2) };
     let enough = if side == 1 { v2_n >= 6 || tn >= 14 } else { tn >= 14 };
-    if enough && frame - ld(&KD_GROUND_AT) >= 2400 && ld(&THREAT_NEAR) < 8 {
+    let ground_delay = if side == 2 { 1200 } else { 2400 };
+    if enough && frame - ld(&KD_GROUND_AT) >= ground_delay && ld(&THREAT_NEAR) < 8 {
         let tn_send = tn.min(24);
         let send = tn_send - (tn_send / 4).max(1);
         if let Some((target_b, _)) = kd_pick_enemy_building(yard_cell) {

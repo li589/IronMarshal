@@ -3405,3 +3405,46 @@ Native domain-release trials on a Normal Bot seat did not substitute VERA:
 Original AI production without its own force/team logic under-produced,
 and passing force targeting to Original AI lost the Soviet mass-air wins.
 Do not adopt those strategy bundles from single-map survival results.
+
+### Yuri isolation and team economy follow-up (2026-12-30)
+
+Baseline: `b44d3de1f3` (Allied ORCA cap 4). Each Yuri variant below
+changed one decision. Screen: seven expanded Yuri maps, standard 1v1
+Yuri Amazon and four standard 4v4 games. Baseline screen wins: Yuri
+Arena, Carville, Kaliforn, and 4v4 Roulette. Audit zero/stopped=no for
+all screen cells; single-seat and team outcomes were judged separately.
+
+- `y-ref2` (early second Yuri refinery before NAPSIS): gained Yuri Roulette
+  (35471) but lost Arena and Kaliforn. Death seed 1 and PowdrKeg changed
+  from all defeated to 4/4 alive at 60000 with one Brutal seat eliminated
+  in each. Death seed 7 lost its surviving seat. Rejected as a universal
+  build-order change; its team-only form was tested separately.
+- `y-psy2` (two psychic towers after lab): survives Yuri Amazon but
+  sacrifices all three established expanded wins and the 4v4 win;
+  worst ops 453933.
+- `v-yt10` (Gatling target 5 -> 10 before discs): wins Potomac in 57598,
+  retains Arena and Carville but loses Kaliforn; worst ops 420133.
+- `y-wave6` (six discs instead of four to attack a visible building):
+  Death seed 7 ends with 4/4 alive, but none of the three Yuri wins
+  survive. Do not use as a universal raid threshold.
+- `y-cd1200` (keep, Yuri ground-wave cooldown 2400 -> 1200): the
+  full Yuri map panel retains 3/20 wins, eight extra Yuri seeds retain
+  1/8 (Arena seed 7), and the 11 standard matches retain all six wins.
+  Kaliforn seed 1 improves 39327 -> 37013; 4v4 Roulette 44492 -> 43546
+  (4/4 alive, same 23 own buildings lost). The force-size gate, air
+  strategy and home-defense threshold are unchanged. All 39 measured
+  skirmishes report audit zero, stopped=no, domains=0xf and max ops
+  323638/500000; the separate `flat120` guard matches. Evidence:
+  `yscreen-y-cd1200`, `r2-y-cd1200-wide`, `yhold-y-cd1200`, and
+  `std-y-cd1200` (latter six standard skirmishes + crossing).
+
+AI reports for baseline Death seed 1, PowdrKeg, and Roulette reproduce
+exact match hashes (`rep-oca4-*`). On Death, the first total refinery
+losses for Bot seats 1–4 are sampled at ticks 17715/13425/17160/15660.
+Seat 4 loses its yard at 9900; on PowdrKeg seat 1 loses its yard at
+10860. These early seat collapses happen before mass air is online;
+remaining cash alone does not restore production if the yard and war
+factory are gone. Compare to winning Roulette: the Yuri seat reaches
+22 discs on-map; it peaks at only five on Death and three on PowdrKeg.
+Report evidence supports a base/mining survival bottleneck, not a
+claim that a particular enemy unit caused the early losses.

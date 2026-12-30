@@ -28,8 +28,13 @@ the handoff. Small completed tasks need only their final result.
   `std-v-oca4.json`, `resumed-flat120.json`. The standalone Bot Wasm is
   built in `bots/ironmarshal-bot` with its local target flags, under the
   repository build lock. Host `sim-bench` is the existing fast build.
-- Next: isolate Yuri production or defense changes against the frozen
-  panels, then team coordination. Amazon 1v1 Allied/Yuri and 4v4 Death
-  (seeds 1/7) and PowdrKeg are not won. Do not replace the Soviet path or
-  trade away a retained win without evidence. Independent critic before
-  preparing any gameplay PR.
+- Follow-up: keep Yuri ground-wave cooldown 1200 (was 2400). Yuri input
+  untouched otherwise; 3/20 map wins, 1/8 extra-seed wins, and all six
+  standard wins retained. Yuri Kaliforn tick 37013, 4v4 Roulette 43546
+  (4/4 alive); 39 skirmishes audit zero, stopped=no, ops_max 323638;
+  `flat120` unchanged. Evidence is in BENCH and `target/brutal-lab/`.
+- Still open: Amazon 1v1 Allied/Yuri, 4v4 Death (seeds 1/7) and PowdrKeg.
+  Team reports match the baseline hashes and pinpoint early losses of
+  the yard or all refineries before mass air. Judge team-only remedies
+  against all four team cells plus the existing solo wins. Independent
+  critic before preparing a gameplay PR.
