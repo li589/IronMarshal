@@ -11,7 +11,7 @@ mod history;
 use history::NewValue;
 #[cfg(test)]
 pub(super) use history::layouts;
-pub(super) use history::{CURRENT, has_ironmarshal_header, lacking};
+pub(super) use history::{CURRENT, lacking};
 
 /// `KratosAeState::default()` as the codec writes it: empty lists and options,
 /// zero clocks and flags, and identity stat multipliers (1.0 for firepower,
