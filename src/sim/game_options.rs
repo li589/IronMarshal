@@ -88,6 +88,14 @@ pub struct GameOptions {
     /// `IronMarshalConfig::adaptive_faction_preset` at launch.
     #[serde(default)]
     pub ironmarshal_pathfinding: bool,
+    /// VERA's Computer Takeover, an option gamemd never had: the computer
+    /// plays the base of a player who leaves on, while a teammate still plays,
+    /// and online that of anyone who is away, until they are back
+    /// ([`stand_in`](crate::sim::stand_in)). Without it a leaver's base blows
+    /// up, as in gamemd. Read through
+    /// [`ScenarioSession::computer_takeover`](crate::sim::scenario_session::ScenarioSession::computer_takeover).
+    #[serde(default)]
+    pub computer_takeover: bool,
     /// Alliances can be changed mid-game. Rules+0x14BB (YR addition). VERA's
     /// room sets it per match with its In-game Allying checkbox.
     pub ally_change_allowed: bool,
@@ -148,6 +156,7 @@ impl Default for GameOptions {
             upgrade_crate_limit: 0,
             extra_upgrade_crates: false,
             ironmarshal_pathfinding: false,
+            computer_takeover: false,
             ally_change_allowed: true,
             bans: RoomBans::default(),
             starting_credits: 10000,

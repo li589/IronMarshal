@@ -155,6 +155,7 @@ struct StockRoomSettings {
     extra_upgrade_crates: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     ironmarshal_pathfinding: bool,
+    computer_takeover: bool,
     ally_change_allowed: bool,
     #[serde(
         default,

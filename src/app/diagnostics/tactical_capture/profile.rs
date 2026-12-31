@@ -619,6 +619,7 @@ impl TacticalOptions {
             upgrade_crate_limit: 0,
             extra_upgrade_crates: false,
             ironmarshal_pathfinding: false,
+            computer_takeover: false,
             ally_change_allowed: self.ally_change_allowed,
             bans: Default::default(),
             teams: None,

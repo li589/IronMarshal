@@ -13,67 +13,45 @@ the handoff. Small completed tasks need only their final result.
 
 ## Active checkpoint (2027-01-01)
 
-- Completed: `D:/temp_desktop/Proj/IronMarshal-ai2x`, branch `feature/ai-2x-arbiter`
-  (from `origin/main` `61917a673c`), stage 7 committed and merged to `main` and
-  pushed; worktree and branch removed after merge. Engine still `3400e9e562`
-  (untouched in stage 7).
-- Scope (stage 7: unit-order leases + trigger modes + battlefield rules):
-  - `strategic/plan.rs`: `Doctrine` adds `yuri_bar_first`, `lease_arbiter`,
-    `defend_recall_all`, `wave_threat_keep` (all true by default);
-    `ORDER_YURI_BAR_FIRST` table selected by `build_order` for Yuri with
-    `open_bar_first`; `TriggerMode::{Once,While,Edge}`, `PlanStep.mode`,
-    `PlanState::{prev,done}` + `PlanState::step_active(index, step, view)`;
-    `OrderOwner` (Recovery 50, Defense 40, Strike 40, Escort 20, Scout 10,
-    None 0; `code`/`from_code`/`priority`), `OrderLease`
-    (`active`/`can_claim`/`claim`/`release`);
-    `defend_recall_radius2(threat, near_units)` (30 cells normally; full map
-    when threat>=4 or threat>=2 with no near defenders);
-    `wave_send_count(ready, threat_near)` (keep max(ready/4,1), keep
-    max(keep, ready/2) when threat>=2, send max(ready-keep,1)).
-  - `operations/orders.rs` (new): 48-slot static lease table using
-    `KD_LEASE_HANDLE/OWNER/UNTIL`; `lease_can_claim`/`lease_claim`/
-    `lease_release`, gated by `DOCTRINE.lease_arbiter`; `operations/mod.rs`
-    declares it and `lib.rs` re-exports `orders::*` and
-    `plan::{OrderLease, OrderOwner}`.
-  - `runtime/doctrine_state.rs`: `KD_PLAN_PHASE`, `KD_ECO_SCAN_*`,
-    `KD_LEASE_HANDLE/OWNER/UNTIL` arrays (48).
-  - `tactical/defense.rs`: AA/ground recall claim Defense leases (300/360
-    frames), ready ground skips units failing `lease_can_claim(Defense)`;
-    `collect_near` takes `radius2`; far recall uses
-    `plan::defend_recall_radius2` when `DOCTRINE.defend_recall_all`.
-  - `tactical/strike.rs`: `ready_ground` takes frame and skips units failing
-    `lease_can_claim(Strike)`; ground wave uses `plan::wave_send_count` when
-    `DOCTRINE.wave_threat_keep`, else old formula; claims Strike lease 600
-    frames on successful ground attack/attack_move.
-  - `operations/squad.rs`: dispatch claims Escort lease (MAX_TASK_FRAMES) on
-    successful order; release clears Escort lease for alive escorts; lease
-    candidate filtering removed from `pick_nearest` (it flipped `all`
-    DRAW->LOSS).
-  - `operations/expedition.rs`: scout dog checks `lease_can_claim(Scout)`
-    before move_to and claims Scout lease 300 frames on success.
-  - Docs: `docs/ironmarshal/AI-2.0-ARCHITECTURE.md` stage 7; 
-    `AI-2.0-VALIDATION.md` stage 7; `Achieve/BENCH.md` round 7.
-- Validation (Wasm `7a281638594f5e2f563b9728c6fee65bc83bdd35d35deb854f8abc4ad33f086e`,
-  50,252 bytes, logs `target/ai2x-lab/arb4`): sov WIN 23395, all DRAW 40000,
-  yuri DRAW 40000, amz1 WIN 27668, amz7 WIN 23438, amz13 WIN 25669, cut65
-  WIN 27032, death1 DRAW 60000 (4/4 vs 3/4), death7 DRAW 60000 (4/4 vs 4/4,
-  improved from LOSS 55336), powdrkeg LOSS 32898 (residual), roulette WIN
-  46185 (4/4 vs 0/4); all stopped=no, audit=0, domains=0xf; ops max 363196
-  (death7), all below 400k; resell=1 only death7; flat120 no-bot
-  ironmarshal_sim=0, final_hash=d1d94e344859438c.
-  Unit tests: plan.rs 9/9, policy.rs 3/3; `cargo build --locked --release` ok
-  (5 pre-existing warnings). Ablations: arb1 (strict Defense>Strike: death1
-  1/4), arb-yb (yuri_bar_first=false: death1 3/4, death7 LOSS 53531), arb-nr
-  (recall/wave off: death1 LOSS 0/4), arb-nl (lease off: death1 4/4, death7
-  4/4), ab-ns (squad candidate filter: all LOSS 28439), arb2/arb3.
-- Deployed: `target/playtest/Bots/IronMarshal.wasm` = 7a281638 (backup
-  IronMarshal.wasm.bak-f332f553).
-- Upstream: `upstream/main` = `4901876908` (65 commits ahead of main) fetched,
-  merge pending on a new feature branch after stage 7 push; touches
-  Cargo.lock, wasm-ext ABI/tests, engine/tools/tests; no overlap with
-  bots/ironmarshal-bot, docs/ironmarshal or handoff files.
-- Residuals: powdrkeg LOSS 32898 is the next battlefield-decision target;
-  map-profile openings, aged intelligence/force estimates, offline tuning and
-  scan dedup remain future rounds.
-- Next: merge upstream/main, resolve Cargo.lock/conflicts if any, run focused
-  checks, merge to main and push; verify playtest wasm/exe state.
+- Completed stage 7: branch `feature/ai-2x-arbiter` (from `origin/main` `61917a673c`)
+  committed as `dfb5621c4e`, fast-forwarded to `main`, pushed, worktree/branch removed.
+  Scope: unit-order leases (`OrderOwner`/`OrderLease`, `operations/orders.rs` 48-slot
+  table), `TriggerMode::{Once,While,Edge}` + `PlanState::step_active`, Yuri barracks-first
+  `ORDER_YURI_BAR_FIRST`, `defend_recall_radius2`, `wave_send_count`, Doctrine switches
+  `yuri_bar_first`/`lease_arbiter`/`defend_recall_all`/`wave_threat_keep`.
+  Validated wasm `7a281638594f5e2f563b9728c6fee65bc83bdd35d35deb854f8abc4ad33f086e`
+  (50,252 bytes), logs `target/ai2x-lab/arb4`: sov WIN 23395, all DRAW 40000,
+  yuri DRAW 40000, amz1 WIN 27668, amz7 WIN 23438, amz13 WIN 25669, cut65 WIN 27032,
+  death1 DRAW 60000 (4/4 vs 3/4), death7 DRAW 60000 (4/4 vs 4/4), powdrkeg LOSS 32898,
+  roulette WIN 46185 (4/4 vs 0/4); all stopped=no, audit=0, domains=0xf, ops max 363196,
+  flat120 no-bot `ironmarshal_sim=0` hash `d1d94e344859438c` (old engine baseline).
+  Unit tests plan.rs 9/9, policy.rs 3/3.
+- Completed upstream merge: branch `feature/merge-upstream-20270101` (from `main`
+  `dfb5621c4e`) merged `upstream/main` `0a58ab3d39` (73 commits: #7365/#7364/#7363
+  Viewer Gifts/ping/cheat menu, build version saves, Computer Takeover #7334, Phobos
+  re-cloak/InitialStrength, etc.), fast-forwarded to `main` and pushed.
+  Resolutions: i18n union (IronMarshal diagnostics + upstream stream/gift keys);
+  ABI `PROPERTIES` keeps upstream list then IronMarshal 4 at end (runtime lookup by
+  name); `GameOptions`/`SkirmishLaunchOptions`/`TacticalOptions` carry both
+  `ironmarshal_pathfinding` and `computer_takeover`; snapshot header order is
+  `compatibility, build_version, ironmarshal_sim`; history DAG combines both lines
+  and ends at new current layout `0xE51C4D6B`; frozen fixture `E51C4D6B.sav` added
+  with SHA256SUMS line; `storage::decode` uses `GameSnapshot::read_stored_header`;
+  `client_reads` took upstream normalized sight; `LegacyCompatibleGameSnapshotHeader`
+  metadata maps both `build_version` and `ironmarshal_sim` empty/0.
+- Validation after merge: `cargo check -p vera20k --tests` OK; snapshot group
+  `sim::snapshot` 246 passed/1 ignored (includes release saves, migration, history,
+  ironmarshal save/load); `vera20k-ui` `skirmish_shell` 121 passed;
+  `vera20k-skirmish-launch` 20 passed; `vera20k-sim-ext` `client_reads` 17 passed;
+  `vera20k-sim-base` `game_options` 7 passed; `vera20k-sim-runtime`
+  `sim::scenario_session` 14 passed; `vera20k-wasm-ext` property tests 2+4 passed.
+  Merge conflicts resolved with no remaining `UU` files.
+- Deployed playtest: `target/playtest/Bots/IronMarshal.wasm` = `7a281638` (backup
+  `IronMarshal.wasm.bak-f332f553`). `target/playtest/vera20k.exe` still old engine
+  build (Dec 31 01:27, before this upstream merge); not yet rebuilt/deployed.
+- Residuals: playtest exe is stale relative to merged `main`; `docs/ironmarshal`
+  matrix baseline (`flat120` hash `d1d94e344859438c`) was measured on the old engine
+  and may differ on merged engine; PowDrKeg LOSS 32898 remains next battlefield target.
+- Next: optionally rebuild playtest exe from merged `main` (`--no-default-features`
+  release or fast runnable target), backup old exe, re-run sim-bench matrix and update
+  docs baseline; otherwise continue AI 2.x stage 8 battlefield decisions.

@@ -592,6 +592,10 @@ pub struct SkirmishLaunchOptions {
     /// carry it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ironmarshal_pathfinding: bool,
+    /// VERA's Computer Takeover ([`GameOptions::computer_takeover`]). Left
+    /// out while off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub computer_takeover: bool,
     pub ally_change_allowed: bool,
     /// VERA's room bans. Left out when empty, so a room without bans sends
     /// the same options as before them.
@@ -848,6 +852,7 @@ impl Default for SkirmishLaunchOptions {
             upgrade_crate_limit: defaults.upgrade_crate_limit,
             extra_upgrade_crates: defaults.extra_upgrade_crates,
             ironmarshal_pathfinding: defaults.ironmarshal_pathfinding,
+            computer_takeover: defaults.computer_takeover,
             ally_change_allowed: defaults.ally_change_allowed,
             bans: RoomBans::default(),
             teams: None,
@@ -890,6 +895,7 @@ impl SkirmishLaunchOptions {
             upgrade_crate_limit: options.upgrade_crate_limit,
             extra_upgrade_crates: options.extra_upgrade_crates,
             ironmarshal_pathfinding: options.ironmarshal_pathfinding,
+            computer_takeover: options.computer_takeover,
             ally_change_allowed: options.ally_change_allowed,
             bans: options.bans,
             teams: None,
@@ -941,6 +947,7 @@ impl SkirmishLaunchOptions {
             upgrade_crate_limit: self.upgrade_crate_limit,
             extra_upgrade_crates: self.extra_upgrade_crates,
             ironmarshal_pathfinding: self.ironmarshal_pathfinding,
+            computer_takeover: self.computer_takeover,
             ally_change_allowed: self.ally_change_allowed,
             bans: self.bans,
             starting_credits: self.starting_credits,
@@ -954,12 +961,13 @@ impl SkirmishLaunchOptions {
 }
 
 /// The options VERA's game room adds to gamemd's: Destroyable Bridges,
-/// In-game Allying, the bans and Teams, which the room keeps for its next
-/// game.
+/// In-game Allying, Computer Takeover, the bans and Teams, which the room
+/// keeps for its next game.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RoomOptions {
     pub bridges_destroyable: bool,
     pub ally_change_allowed: bool,
+    pub computer_takeover: bool,
     pub bans: RoomBans,
     pub teams: Option<u8>,
 }
@@ -1026,6 +1034,7 @@ impl SkirmishLaunchOptions {
         RoomOptions {
             bridges_destroyable: self.bridges_destroyable,
             ally_change_allowed: self.ally_change_allowed,
+            computer_takeover: self.computer_takeover,
             bans: self.bans,
             teams: self.teams,
         }
@@ -1034,6 +1043,7 @@ impl SkirmishLaunchOptions {
     pub fn set_room_options(&mut self, room: RoomOptions) {
         self.bridges_destroyable = room.bridges_destroyable;
         self.ally_change_allowed = room.ally_change_allowed;
+        self.computer_takeover = room.computer_takeover;
         self.bans = room.bans;
         self.teams = room.teams;
     }

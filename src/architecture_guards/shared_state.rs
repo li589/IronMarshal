@@ -337,6 +337,11 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          subprocess pipe readers only read external command output",
     ),
     (
+        "util/discord_ipc.rs",
+        1,
+        "the Discord worker sleeps between nonblocking reads of a local reply and never reads the map or any cell",
+    ),
+    (
         "util/logging.rs",
         17,
         "never looks a cell up: the log-writer thread formats lines and rolls the \
@@ -576,8 +581,11 @@ fn in_game_input_and_local_passes_hold_the_process_dummy_detached() {
         .expect("key fn");
     let key_open = key_sig + input_clean[key_sig..].find('{').expect("key open");
     let key_body = extract_braced_block(&input_clean, key_open);
-    let chat_pos = top_level_offset(key_body, "if chat_key_edge(state, &edge)")
-        .expect("top-level chat_key_edge gate");
+    let chat_pos = top_level_offset(
+        key_body,
+        "if beacon_shortcut.is_none() && chat_key_edge(state, &edge)",
+    )
+    .expect("top-level chat_key_edge gate");
     let key_detach =
         top_level_offset(key_body, INPUT_DETACH).expect("top-level detach in in_game_key_edge");
     let hotkey_pos = key_body

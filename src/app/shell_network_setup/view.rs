@@ -1313,6 +1313,7 @@ pub fn view(
             options.ironmarshal_pathfinding,
         ],
         vera_pathfinding: !options.host_rules.retail_pathfinding,
+        offers_takeover: !dialog.wol() || crate::app::shell_wol::lobby_computer_takeover(ctx.wol),
         room_checks: [
             options.bridges_destroyable,
             options.ally_change_allowed,
@@ -1325,6 +1326,7 @@ pub fn view(
             options.host_rules.fix_original_bugs,
             options.host_rules.unit_rebalance,
             options.host_rules.dropship_loadout,
+            options.computer_takeover,
         ],
         row_icons,
         headers,

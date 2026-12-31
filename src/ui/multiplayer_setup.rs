@@ -631,6 +631,10 @@ pub const VERA_PATHFINDING: u16 = 0x7F1D;
 pub const UNIT_REBALANCE: u16 = 0x7F20;
 /// The room's Dropships ([`HostRules`](crate::skirmish_launch::HostRules)).
 pub const DROPSHIP_LOADOUT: u16 = 0x7F26;
+/// The room's Computer Takeover
+/// ([`GameOptions`](crate::sim::game_options::GameOptions::computer_takeover)),
+/// where it can have it ([`SetupView::offers_takeover`]).
+pub const COMPUTER_TAKEOVER: u16 = 0x7F28;
 /// The room's Superweapon Limit, a trackbar in VERA's Game Options only
 /// ([`HostRules`](crate::skirmish_launch::HostRules)).
 pub const SUPERWEAPON_LIMIT: u16 = 0x7F14;
@@ -671,7 +675,7 @@ pub const SESSION_CHECKBOX_LABELS: [&str; 6] = {
         labels::IRONMARSHAL_PATHFINDING_LABEL,
     ]
 };
-pub const ROOM_CHECKBOXES: [u16; 11] = [
+pub const ROOM_CHECKBOXES: [u16; 12] = [
     BRIDGES,
     ALLYING,
     NO_YURI,
@@ -683,6 +687,7 @@ pub const ROOM_CHECKBOXES: [u16; 11] = [
     FIX_ORIGINAL_BUGS,
     UNIT_REBALANCE,
     DROPSHIP_LOADOUT,
+    COMPUTER_TAKEOVER,
 ];
 /// Their labels in VERA's language files; the retail string table has none
 /// for them.
@@ -698,6 +703,7 @@ pub const ROOM_CHECKBOX_LABELS: [&str; ROOM_CHECKBOXES.len()] = [
     crate::ui::skirmish_shell::game_options::FIX_ORIGINAL_BUGS_LABEL,
     crate::ui::skirmish_shell::game_options::UNIT_REBALANCE_LABEL,
     crate::ui::skirmish_shell::game_options::DROPSHIP_LOADOUT_LABEL,
+    "VERA:ComputerTakeover",
 ];
 /// The trackbars VERA's room moves into Game Options; Difficulty stays.
 pub const OPTION_TRACKBARS: [u16; 3] = [SPEED, CREDITS, UNITS];
@@ -1223,6 +1229,7 @@ fn on_game_options_page(view: &SetupView, page: RoomBox, id: u16) -> bool {
         SUPERWEAPON_LIMIT_CAPTION => {
             page == RoomBox::MoreOptions && view.trackbar_shows(SUPERWEAPON_LIMIT)
         }
+        COMPUTER_TAKEOVER if !view.offers_takeover => false,
         id => game_options_controls(page).contains(&id),
     }
 }
@@ -1279,6 +1286,9 @@ pub struct SetupView {
     /// [`ROOM_CHECKBOXES`]' states.
     pub room_checks: [bool; ROOM_CHECKBOXES.len()],
     pub vera_pathfinding: bool,
+    /// The room can have Computer Takeover: a local room, or one whose lobby
+    /// takes it.
+    pub offers_takeover: bool,
     /// Indexed by the row on the page, up to [`SetupDialog::rows_per_page`].
     pub row_icons: [Option<SetupRowIcon>; MODERN_SETUP_ROWS],
     /// VERA's header rows, by the row on the page.
@@ -1372,6 +1382,7 @@ impl SetupView {
                     || self.row_icons[row].as_ref().is_some_and(|icon| icon.accepted)
             }),
             0x54E | BASES if self.short_game_locked => false,
+            COMPUTER_TAKEOVER if !self.offers_takeover => false,
             id if CHECKBOXES.contains(&id)
                 || id == VERA_PATHFINDING
                 || SESSION_CHECKBOXES.contains(&id)
@@ -2178,7 +2189,7 @@ impl MultiplayerSetupLayout {
         // The second page: Destroyable Bridges, In-game Allying, Terrain
         // Deformation, Building Production Queue, Unit Rebalance and
         // Dropships on the left, then the four bans and, in the wider column its label needs,
-        // Fix Original Gameplay Bugs on the right.
+        // Fix Original Gameplay Bugs on the right, over Computer Takeover.
         let more = |left, index| column(left, 70, index);
         self.room_checkboxes = [
             more(true, 0),
@@ -2192,6 +2203,7 @@ impl MultiplayerSetupLayout {
             more(false, 4),
             more(true, 4),
             more(true, 5),
+            more(false, 5),
         ];
         self.game_options = Some(GameOptionsLayout {
             dialog: popup(0, 0, options.w, options.h),
@@ -3762,6 +3774,16 @@ pub fn tooltip_key(dialog: SetupDialog, control: u16) -> Option<String> {
     }
     if control == DROPSHIP_LOADOUT {
         return Some(game_options::DROPSHIP_LOADOUT_HELP.into());
+    }
+    if control == COMPUTER_TAKEOVER {
+        return Some(
+            if dialog.wol() {
+                "VERA:ComputerTakeoverOnlineHelp"
+            } else {
+                "VERA:ComputerTakeoverHelp"
+            }
+            .into(),
+        );
     }
     let host = dialog.host;
     if control == AUTO_READY {

@@ -851,6 +851,7 @@ mod tests {
             upgrade_crate_limit: 1024,
             extra_upgrade_crates: true,
             ironmarshal_pathfinding: false,
+            computer_takeover: true,
             teams: Some(*ROOM_TEAMS.end()),
             queue: vec!["Player28".into(), "Player29".into()],
             host_rules,

@@ -1226,6 +1226,12 @@ const HISTORY: &[Writer] = &[
             Variant("Stat", "TurretTurnLimit"),
         ],
     },
+    // Older generators start with an empty field.
+    Writer {
+        layout: 0xEA5B_103E,
+        after: &[0xE780_DEA0],
+        adds: &[Fields("GapGeneratorRuntime", &["cloak_field"])],
+    },
     // The dropship loadout: its settings, each player's picks and what still
     // has to arrive. Older games had none.
     Writer {
@@ -1261,6 +1267,7 @@ const HISTORY: &[Writer] = &[
         after: &[0x9937_4990],
         adds: &[
             Fields("GameSnapshot", &["ironmarshal_sim"]),
+            Fields("GameSnapshotHeader", &["ironmarshal_sim"]),
             // Option discriminants: one zero byte is None; the
             // full described size would insert a whole empty state.
             Filled("Simulation", "congestion", &[0]),
@@ -1322,6 +1329,13 @@ const HISTORY: &[Writer] = &[
         layout: 0x8BDD_67F2,
         after: &[0x8FD1_415D],
         adds: &[Fields("ArmyState", &["fronts", "front_retry"])],
+    },
+    // Phobos InitialStrength retained per reached Rules pass, including its
+    // per-pass clamp against Strength. Older saves keep the flat projection.
+    Writer {
+        layout: 0xCDAE_60BC,
+        after: &[0x8BDD_67F2],
+        adds: &[Fields("ProcessedType", &["phobos_initial_strength"])],
     },
     // Allied reports without travel times use the existing distance estimate.
     Writer {
@@ -1414,6 +1428,13 @@ const HISTORY: &[Writer] = &[
         after: &[0xB2CE_B846],
         adds: &[Fields("ProjectilePayload", &["ice_charge_cell"])],
     },
+    // Phobos `TechnoExt::CanCloakDuringRearm`: older saves have no record of
+    // whether the weapon behind the running rearm timer has DecloakToFire=no.
+    Writer {
+        layout: 0xA322_DF0A,
+        after: &[0xBCC8_2534],
+        adds: &[Fields("Seldom", &["can_cloak_during_rearm"])],
+    },
     // IronMarshal + upstream 2026-12-29 merge layout: follows both the
     // upstream save line and the fork's last published layout, adds nothing.
     // Its id is the traced digest of the merged `GameSnapshot` description.
@@ -1444,11 +1465,27 @@ const HISTORY: &[Writer] = &[
         after: &[0x9AF0_7497],
         adds: &[Fields("DropshipLoadouts", &["choosing"])],
     },
+    // New saves record the VERA20K release that wrote them. Older saves have
+    // no stored version and keep relying on their saved layout id.
+    Writer {
+        layout: 0xF88A_2CE0,
+        after: &[0x9645_885F],
+        adds: &[
+            Fields("GameSnapshot", &["build_version"]),
+            Fields("GameSnapshotHeader", &["build_version"]),
+        ],
+    },
     // Kratos AttachEffect state and the current main branch were added on
     // separate branches.
     Writer {
         layout: 0xAF2F_5E5F,
         after: &[0x9645_885F, 0x8702_DB0C],
+        adds: &[],
+    },
+    // What this merges.
+    Writer {
+        layout: 0x97E3_04EA,
+        after: &[0xF88A_2CE0, 0xAF2F_5E5F],
         adds: &[],
     },
     // What this merges: the upstream AttachEffect/loadout line and the
@@ -1457,6 +1494,67 @@ const HISTORY: &[Writer] = &[
     Writer {
         layout: 0xC2FE_1B90,
         after: &[0xEDA4_5CB1, 0xAF2F_5E5F],
+        adds: &[],
+    },
+    // The cloak field and the later changes on main were saved separately.
+    Writer {
+        layout: 0xC0F5_D3D6,
+        after: &[0xAF2F_5E5F, 0xEA5B_103E],
+        adds: &[],
+    },
+    // The build version and main's later writers were added on separate branches.
+    Writer {
+        layout: 0x9B2E_75EB,
+        after: &[0x97E3_04EA, 0xC0F5_D3D6],
+        adds: &[],
+    },
+    // VERA's Computer Takeover: whether a match has it, who a computer stands
+    // in for, when each player last gave a sign that they are here, and the
+    // orders that hand a House over and give that sign. An older save has it
+    // off, nobody stands in, and no sign was given.
+    Writer {
+        layout: 0xE94A_E689,
+        after: &[0xC0F5_D3D6],
+        adds: &[
+            Fields("HouseState", &["stand_in"]),
+            Fields("ScenarioSession", &["player_signs"]),
+            Fields("GameOptions", &["computer_takeover"]),
+            Variant("Command", "HandOver"),
+            Variant("Command", "Presence"),
+        ],
+    },
+    // The build version and Computer Takeover were added on separate branches.
+    Writer {
+        layout: 0xD86A_0673,
+        after: &[0x9B2E_75EB, 0xE94A_E689],
+        adds: &[],
+    },
+    // Phobos InitialStrength and the later main branch were added on separate
+    // branches.
+    Writer {
+        layout: 0x92CD_CCB9,
+        after: &[0xCDAE_60BC, 0xE94A_E689],
+        adds: &[],
+    },
+    // Merges the Phobos InitialStrength branch with the build-version save
+    // branch.
+    Writer {
+        layout: 0xD894_48FC,
+        after: &[0xD86A_0673, 0x92CD_CCB9],
+        adds: &[],
+    },
+    // The Phobos re-cloak-during-rearm field and the later main branch were
+    // added on separate branches.
+    Writer {
+        layout: 0xB6DD_0726,
+        after: &[0xD894_48FC, 0xA322_DF0A],
+        adds: &[],
+    },
+    // What this merges: the IronMarshal line and the upstream build-version,
+    // Computer Takeover, InitialStrength and re-cloak line. Adds nothing.
+    Writer {
+        layout: 0xE51C_4D6B,
+        after: &[0xC2FE_1B90, 0xB6DD_0726],
         adds: &[],
     },
 ];
@@ -1607,22 +1705,6 @@ pub(super) fn ends() -> Vec<u32> {
         .map(|writer| writer.layout)
         .filter(|layout| !merged().any(|later| later.after.contains(layout)))
         .collect()
-}
-
-/// Whether a save with layout `source` stores the `ironmarshal_sim` header
-/// fingerprint. Readers of historical metadata must not read those eight bytes
-/// out of the world body.
-pub(in crate::sim::snapshot) fn has_ironmarshal_header(source: u32) -> bool {
-    let at = find(source);
-    at < HISTORY.len()
-        && HISTORY
-            .iter()
-            .zip(lineage(at))
-            .filter(|&(_, own)| own)
-            .flat_map(|(writer, _)| writer.adds)
-            .any(|change| {
-                matches!(change, Fields("GameSnapshot", fields) if fields.contains(&"ironmarshal_sim"))
-            })
 }
 
 /// Whether a save with layout `source` can hold `value`.

@@ -335,6 +335,7 @@ fn retail_goldst_initial_scenario() -> crate::headless_scenario::HeadlessScenari
         upgrade_crate_limit: 0,
         extra_upgrade_crates: false,
         ironmarshal_pathfinding: false,
+        computer_takeover: false,
         ally_change_allowed: true,
         bans: Default::default(),
         teams: None,
