@@ -3593,3 +3593,24 @@ WIN 46619，但 Death1 平 4/4 对 2/4、PowDrKeg 败 34159，是唯一退步格
 4/6 破 Death1（41416/54165）与 yuri 1v1（上限 6 败 36270）；建卖在 `rX` Death7
 触发（23746 排队 harv 11 → 25051 卖掉 harv 13 → 25111/27271 → 28216/29806 →
 30796/35131）。详细数据见 `docs/ironmarshal/AI-2.0-VALIDATION.md` 第五阶段。
+
+## 第六轮（2026-12-31 Plan/Trigger 分层与开局默认）
+
+Wasm `f332f5530c0b8178162ee0139708adbdc2453c8d8dd9e5e628620b7955251ccc`
+（`feature/ai-2x-plan`，49,216 字节）。矩阵（`target/ai2x-lab/plan5`，同哈希的
+`plan4` 补 sov/amz13/roulette/death1）：sov WIN 23395，all DRAW 40000，
+yuri DRAW 40000，amz1 WIN 27668，amz7 WIN 23438，amz13 WIN 25669，cut65 WIN
+27032，death1 DRAW 60000（4/4 对 3/4），death7 LOSS 55336，powdrkeg LOSS 32910，
+roulette WIN 43335（4/4 对 0/4）；全部 stopped=no、audit=0、domains=0xf，ops 最高
+415781（roulette 单席，超 400k 验证目标但低于 500k 硬上限），11 局 resell=0；
+flat120 无 Bot 哈希 `d1d94e344859438c`。
+
+本轮把固定决策抽成纯逻辑 `strategic/plan.rs`：`Doctrine`（默认打开苏军兵营优先、
+单只侦察狗、矿田精炼厂上限 25 格/厂上限 5、4 矿车/厂硬上限与建卖兜底）、
+`build_order` 数据表、`Trigger`/`PlanStep`/`PlanState`（侦察狗走 `opening_dog_step`，
+开局阶段 `opening_phase`）、Rule 纯函数（矿车/精炼厂/建卖/矿田测量）与建造通道
+仲裁 `choose_build`（电力 > 计划步骤 > 建卖）；矿田调查改成分页推进
+（`kd_ore_survey_step`，每访问一页，达到 101 格即停）。单测 plan.rs 6 项、policy.rs
+3 项通过。与第五阶段相比 1v1 更快、roulette 提前获胜，但 death1 胜转平（4/4 对
+3/4）、death7/powdrkeg 平转败，作为下一轮战场决策修复目标；架构与迁移表见
+`docs/ironmarshal/AI-2.0-ARCHITECTURE.md`，验收见 `AI-2.0-VALIDATION.md` 第六阶段。

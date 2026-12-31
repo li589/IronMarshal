@@ -22,7 +22,7 @@ pub(crate) use adapter::units::{army_size, collect, count_standing, distance2, o
 pub(crate) use economy::legacy::*;
 pub(crate) use operations::{deploy, recovery::*};
 pub(crate) use runtime::{doctrine_state::*, state::*};
-pub(crate) use strategic::{decision, decision::Mode, legacy::*};
+pub(crate) use strategic::{decision, decision::Mode, legacy::*, plan};
 pub(crate) use tactical::{opening::*, playbook::*};
 pub(crate) use world_model::{intel::scan_enemy_composition, memory::*};
 pub(crate) use vera20k_sdk::prelude::*;

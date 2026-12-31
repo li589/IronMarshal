@@ -903,6 +903,10 @@ pub(crate) const SLOTS: usize = 27;
 const _: () = assert!(decision::SLOT_MCV == MCV && decision::SLOT_YARD == YARD);
 const _: () = assert!(decision::SLOT_DEPOT == DEPOT && decision::SLOT_LAB == LAB);
 const _: () = assert!(decision::RULE_SLOTS == SLOTS);
+const _: () = assert!(plan::SLOT_POWER == POWER && plan::SLOT_BARRACKS == BARRACKS);
+const _: () = assert!(plan::SLOT_REFINERY == REFINERY && plan::SLOT_WAR_FACTORY == WAR_FACTORY);
+const _: () = assert!(plan::SLOT_RADAR == RADAR && plan::SLOT_LAB == LAB);
+const _: () = assert!(plan::SLOT_DEFENSE == DEFENSE && plan::SLOT_DEPOT == DEPOT);
 /// Resolved [SuperWeaponTypes] refs per side (super1, super2, chrono warp).
 pub(crate) static SW_TYPES: [[AtomicI64; 3]; 3] = [const { [const { AtomicI64::new(0) }; 3] }; 3];
 

@@ -188,3 +188,44 @@
 | 建卖触发方式对照（`r5`） | 把建卖从「矿车低于战争工厂目标时补」改成「补到每精炼厂 4 辆」 | amz1 WIN 32,325 → WIN 33,878（25,441 帧排队 harv 14、27,331 帧卖掉 harv 15），其余 1v1 同基线；因此保留仅在矿车不足时触发的兜底 |
 
 矿田诊断（`diag-eco`/`diag-fields`）：amz1 基地 16/28/44 格内分别有 95/120/257 个矿格（折合 23,700/28,475/66,950 资金）；Death1 各席 28 格内有 114–176 个矿格。25 格/厂上限在 amz1 为 5 座、在 Death1 为 5–7 座封顶，会压低 4v4 的精炼厂/矿车规模并改变前线兵力节奏，是 Death1/PowDrKeg 退步的主因。原始日志：`target/ai2x-lab/r6`（最终全矩阵与 flat120）、`rAO`、`rAP`、`rAQ`、`rW`、`rX`、`rAB`、`rAF`、`rAK`、`rAI`、`rZ`、`rT`、`rAL`、`rQ`、`rD`、`r5`、`diag-eco`、`diag-fields`。
+
+## 第六阶段验收（2026-12-31 Plan/Trigger 分层与开局默认）
+
+**结论：** 按确认的架构方案落地了纯逻辑的 Doctrine / Trigger / Plan / Rule / 建造通道仲裁（`strategic/plan.rs`），并把苏军兵营优先开局、单只侦察狗、矿田精炼厂上限切为默认。1v1 胜局明显加快（sov 27,233 → 23,395、amz1 32,325 → 27,668、cut65 28,289 → 27,032、amz13 25,028 → 25,669、amz7 21,348 → 23,438），all/yuri 保持平局，roulette 提前到 WIN 43,335；按用户决定接受 4v4 的退步作为下一轮战场决策的修复目标：death1 由 WIN 59,288 变为 DRAW 60,000（4/4 对 3/4，较消融 `rAQ` 的 4/4 对 2/4 改善），death7 由 DRAW 2/4 变为 LOSS 55,336，powdrkeg 由 DRAW 1/4 变为 LOSS 32,910。
+
+- 代码：`feature/ai-2x-plan`，引擎仍为 `3400e9e562`，未改引擎、SDK 或零售数据。
+- Wasm SHA-256：`f332f5530c0b8178162ee0139708adbdc2453c8d8dd9e5e628620b7955251ccc`（49,216 字节）。
+- 纯单测：`rustc --edition=2024 --test src/strategic/plan.rs` 6 项通过；`rustc --edition=2024 --test src/policy.rs` 3 项通过。
+- 对照基线为第五阶段 `6455e44d788b8509c37ed53fc258476267a5ee7b4b67f9cc1230d82ab21b2290`（`r6` 日志）；本阶段矩阵日志 `plan5`（`sov`/`amz13`/`roulette`/`death1` 取自同一 wasm 哈希的 `plan4` 运行）。
+
+| 验收项 | 第五阶段（安全默认） → 本阶段（开局默认） |
+|---|---|
+| sov-brutal | WIN 27,233 → WIN 23,395 |
+| all-brutal | DRAW 40,000 → DRAW 40,000 |
+| yuri-brutal | DRAW 40,000 → DRAW 40,000 |
+| amz1 / amz7 / amz13 | WIN 32,325 / 21,348 / 25,028 → WIN 27,668 / 23,438 / 25,669 |
+| cut65 | WIN 28,289 → WIN 27,032 |
+| death1 (4v4) | WIN 59,288 (4/4 对 0/4) → DRAW 60,000 (4/4 对 3/4) |
+| death7 (4v4) | DRAW 60,000 (2/4 对 4/4) → LOSS 55,336 |
+| powdrkeg (4v4) | DRAW 60,000 (1/4 对 4/4) → LOSS 32,910 |
+| roulette (4v4) | WIN 58,985 (4/4 对 0/4) → WIN 43,335 (4/4 对 0/4) |
+| 算力与公平 | 11 局全部 `stopped=no`、`bot_audit=0`、`domains=0xf`；ops 最高 415,781（roulette 单席，超过 400,000 验证目标 15,781，仍低于 500,000 引擎硬上限；其余格最高 341,488）；11 局 `resell=0` |
+| 无 Bot 寻路守卫 | `ironmarshal_sim=0`，`flat120 final_hash=d1d94e344859438c`（引擎未改） |
+
+### 本阶段机制（架构落地）
+
+- **`strategic/plan.rs`（纯逻辑，无 SDK、无状态）**：
+  - `Doctrine` + `DOCTRINE` 收拢原 `production.rs`/`expedition.rs`/`runtime/mod.rs` 的开关并切换默认：`open_bar_first=true`（苏军）、`scout_dogs=1`、`dog_from=0`、`dog_until=6000`、`eco_ref_cap_on=true`、`ore_cells_per_ref=25`、`ore_radius=28`、`ref_cap_max=5`、`harv_per_ref=4`、`resell_on=true`、`yuri_cap=false`、`take_sov_inf=true`、`yuri_harv=true`、`sov_train_order=true`。
+  - `build_order(side, d)` 数据表：苏军兵营优先 / 苏军经典 / 盟军 / 尤里四张 22 项建造计划，尤里保留 99 号 NAPSIS 槽；`OPENING_PLAN` 把电厂→兵营→侦察狗→精炼厂→战争工厂写成带触发器的步骤，单测断言其与苏军兵营优先表前缀一致。
+  - `Trigger`（`MatchStart` / `FrameWindow` / `Side` / `SideNot` / `Phase` / `AtLeast` / `Below` / `Event`）、`Metric`、`OpeningPhase`、`PlanStep`（4 个触发器合取）、`PlanState`；`opening_dog_step(&DOCTRINE)` 供侦察狗生产判断，`opening_phase(view)` 推导开局阶段。
+  - Rule 纯函数：`harv_cap`、`train_harvester_target`、`resell_harvester_target`、`resell_max_harvesters`、`ref_cap_for_cells`、`ore_cells_for_max_cap`、`ore_scan_due`、`resell_eligible`。
+  - 建造通道仲裁 `BuildIntent` / `choose_build(power, plan_slot, resell_ready)`：电力闭环 > 建造计划步骤 > 建卖兜底 > 空闲。
+- **接线**：`production.rs` 用 `plan::build_order` 与 `plan::choose_build` 重排 `kd_build`（行为与旧优先级链一致），建卖判定改走 `resell_eligible`，训练/矿车上限走 Rule；`expedition.rs` 侦察狗生产改走 `opening_dog_step` 触发器，仍保留指定一只侦察狗走公共航点、其余守家；`runtime/mod.rs` 读取 `DOCTRINE.take_sov_inf` / `scout_dogs`；`runtime/state.rs` 用编译期断言把 `plan::SLOT_*` 与现有槽位常量锁死；`runtime/doctrine_state.rs` 增加 `KD_PLAN_PHASE` 与 `KD_ECO_SCAN_*` 调查状态。
+- **矿田调查分页**：`kd_ore_survey_step` 在每次访问推进一页（32 个矿格），达到 `ref_cap_max` 所需矿格数（默认 101）即停，避免单帧扫完 57×57 格；调查仍由首次精炼厂步骤触发（`kd_ref_cap` 启动），因此上限锁存从 3,256 帧推迟到约 3,301 帧，矩阵结果与一次性扫描一致（`sov` 23,395、`amz1` 27,668、`death1` 4/4 对 3/4、`roulette` WIN 43,335）。
+- **文档**：`docs/ironmarshal/AI-2.0-ARCHITECTURE.md` 更新为分层架构、触发器/计划/规则/仲裁模型与下一轮迁移表。
+
+### 已知残留与下一轮目标
+
+- `roulette` 单席 ops 峰值 415,781 超出 400,000 验证目标（低于 500,000 硬上限，`stopped=no`）；后续用统一 `WorldView` 快照合并重复扫描、限制同帧重扫描来压回 400,000 以内。
+- `death7` LOSS 55,336、`powdrkeg` LOSS 32,910 是默认开局后的退步；下一轮按架构表第 1–2 项做单位命令通道 owner + lease 与真正的战场决策（波次承诺/预备队、守家 vs 进攻取舍、目标选择、兵种组成响应），以这两格为主要修复目标。
+- 单位命令通道租约、`Once`/`While`/`Edge` 触发器语义、按地图 profile 选择开局变体尚未落地，已在架构文档“下一轮改什么”列出。

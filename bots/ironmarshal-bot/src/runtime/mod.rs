@@ -68,6 +68,7 @@ pub(crate) fn tick() {
     };
     st(&KD_YARD_POS, yard_cell.0);
     let now = i64::from(frame());
+    crate::economy::production::kd_ore_survey_step(house, now);
 
     // Crisis relocation: the 450-frame footprint-clear delay and the pack
     // order own the tick while the yard is being packed up.
@@ -94,10 +95,10 @@ pub(crate) fn tick() {
     } else {
         // Soviet barracks: nobody else pulls the finished product, so the
         // first ready dog/engineer wedged the factory for the whole match.
-        if crate::economy::production::KD_TAKE_SOV_INF {
+        if crate::plan::DOCTRINE.take_sov_inf {
             kd_take_infantry();
         }
-        if KD_SCOUT_ALL || crate::economy::production::KD_SCOUT_DOGS > 0 {
+        if KD_SCOUT_ALL || crate::plan::DOCTRINE.scout_dogs > 0 {
             expedition::kd_scout_dogs(yard_cell, now);
         }
         expedition::kd_oil_raids(yard_cell, now);

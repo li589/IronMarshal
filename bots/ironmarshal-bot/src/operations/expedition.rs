@@ -81,7 +81,7 @@ pub(crate) fn kd_oil_raids(yard_cell: Cell, frame: i64) {
     // Top up engineers (target 3) through barracks, well clear of infantry queue.
     let eng_n = count_standing(ENGINEER);
     let iq = get(house, Prop::Factory_Infantry_Queued).unwrap_or(0);
-    if eng_n < crate::economy::production::KD_OIL_ENGINEERS
+    if eng_n < plan::DOCTRINE.oil_engineers
         && !ty(ENGINEER).is_none()
         && count_standing(BARRACKS) > 0
         && iq == 0
@@ -198,13 +198,23 @@ pub(crate) fn kd_scout_dogs(yard_cell: Cell, frame: i64) {
     let dog_ty = ty(SCOUT_UNIT);
     let dogs_n = count_standing(SCOUT_UNIT);
     let iq = get(house, Prop::Factory_Infantry_Queued).unwrap_or(0);
+    let side = ld(&SIDE);
+    let d = &plan::DOCTRINE;
+    let need_barracks = side == plan::SIDE_SOVIET
+        && dogs_n < d.scout_dogs
+        && frame >= d.dog_from
+        && frame <= d.dog_until;
+    let view = plan::WorldView {
+        side,
+        frame,
+        dogs: dogs_n,
+        barracks: if need_barracks { count_standing(BARRACKS) } else { 0 },
+        ..plan::WorldView::default()
+    };
+    let state = plan::PlanState { started: true, ..plan::PlanState::default() };
     // Keep a few scout dogs for map fog reveal (cheap, never touches heavy queue).
-    if (ld(&SIDE) == 0 || crate::runtime::KD_SCOUT_ALL)
-        && dogs_n < crate::economy::production::KD_SCOUT_DOGS
-        && frame >= crate::economy::production::KD_DOG_FROM
-        && frame <= crate::economy::production::KD_DOG_UNTIL
+    if plan::opening_dog_step(&plan::DOCTRINE).fired(&view, &state)
         && !dog_ty.is_none()
-        && count_standing(BARRACKS) > 0
         && iq == 0
         && frame - ld(&KD_INF_Q_AT) >= 900
     {
