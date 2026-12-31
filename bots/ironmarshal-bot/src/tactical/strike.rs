@@ -98,11 +98,19 @@ fn release_stuck_orders(frame: i64) {
 /// (a tank already on an attack-move keeps its destination) and true for an
 /// attack on a visible building (a tank attack-moving elsewhere is recalled
 /// to fight it). A tank already in Mission::Attack is fighting and stays.
-fn ready_ground(tanks: &[Techno], striking: bool, ready: &mut [Techno]) -> usize {
+fn ready_ground(
+    tanks: &[Techno],
+    striking: bool,
+    frame: i64,
+    ready: &mut [Techno],
+) -> usize {
     let mut n = 0usize;
     for &unit in tanks {
         if n >= ready.len() {
             break;
+        }
+        if !lease_can_claim(unit, OrderOwner::Strike, frame) {
+            continue;
         }
         if !KD_READY_FILTER_ON {
             ready[n] = unit;
@@ -213,18 +221,24 @@ fn kd_air_strikes_other(yard_cell: Cell, frame: i64) {
     if enough && frame - ld(&KD_GROUND_AT) >= ground_delay && ld(&THREAT_NEAR) < 8 {
         let mut ready = [Techno(NO_HANDLE); 96];
         let target = kd_pick_enemy_building(yard_cell);
-        let rn = ready_ground(&tanks[..tn.min(96)], target.is_some(), &mut ready);
+        let rn = ready_ground(&tanks[..tn.min(96)], target.is_some(), frame, &mut ready);
         if rn > 0 {
-            let send = (rn - (rn / 4).max(1)).max(1);
+            let send = if plan::DOCTRINE.wave_threat_keep {
+                plan::wave_send_count(rn as i64, ld(&THREAT_NEAR)) as usize
+            } else {
+                (rn - (rn / 4).max(1)).max(1)
+            };
             if let Some((target_b, tcell)) = target {
                 remember_enemy_building(tcell, frame);
                 if send_order(me(), &Order::attack(&ready[..send], target_b)).is_ok() {
+                    lease_claim(&ready[..send], OrderOwner::Strike, frame, 600);
                     st(&KD_GROUND_AT, frame);
                     st(&WAVES, ld(&WAVES) + 1);
                 }
             } else {
                 let go_cell = push_cell(yard_cell, frame, &tanks[..tn.min(96)]);
                 if go_cell.0 != yard_cell.0 && order_attack_move(&ready[..send], go_cell) {
+                    lease_claim(&ready[..send], OrderOwner::Strike, frame, 600);
                     st(&KD_GROUND_AT, frame);
                     st(&WAVES, ld(&WAVES) + 1);
                 }

@@ -79,6 +79,7 @@ fn release(yard_cell: Cell, frame: i64) {
     }
     if n > 0 {
         let _ = order_attack_move(&alive[..n], yard_cell);
+        lease_release(&alive[..n], OrderOwner::Escort);
     }
     st(&SQUAD_TASK, 0);
     st(&SQUAD_AT, frame);
@@ -204,8 +205,11 @@ fn dispatch(yard_cell: Cell, frame: i64) {
     st(&SQUAD_DISPATCHED, ld(&SQUAD_DISPATCHED) + 1);
     let enemy = Techno(ld(&ORE_THREAT_ENEMY));
     if !enemy.is_none() && send_order(me(), &Order::attack(&picked[..picked_n], enemy)).is_ok() {
+        lease_claim(&picked[..picked_n], OrderOwner::Escort, frame, MAX_TASK_FRAMES);
         return;
     }
     let guard = guard_cell(site, yard_cell);
-    let _ = order_attack_move(&picked[..picked_n], guard);
+    if order_attack_move(&picked[..picked_n], guard) {
+        lease_claim(&picked[..picked_n], OrderOwner::Escort, frame, MAX_TASK_FRAMES);
+    }
 }

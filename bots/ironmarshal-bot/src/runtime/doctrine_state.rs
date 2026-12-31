@@ -43,3 +43,6 @@ pub(crate) static KD_RESELL_CELL: AtomicI64 = AtomicI64::new(0);
 pub(crate) static KD_RESELL_HANDLE: AtomicI64 = AtomicI64::new(0);
 pub(crate) static KD_RESELL_AT: AtomicI64 = AtomicI64::new(0);
 pub(crate) static KD_RESELL_HARV0: AtomicI64 = AtomicI64::new(0);
+pub(crate) static KD_LEASE_HANDLE: [AtomicI64; 48] = [const { AtomicI64::new(0) }; 48];
+pub(crate) static KD_LEASE_OWNER: [AtomicI64; 48] = [const { AtomicI64::new(0) }; 48];
+pub(crate) static KD_LEASE_UNTIL: [AtomicI64; 48] = [const { AtomicI64::new(0) }; 48];

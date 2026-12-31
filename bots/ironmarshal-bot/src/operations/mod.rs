@@ -2,6 +2,7 @@
 
 mod deploy;
 pub(crate) mod expedition;
+pub(crate) mod orders;
 pub(crate) mod recovery;
 pub(crate) mod squad;
 

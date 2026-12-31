@@ -229,3 +229,34 @@
 - `roulette` 单席 ops 峰值 415,781 超出 400,000 验证目标（低于 500,000 硬上限，`stopped=no`）；后续用统一 `WorldView` 快照合并重复扫描、限制同帧重扫描来压回 400,000 以内。
 - `death7` LOSS 55,336、`powdrkeg` LOSS 32,910 是默认开局后的退步；下一轮按架构表第 1–2 项做单位命令通道 owner + lease 与真正的战场决策（波次承诺/预备队、守家 vs 进攻取舍、目标选择、兵种组成响应），以这两格为主要修复目标。
 - 单位命令通道租约、`Once`/`While`/`Edge` 触发器语义、按地图 profile 选择开局变体尚未落地，已在架构文档“下一轮改什么”列出。
+
+## 第七阶段验收（2026-12-31 通道租约与战场规则）
+
+**结论：** 在第六阶段 Plan/Trigger/Rule 分层上补齐了单位命令通道 owner + lease（`OrderOwner`/`OrderLease` + `operations/orders.rs` 48 槽租约表）、`Once`/`While`/`Edge` 触发器语义、尤里兵营优先开局，以及两条战场规则（守家全图召回、受威胁时保留半个地面波次）。标准矩阵：Death7 由 LOSS 55,336 变为 **DRAW 60,000（4/4 对 4/4）**，Death1 保持 DRAW 60,000（4/4 对 3/4），1v1 与 all/yuri 结果与第六阶段一致，roulette 仍 WIN 46,185（4/4 对 0/4），全部 11 局 ops 峰值压回 400,000 以内（最高 363,196）；PowDrKeg 仍 LOSS 32,898，作为下一轮战场决策目标。
+
+- 代码：`feature/ai-2x-arbiter`，引擎仍为 `3400e9e562`，未改引擎、SDK 或零售数据。
+- Wasm SHA-256：`7a281638594f5e2f563b9728c6fee65bc83bdd35d35deb854f8abc4ad33f086e`（50,252 字节）。
+- 纯单测：`rustc --edition=2024 --test src/strategic/plan.rs` 9 项通过；`policy.rs` 3 项通过。
+- 对照基线为第六阶段 `f332f5530c0b8178162ee0139708adbdc2453c8d8dd9e5e628620b7955251ccc`（`plan5`/`plan4` 日志）；本阶段矩阵日志 `arb4`。
+
+| 验收项 | 第六阶段 → 本阶段 |
+|---|---|
+| sov-brutal | WIN 23,395 → WIN 23,395 |
+| all-brutal | DRAW 40,000 → DRAW 40,000 |
+| yuri-brutal | DRAW 40,000 → DRAW 40,000 |
+| amz1 / amz7 / amz13 | WIN 27,668 / 23,438 / 25,669 → WIN 27,668 / 23,438 / 25,669 |
+| cut65 | WIN 27,032 → WIN 27,032 |
+| death1 (4v4) | DRAW 60,000 (4/4 对 3/4) → DRAW 60,000 (4/4 对 3/4) |
+| death7 (4v4) | LOSS 55,336 → **DRAW 60,000 (4/4 对 4/4)** |
+| powdrkeg (4v4) | LOSS 32,910 → LOSS 32,898（残留） |
+| roulette (4v4) | WIN 43,335 (4/4 对 0/4) → WIN 46,185 (4/4 对 0/4) |
+| 算力与公平 | 11 局全部 `stopped=no`、`bot_audit=0`、`domains=0xf`；ops 最高 363,196（Death7），全部低于 400,000；death7 `resell=1`，其余 10 局 `resell=0` |
+| 无 Bot 寻路守卫 | `ironmarshal_sim=0`，`flat120 final_hash=d1d94e344859438c`（引擎未改） |
+
+### 本阶段机制
+
+- **触发器语义**（`strategic/plan.rs`）：新增 `TriggerMode::{Once, While, Edge}` 与 `PlanState::{prev, done}` + `PlanState::step_active(index, step, view)`；`While` 持续激活、`Edge` 仅在假→真跳变激活、`Once` 每个 `PlanState` 最多一次，均有单测。
+- **尤里兵营优先开局**：新增 `ORDER_YURI_BAR_FIRST`（含 99 号 NAPSIS 槽），`build_order` 在 `open_bar_first && yuri_bar_first` 时为尤里选择兵营优先；`Doctrine` 增加 `yuri_bar_first`、`lease_arbiter`、`defend_recall_all`、`wave_threat_keep` 开关。
+- **单位命令通道租约**：`OrderOwner` 优先级 `Recovery(50) > Defense(40) = Strike(40) > Escort(20) > Scout(10) > None(0)`；`OrderLease { handle, owner, until }` 纯逻辑在 `plan.rs`，运行时表 `KD_LEASE_HANDLE/OWNER/UNTIL`（48 槽）与 `lease_can_claim/lease_claim/lease_release` 在 `operations/orders.rs`。`defense` 对 AA 集火与召回单位租用 300/360 帧，`strike` 对地面波次单位租用 600 帧，`squad` 派遣护矿租用任务时长并在释放时清理，`expedition` 侦察狗移动前检查 Scout 租约并租用 300 帧。
+- **战场规则**：`defend_recall_radius2(threat, near_units)` 在威胁 ≥4 或（威胁 ≥2 且家边无防守单位）时全图召回，否则 30 格；`wave_send_count(ready, threat_near)` 常规留 1/4 在家、威胁 ≥2 时留 1/2、至少投入 1 辆；`strike` 使用后者，`defense` 使用前者。
+- **消融记录**：严格 `Defense > Strike` 租约优先级使 Death1 掉到 1/4 存活（`arb1`）；严格 `Strike > Defense` 使 `all` 由平转败（`arb2`）；同级 + 不因租约过滤护矿候选保留 `all` DRAW 40,000、Death1 4/4 对 3/4、Death7 4/4 对 4/4（`arb4`）；`squad` 候选过滤租约单独消融让 `all` 变 LOSS 28,439（`ab-ns`）；关闭尤里兵营优先后 Death1 3/4、Death7 LOSS 53,531（`arb-yb`）；关闭守家全图召回与威胁波次保留后 Death1 LOSS 0/4、Death7 4/4 对 3/4（`arb-nr`）；整体关闭租约后 Death1 4/4 对 3/4、Death7 4/4 对 4/4（`arb-nl`）。原始日志：`target/ai2x-lab/arb4`、`arb1`–`arb3`、`arb-yb`、`arb-nr`、`arb-nl`、`ab-ns`。

@@ -35,8 +35,8 @@ pub(crate) fn kd_home_defense(yard_cell: Cell, frame: i64) {
         if !target.is_none() {
             let mut aa = [Techno(NO_HANDLE); 32];
             let an = collect_aa(&mut aa, 0);
-            if an > 0 {
-                let _ = send_order(me(), &Order::attack(&aa[..an.min(32)], target));
+            if an > 0 && send_order(me(), &Order::attack(&aa[..an.min(32)], target)).is_ok() {
+                lease_claim(&aa[..an.min(32)], OrderOwner::Defense, frame, 300);
             }
         }
     }
@@ -53,11 +53,23 @@ pub(crate) fn kd_home_defense(yard_cell: Cell, frame: i64) {
     // stacked the whole army on the construction yard and the base choke.
     let rally = if KD_DEF_PROMPT { rally_cell(yard_cell) } else { yard_cell };
     let mut units = [Techno(NO_HANDLE); 96];
-    let mut n = collect_near(VEHICLE2, yard_cell, &mut units, 0);
-    n = collect_near(VEHICLE, yard_cell, &mut units, n);
-    n = collect_near(INFANTRY, yard_cell, &mut units, n);
-    n = collect_near(INFANTRY2, yard_cell, &mut units, n);
-    n = collect_near(ANTI_AIR, yard_cell, &mut units, n);
+    let mut n = collect_near(VEHICLE2, yard_cell, &mut units, 0, DEFEND_RADIUS2);
+    n = collect_near(VEHICLE, yard_cell, &mut units, n, DEFEND_RADIUS2);
+    n = collect_near(INFANTRY, yard_cell, &mut units, n, DEFEND_RADIUS2);
+    n = collect_near(INFANTRY2, yard_cell, &mut units, n, DEFEND_RADIUS2);
+    n = collect_near(ANTI_AIR, yard_cell, &mut units, n, DEFEND_RADIUS2);
+    let recall_r2 = if plan::DOCTRINE.defend_recall_all {
+        plan::defend_recall_radius2(threat, n as i64)
+    } else {
+        DEFEND_RADIUS2
+    };
+    if recall_r2 > DEFEND_RADIUS2 {
+        n = collect_near(VEHICLE2, yard_cell, &mut units, 0, recall_r2);
+        n = collect_near(VEHICLE, yard_cell, &mut units, n, recall_r2);
+        n = collect_near(INFANTRY, yard_cell, &mut units, n, recall_r2);
+        n = collect_near(INFANTRY2, yard_cell, &mut units, n, recall_r2);
+        n = collect_near(ANTI_AIR, yard_cell, &mut units, n, recall_r2);
+    }
     let mut ready = [Techno(NO_HANDLE); 96];
     let mut rn = 0usize;
     for &unit in &units[..n.min(96)] {
@@ -70,13 +82,16 @@ pub(crate) fn kd_home_defense(yard_cell: Cell, frame: i64) {
         if KD_DEF_PROMPT && m == Mission::Attack as i64 {
             continue;
         }
+        if !lease_can_claim(unit, OrderOwner::Defense, frame) {
+            continue;
+        }
         if rn < ready.len() {
             ready[rn] = unit;
             rn += 1;
         }
     }
-    if rn > 0 {
-        let _ = order_attack_move(&ready[..rn], rally);
+    if rn > 0 && order_attack_move(&ready[..rn], rally) {
+        lease_claim(&ready[..rn], OrderOwner::Defense, frame, RECALL_COOLDOWN);
     }
 }
 
@@ -110,7 +125,13 @@ fn collect_aa(units: &mut [Techno], mut n: usize) -> usize {
     n
 }
 
-fn collect_near(slot: usize, yard: Cell, units: &mut [Techno], mut n: usize) -> usize {
+fn collect_near(
+    slot: usize,
+    yard: Cell,
+    units: &mut [Techno],
+    mut n: usize,
+    radius2: i64,
+) -> usize {
     let t = ty(slot);
     if t.is_none() {
         return n;
@@ -131,7 +152,7 @@ fn collect_near(slot: usize, yard: Cell, units: &mut [Techno], mut n: usize) -> 
             }
             let unit = Techno(raw);
             if let Ok(cell) = get(unit, Prop::Cell).map(Cell) {
-                if distance2(cell, yard) <= DEFEND_RADIUS2 {
+                if distance2(cell, yard) <= radius2 {
                     units[n] = unit;
                     n += 1;
                 }

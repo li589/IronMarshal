@@ -56,6 +56,10 @@ pub(crate) struct Doctrine {
     pub take_sov_inf: bool,
     pub yuri_harv: bool,
     pub sov_train_order: bool,
+    pub yuri_bar_first: bool,
+    pub lease_arbiter: bool,
+    pub defend_recall_all: bool,
+    pub wave_threat_keep: bool,
 }
 
 /// Default doctrine: human-like opening (Soviet barracks first, one early
@@ -77,6 +81,10 @@ pub(crate) const DOCTRINE: Doctrine = Doctrine {
     take_sov_inf: true,
     yuri_harv: true,
     sov_train_order: true,
+    yuri_bar_first: true,
+    lease_arbiter: true,
+    defend_recall_all: true,
+    wave_threat_keep: true,
 };
 
 /// Build-order plans as (slot, standing target) lists. The opening steps
@@ -120,14 +128,27 @@ const ORDER_YURI: [(usize, i64); 22] = [
     (SLOT_POWER, 4), (SLOT_POWER, 4),
 ];
 
+const ORDER_YURI_BAR_FIRST: [(usize, i64); 22] = [
+    (SLOT_POWER, 1), (SLOT_BARRACKS, 1), (SLOT_REFINERY, 1), (SLOT_WAR_FACTORY, 1),
+    (SLOT_POWER, 2), (SLOT_RADAR, 1), (SLOT_NAPSIS, 1), (SLOT_LAB, 1),
+    (SLOT_WAR_FACTORY, 2), (SLOT_POWER, 3), (SLOT_REFINERY, 3), (SLOT_WAR_FACTORY, 3),
+    (SLOT_REFINERY, 4), (SLOT_WAR_FACTORY, 4), (SLOT_POWER, 4), (SLOT_WAR_FACTORY, 5),
+    (SLOT_POWER, 4), (SLOT_POWER, 4), (SLOT_POWER, 4), (SLOT_POWER, 4),
+    (SLOT_POWER, 4), (SLOT_POWER, 4),
+];
+
 /// Build plan selected at match start by side and doctrine. The barracks-first
-/// opening only applies to the Soviet side; Allied and Yuri keep their tested
-/// default orders.
+/// opening applies to the Soviet and Yuri sides; Allied keeps its tested
+/// refinery-first order (Allied barracks-first flipped the "all" cell to LOSS).
 pub(crate) fn build_order(side: i64, d: &Doctrine) -> &'static [(usize, i64)] {
     if side == SIDE_ALLIED {
         &ORDER_ALLIED
     } else if side == SIDE_YURI {
-        &ORDER_YURI
+        if d.open_bar_first && d.yuri_bar_first {
+            &ORDER_YURI_BAR_FIRST
+        } else {
+            &ORDER_YURI
+        }
     } else if d.open_bar_first {
         &ORDER_SOVIET_BAR_FIRST
     } else {
@@ -215,6 +236,16 @@ pub(crate) enum PlanAction {
     ScoutDog,
 }
 
+/// How a plan step reacts to its trigger conjunction: continuously while it
+/// holds (`While`), only on the false-to-true transition (`Edge`), or once per
+/// plan state until reset (`Once`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum TriggerMode {
+    Once,
+    While,
+    Edge,
+}
+
 /// A plan step is active when all of its triggers hold. Four slots keep the
 /// table fixed-size and copyable in `no_std`.
 #[derive(Clone, Copy)]
@@ -222,12 +253,49 @@ pub(crate) struct PlanStep {
     pub id: StepId,
     pub action: PlanAction,
     pub triggers: [Option<Trigger>; 4],
+    pub mode: TriggerMode,
 }
 
+/// Plan progress: whether the match plan has started, the current opening
+/// phase, and per-step edge/once memory for up to eight steps.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) struct PlanState {
     pub started: bool,
     pub phase: OpeningPhase,
+    pub prev: [bool; 8],
+    pub done: [bool; 8],
+}
+
+impl PlanState {
+    /// Evaluate a step with its trigger mode and update the edge/once memory.
+    /// `While` steps fire whenever the triggers hold; `Edge` steps fire on
+    /// the first evaluation where they hold; `Once` steps fire at most once
+    /// per `PlanState` until the state is reset.
+    pub(crate) fn step_active(
+        &mut self,
+        index: usize,
+        step: &PlanStep,
+        view: &WorldView,
+    ) -> bool {
+        let cond = step.fired(view, self);
+        let (prev, done) = if index < 8 {
+            (self.prev[index], self.done[index])
+        } else {
+            (false, false)
+        };
+        let active = match step.mode {
+            TriggerMode::While => cond,
+            TriggerMode::Edge => cond && !prev,
+            TriggerMode::Once => cond && !done,
+        };
+        if index < 8 {
+            self.prev[index] = cond;
+            if active && step.mode == TriggerMode::Once {
+                self.done[index] = true;
+            }
+        }
+        active
+    }
 }
 
 /// Read-only snapshot built once per visit by the adapter; unused fields stay
@@ -338,6 +406,7 @@ pub(crate) const OPENING_PLAN: [PlanStep; 5] = [
             None,
             None,
         ],
+        mode: TriggerMode::While,
     },
     PlanStep {
         id: StepId::Barracks,
@@ -348,6 +417,7 @@ pub(crate) const OPENING_PLAN: [PlanStep; 5] = [
             None,
             None,
         ],
+        mode: TriggerMode::While,
     },
     PlanStep {
         id: StepId::ScoutDog,
@@ -358,6 +428,7 @@ pub(crate) const OPENING_PLAN: [PlanStep; 5] = [
             Some(Trigger::AtLeast(Metric::Barracks, 1)),
             Some(Trigger::Below(Metric::Dogs, 1)),
         ],
+        mode: TriggerMode::While,
     },
     PlanStep {
         id: StepId::Refinery,
@@ -368,6 +439,7 @@ pub(crate) const OPENING_PLAN: [PlanStep; 5] = [
             None,
             None,
         ],
+        mode: TriggerMode::While,
     },
     PlanStep {
         id: StepId::WarFactory,
@@ -378,6 +450,7 @@ pub(crate) const OPENING_PLAN: [PlanStep; 5] = [
             None,
             None,
         ],
+        mode: TriggerMode::While,
     },
 ];
 
@@ -393,6 +466,7 @@ pub(crate) fn opening_dog_step(d: &Doctrine) -> PlanStep {
             Some(Trigger::AtLeast(Metric::Barracks, 1)),
             Some(Trigger::Below(Metric::Dogs, d.scout_dogs)),
         ],
+        mode: TriggerMode::While,
     }
 }
 
@@ -453,6 +527,116 @@ pub(crate) fn resell_eligible(view: &WorldView, d: &Doctrine) -> bool {
         && view.harvesters < view.harvester_cap
         && view.money >= RESELL_MONEY_MIN
         && view.queue_idle_frames >= RESELL_IDLE_FRAMES
+}
+
+/// Unit-order channels. Higher priority owners can preempt lower ones; an
+/// active lease blocks lower-priority requesters until it expires or a
+/// higher-priority owner claims the unit.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) enum OrderOwner {
+    #[default]
+    None,
+    Scout,
+    Escort,
+    Strike,
+    Defense,
+    Recovery,
+}
+
+impl OrderOwner {
+    pub(crate) const fn code(self) -> i64 {
+        match self {
+            OrderOwner::None => 0,
+            OrderOwner::Scout => 1,
+            OrderOwner::Escort => 2,
+            OrderOwner::Strike => 3,
+            OrderOwner::Defense => 4,
+            OrderOwner::Recovery => 5,
+        }
+    }
+
+    pub(crate) const fn from_code(code: i64) -> OrderOwner {
+        match code {
+            1 => OrderOwner::Scout,
+            2 => OrderOwner::Escort,
+            3 => OrderOwner::Strike,
+            4 => OrderOwner::Defense,
+            5 => OrderOwner::Recovery,
+            _ => OrderOwner::None,
+        }
+    }
+
+    pub(crate) const fn priority(self) -> i64 {
+        match self {
+            OrderOwner::None => 0,
+            OrderOwner::Scout => 10,
+            OrderOwner::Escort => 20,
+            OrderOwner::Defense => 40,
+            OrderOwner::Strike => 40,
+            OrderOwner::Recovery => 50,
+        }
+    }
+}
+
+/// One unit's order-channel lease: owner plus expiry frame. Pure value type;
+/// the adapter keeps a fixed table of these in runtime statics.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) struct OrderLease {
+    pub handle: i64,
+    pub owner: OrderOwner,
+    pub until: i64,
+}
+
+impl OrderLease {
+    pub(crate) fn active(&self, frame: i64) -> bool {
+        self.handle != 0 && self.owner != OrderOwner::None && frame < self.until
+    }
+
+    pub(crate) fn can_claim(&self, requester: OrderOwner, frame: i64) -> bool {
+        if requester == OrderOwner::None {
+            return false;
+        }
+        !self.active(frame)
+            || self.owner == requester
+            || requester.priority() >= self.owner.priority()
+    }
+
+    pub(crate) fn claim(&mut self, handle: i64, owner: OrderOwner, frame: i64, frames: i64) {
+        self.handle = handle;
+        self.owner = owner;
+        self.until = frame + frames;
+    }
+
+    pub(crate) fn release(&mut self, owner: OrderOwner) {
+        if self.owner == owner {
+            self.owner = OrderOwner::None;
+            self.until = 0;
+        }
+    }
+}
+
+/// Home-defense recall radius: 30 cells normally, the whole map when the base
+/// is under heavy attack (four or more visible attackers) or no defender is
+/// near home while at least one attacker is inside the threat ring.
+pub(crate) fn defend_recall_radius2(threat: i64, near_units: i64) -> i64 {
+    if threat >= 4 || (threat >= 2 && near_units == 0) {
+        i64::MAX
+    } else {
+        900
+    }
+}
+
+/// Tanks committed to a ground wave: keep a quarter home normally, half when
+/// the base is under visible threat, always send at least one.
+pub(crate) fn wave_send_count(ready: i64, threat_near: i64) -> i64 {
+    if ready <= 0 {
+        return 0;
+    }
+    let mut keep = (ready / 4).max(1);
+    if threat_near >= 2 {
+        keep = keep.max(ready / 2);
+    }
+    (ready - keep).max(1)
 }
 
 /// Build-channel request resolved by the arbiter: power closed loop first,
@@ -534,7 +718,10 @@ mod tests {
         assert_eq!(classic[0], (SLOT_POWER, 1));
         assert_eq!(classic[1], (SLOT_REFINERY, 1));
         assert_eq!(build_order(SIDE_ALLIED, &DOCTRINE)[1], (SLOT_REFINERY, 1));
-        assert_eq!(build_order(SIDE_YURI, &DOCTRINE)[1], (SLOT_REFINERY, 1));
+        assert_eq!(build_order(SIDE_YURI, &DOCTRINE)[1], (SLOT_BARRACKS, 1));
+        let yuri_classic =
+            build_order(SIDE_YURI, &Doctrine { open_bar_first: false, ..DOCTRINE });
+        assert_eq!(yuri_classic[1], (SLOT_REFINERY, 1));
     }
 
     #[test]
@@ -585,6 +772,62 @@ mod tests {
         assert!(!resell_eligible(&WorldView { effective_harvesters: 12, ..ready }, &d));
         assert!(!resell_eligible(&WorldView { harvesters: 16, effective_harvesters: 11, ..ready }, &d));
         assert!(!resell_eligible(&ready, &Doctrine { resell_on: false, ..d }));
+    }
+
+    #[test]
+    fn trigger_modes_while_edge_once() {
+        let mut step = opening_dog_step(&DOCTRINE);
+        let mut state = PlanState { started: true, ..PlanState::default() };
+        let view = view_soviet();
+        step.mode = TriggerMode::While;
+        assert!(state.step_active(0, &step, &view));
+        assert!(state.step_active(0, &step, &view));
+        step.mode = TriggerMode::Edge;
+        let mut edge = PlanState { started: true, ..PlanState::default() };
+        assert!(edge.step_active(1, &step, &view));
+        assert!(!edge.step_active(1, &step, &view));
+        assert!(!edge.step_active(1, &step, &WorldView { dogs: 1, ..view }));
+        assert!(edge.step_active(1, &step, &view));
+        step.mode = TriggerMode::Once;
+        let mut once = PlanState { started: true, ..PlanState::default() };
+        assert!(once.step_active(2, &step, &view));
+        assert!(!once.step_active(2, &step, &view));
+        assert!(!once.step_active(2, &step, &WorldView { dogs: 1, ..view }));
+        assert!(!once.step_active(2, &step, &view));
+    }
+
+    #[test]
+    fn order_leases_follow_priority_and_expiry() {
+        let mut lease = OrderLease::default();
+        assert!(lease.can_claim(OrderOwner::Scout, 100));
+        lease.claim(42, OrderOwner::Strike, 100, 300);
+        assert!(lease.active(200));
+        assert!(!lease.active(400));
+        assert!(!lease.can_claim(OrderOwner::Scout, 200));
+        assert!(!lease.can_claim(OrderOwner::Escort, 200));
+        assert!(lease.can_claim(OrderOwner::Strike, 200));
+        assert!(lease.can_claim(OrderOwner::Defense, 200));
+        assert!(lease.can_claim(OrderOwner::Recovery, 200));
+        assert!(lease.can_claim(OrderOwner::Scout, 400));
+        lease.release(OrderOwner::Defense);
+        assert!(lease.active(200));
+        lease.release(OrderOwner::Strike);
+        assert!(!lease.active(200));
+        assert_eq!(OrderOwner::from_code(OrderOwner::Defense.code()), OrderOwner::Defense);
+        assert!(OrderOwner::Defense.priority() >= OrderOwner::Strike.priority());
+        assert!(OrderOwner::Strike.priority() > OrderOwner::Escort.priority());
+        assert!(OrderOwner::Escort.priority() > OrderOwner::Scout.priority());
+    }
+
+    #[test]
+    fn battlefield_rules_scale_recall_and_wave_commitment() {
+        assert_eq!(defend_recall_radius2(2, 3), 900);
+        assert_eq!(defend_recall_radius2(2, 0), i64::MAX);
+        assert_eq!(defend_recall_radius2(4, 5), i64::MAX);
+        assert_eq!(wave_send_count(8, 0), 6);
+        assert_eq!(wave_send_count(8, 2), 4);
+        assert_eq!(wave_send_count(1, 0), 1);
+        assert_eq!(wave_send_count(0, 0), 0);
     }
 
     #[test]

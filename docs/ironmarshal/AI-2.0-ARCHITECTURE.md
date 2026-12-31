@@ -1,6 +1,6 @@
 # IronMarshal AI 2.x — 运行时架构与迁移计划
 
-状态：第六阶段（2026-12-31，`feature/ai-2x-plan`）已把固定决策链抽成纯逻辑的 **Doctrine / Trigger / Plan / Rule** 分层，并落地建造通道仲裁与开局阶段状态；兵营优先开局、单只侦察狗、矿田精炼厂上限已切为默认。此前的第一至第五阶段迁移记录见 [AI 2.x 验收记录](AI-2.0-VALIDATION.md)。不重写制胜策略，不改引擎、SDK 版本或零售数据。
+状态：第七阶段（2026-12-31，`feature/ai-2x-arbiter`）在第六阶段 **Doctrine / Trigger / Plan / Rule / 建造仲裁** 之上补齐了 **单位命令通道 owner + lease**、触发器 `Once`/`While`/`Edge` 语义、尤里兵营优先开局，以及两条战场规则（守家全图召回、受威胁时保留半个波次）；标准矩阵的 `ops` 峰值压回 400,000 以内，Death7 由败转平（4/4 对 4/4）。此前的第一至第六阶段迁移记录见 [AI 2.x 验收记录](AI-2.0-VALIDATION.md)。不重写制胜策略，不改引擎、SDK 版本或零售数据。
 
 ## 设计选择
 
@@ -18,13 +18,13 @@ bots/ironmarshal-bot/src/
 ├── policy.rs              活跃产线/波次的首批整数参数，独立规则测试
 ├── strategic/
 │   ├── decision.rs        独立整数决策规则（纯函数，可单测）
-│   ├── plan.rs            Doctrine / WorldView / Trigger / Plan / Rule / 建造仲裁（纯逻辑，无 SDK）
+│   ├── plan.rs            Doctrine / WorldView / Trigger / Plan / Rule / 通道仲裁（纯逻辑，无 SDK）
 │   └── legacy.rs          旧战略实现（互斥源码回退）
 ├── adapter/               观测入口、己方单位查询、正常订单、拒绝反馈与日志
 ├── runtime/               唯一调度入口、初始化、需要随对局保存的状态
 ├── world_model/           可见敌情扫描、活跃目标查询、有界历史扇区记忆
 ├── economy/               活跃产线/建造、兼容经济与建筑放置
-├── operations/            展开、危机恢复、开图与中立油井任务
+├── operations/            展开、危机恢复、开图与中立油井任务、orders.rs 单位租约表
 └── tactical/              守家、空袭、地面波次与现有战术手册
 ```
 
@@ -54,9 +54,9 @@ WorldView（每 visit 只读快照）
 
 ### Doctrine（数据表）
 
-`strategic/plan.rs::Doctrine` 收拢原先散落在 `production.rs`、`expedition.rs`、`runtime/mod.rs` 的开关：`open_bar_first`、`scout_dogs` / `dog_from` / `dog_until`、`oil_engineers`、`eco_ref_cap_on` / `ore_cells_per_ref` / `ore_radius` / `ref_cap_max`、`harv_per_ref`、`resell_on`、`yuri_cap`、`take_sov_inf`、`yuri_harv`、`sov_train_order`。默认值 `DOCTRINE` 即当前上线配置；测试与消融可以传入变体而不重编 Wasm。
+`strategic/plan.rs::Doctrine` 收拢原先散落在 `production.rs`、`expedition.rs`、`runtime/mod.rs` 的开关：`open_bar_first`、`yuri_bar_first`、`scout_dogs` / `dog_from` / `dog_until`、`oil_engineers`、`eco_ref_cap_on` / `ore_cells_per_ref` / `ore_radius` / `ref_cap_max`、`harv_per_ref`、`resell_on`、`yuri_cap`、`take_sov_inf`、`yuri_harv`、`sov_train_order`、`lease_arbiter`、`defend_recall_all`、`wave_threat_keep`。默认值 `DOCTRINE` 即当前上线配置；测试与消融可以传入变体而不重编 Wasm。
 
-建造计划（`build_order`）按 `(side, doctrine)` 从静态表选择：苏军兵营优先 / 苏军经典 / 盟军 / 尤里四张表；尤里 99 号槽保留 NAPSIS 精神信标。`OPENING_PLAN` 把开局前四步（电厂、兵营、精炼厂、战争工厂）和并行的侦察狗步骤写成带触发器的步骤表，单测断言它与苏军兵营优先建造表前缀一致。
+建造计划（`build_order`）按 `(side, doctrine)` 从静态表选择：苏军兵营优先 / 苏军经典 / 盟军 / 尤里兵营优先 / 尤里经典五张表；尤里 99 号槽保留 NAPSIS 精神信标。默认下苏军与尤里都走兵营优先（`yuri_bar_first=true`；盟军保持精炼厂优先，因为盟军兵营优先让 all 由平局转败）。`OPENING_PLAN` 把开局前四步（电厂、兵营、精炼厂、战争工厂）和并行的侦察狗步骤写成带触发器的步骤表，单测断言它与苏军兵营优先建造表前缀一致。
 
 ### WorldView（快照）
 
@@ -75,7 +75,7 @@ WorldView（每 visit 只读快照）
 | `AtLeast(Metric, n)` / `Below(Metric, n)` | 阈值比较 | 兵营已好、狗数量未达目标 |
 | `Event(Event)` | 语义事件（ThreatNear / QueueIdle / RefsAtCap） | 触发器词汇与测试，供后续计划使用 |
 
-`PlanStep` 是 4 个触发器的合取（全部满足才激活）；`PlanState` 记录计划是否已开始与当前开局阶段。后续可继续扩展 `Once`/`While`/`RisingEdge` 语义、冷却与超时字段，现有执行器只需读 `PlanStep::fired()`。
+`PlanStep` 是 4 个触发器的合取（全部满足才激活）；`PlanState` 记录计划是否已开始、当前开局阶段，以及 8 个步骤的 `prev`/`done` 记忆。`PlanStep::fired()` 给出当前条件是否成立；`PlanState::step_active(index, step, view)` 按 `TriggerMode` 消费：`While` 条件成立期间持续激活，`Edge` 只在假→真跳变时激活，`Once` 每个 `PlanState` 最多激活一次。三种模式均有单测；开局侦察狗与建造步骤使用 `While`，后续一次性/边沿计划可直接复用同一状态机。
 
 ### Plan（固定决策链）
 
@@ -96,17 +96,27 @@ WorldView（每 visit 只读快照）
 | 矿田精炼厂上限 | `ref_cap_for_cells(cells, d)` | 每 25 个可见矿格 1 座，向上取整，1–5 |
 | 矿田测量时机 | `ore_scan_due(frame, last)` / `ore_cells_for_max_cap(d)` | 2,400–15,000 帧，每 3,000 帧一次；每次访问推进一页（32 个矿格），达到上限所需矿格数（默认 101）即停 |
 | 矿车不足建卖兜底 | `resell_eligible(view, d)` | 非尤里、精炼厂达上限、有效矿车 < 战争工厂目标、矿车 < 硬上限、资金 ≥2,000、建造队列空闲 ≥240 帧、无在建/在卖临时厂 |
+| 守家召回半径 | `defend_recall_radius2(threat, near_units)` | 常规 30 格；威胁 ≥4 或（威胁 ≥2 且家边无防守单位）时全图召回 |
+| 地面波次投入 | `wave_send_count(ready, threat_near)` | 常规留 1/4 在家；基地可见威胁 ≥2 时留 1/2；至少投入 1 辆 |
 
 ### Arbiter（通道仲裁）
 
-当前落地的是**建造通道**的优先级仲裁（`choose_build`）：
+**建造通道**优先级（`choose_build`）：
 
 1. `BuildIntent::Power`：低电/电力余量不足且电厂 < 14 时，电厂闭环永远优先（含取消非电厂在建项）。
 2. `BuildIntent::Plan(slot)`：`build_order` 中第一条未满足的步骤。
 3. `BuildIntent::Resell`：精炼厂不足时的建卖兜底（规则命中时才请求）。
 4. `BuildIntent::Idle`。
 
-`kd_build` 不再内嵌 `if/return` 优先级链，而是收集候选后交给 `choose_build` 分支执行。步兵/车辆队列仍按现有 JIT 执行器运行；**单位命令通道（守家/出击/侦察/护矿/开图）的显式 owner + lease 抢占**是下一阶段工作（见下表），当前继续用 Mission 检查与现有冷却避免互相覆盖。
+`kd_build` 收集候选后交给 `choose_build` 分支执行。步兵/车辆队列仍按现有 JIT 执行器运行。
+
+**单位命令通道**：`OrderOwner` 优先级为 `Recovery(50) > Defense(40) = Strike(40) > Escort(20) > Scout(10) > None(0)`；`OrderLease { handle, owner, until }` 记录单位所有权与到期帧，运行时表在 `operations/orders.rs`（48 槽静态数组，键为 Techno handle）：
+
+- `defense`：对集火 AA 与守家召回的地面单位调用 `lease_claim(Defense, 300/360 帧)`；发令前检查 `lease_can_claim(Defense)`。
+- `strike`：地面波次选单位时检查 `lease_can_claim(Strike)`，发令成功后 `lease_claim(Strike, 600 帧)`；空军暂不租用。
+- `squad`：派遣护矿后 `lease_claim(Escort, MAX_TASK_FRAMES)`，释放时 `lease_release(Escort)`；候选选择不做租约过滤（消融中过滤让 `all` 由平局转败）。
+- `expedition`：侦察狗走航点前检查 `lease_can_claim(Scout)`，移动成功后 `lease_claim(Scout, 300 帧)`。
+- `Defense` 与 `Strike` 同为 40：严格 `Defense > Strike` 会让 Death1 掉到 1/4 存活，严格 `Strike > Defense` 会让 `all` 由平转败；同级允许互相覆盖，保持原有同 tick 先后语义，同时低优先级 `Escort`/`Scout` 无法抢占高优先级租约。`lease_arbiter=false` 可整体关闭（消融显示关闭后 Death1 4/4 对 3/4、Death7 4/4 对 4/4，但 roulette ops 峰值回升到 415k 的旧路径；当前默认开启）。
 
 ## 每次访问怎么执行
 
@@ -115,22 +125,23 @@ WorldView（每 visit 只读快照）
 3. 常规访问继续按既定顺序处理步兵、工程师/侦察、车辆/飞机、建筑、守家、空陆出击。保留线程无关的顺序、按帧冷却、产线在途等待和原来的队列 Ready 收货。每次新增扫描前先核对既有观测是否够用。
 4. `world_model` 不下令。活跃目标查询必须在本席视角显式组合 `Visible` 与敌我关系；只记住的坐标只能用于之后的移动，不当作仍然活着的实体。24 槽历史扇区表目前仍主要由兼容策略使用；活跃路线保留原来的最近敌方建筑坐标。
 5. 所有 `House::order` 通过 `adapter::commands` 顺序提交。该边界复用 SDK/宿主的玩家指令校验，不重复扫描、不改变同帧排序，不把入队成功当作执行成功。拒绝反馈仍由 `adapter::feedback` 处理。
-6. 开局默认：苏军电厂 → 兵营 → 单只侦察狗探雾 → 精炼厂 → 战争工厂；精炼厂数量受基地 28 格内可见矿格上限约束；每精炼厂最多 4 辆矿车，矿车不足且条件满足时用建卖精炼厂兜底；尤里保持 3 SMIN + YAREFN 规则。
+6. 开局默认：苏军与尤里电厂 → 兵营 → 精炼厂 → 战争工厂（苏军并出单只侦察狗探雾）；盟军保持精炼厂优先；精炼厂数量受基地 28 格内可见矿格上限约束；每精炼厂最多 4 辆矿车，矿车不足且条件满足时用建卖精炼厂兜底；尤里保持 3 SMIN + YAREFN 规则。
+7. 守家与波次：基地受威胁时守家按 `defend_recall_radius2` 决定 30 格或全图召回，地面波次按 `wave_send_count` 决定保留比例；单位命令通过 `orders.rs` 租约表记录 owner 与到期帧。
 
 ## 下一轮改什么
 
 | 顺序 | 新能力 | 推进条件 |
 |---|---|---|
-| 1 | 单位命令通道的 owner + lease（守家/出击/侦察/护矿/开图），先行为等价再逐项打开 | 解决同 tick 后跑系统覆盖先跑命令的隐患；每个通道每 visit 只执行最高优先级请求 |
-| 2 | 真正的战场决策：波次承诺与预备队、守家 vs 进攻取舍、目标选择（可见建筑/记忆格/公共航点）、兵种组成对敌情响应、卡住释放与集火/撤退微操 | 先修 PowDrKeg 早期压力与 Death1 退步；每项单独消融，标准矩阵不劣于当前基线 |
-| 3 | 按地图 profile（基地附近矿格、出生点距离、玩家数）选择开局/经济 Plan 变体，而不是全局开关 | 用 `WorldView` 的 `ore_cells`/出生点等已有信息参数化；不读隐藏信息 |
-| 4 | 在已有可见情报上输出带年龄、样本数和可信度的兵力/经济估计；触发器增加 `Once`/`While`/`Edge`、冷却与超时 | 先只读诊断，不重复扫敌，不拿记忆伪装成实时事实 |
-| 5 | 离线优化首批整数参数、固定留出集和对手池 | 复用引擎已有 `sim-bench` 批量对比与 `--ai-report-dir`，只晋级可回滚的固定参数产物 |
+| 1 | 继续修 PowDrKeg（当前 LOSS 32,898）与早期受压/队友崩盘：更细的单位租约冲突规则、波次目标选择与撤退/集火微操、守家 vs 进攻取舍 | 每项单独消融，标准矩阵不劣于当前基线（1v1 胜局、all/yuri 平局、Death7 4/4 平局、roulette 胜） |
+| 2 | 按地图 profile（基地附近矿格、出生点距离、玩家数）选择开局/经济 Plan 变体，而不是全局开关 | 用 `WorldView` 的 `ore_cells`/出生点等已有信息参数化；不读隐藏信息 |
+| 3 | 在已有可见情报上输出带年龄、样本数和可信度的兵力/经济估计；触发器增加冷却与超时字段 | 先只读诊断，不重复扫敌，不拿记忆伪装成实时事实 |
+| 4 | 离线优化首批整数参数、固定留出集和对手池 | 复用引擎已有 `sim-bench` 批量对比与 `--ai-report-dir`，只晋级可回滚的固定参数产物 |
+| 5 | 合并重复扫描（统一每 visit 的 WorldView 计数与敌情缓存），继续压缩 ops 峰值 | 当前峰值 363,196（Death7），目标回到 300,000 附近且不改变矩阵结果 |
 
 ## 验收与兼容约定
 
 - 重构不追求不同 Wasm 的 `final_hash` 相同：引擎将模块身份与状态纳入哈希。比较结束帧、胜负、各席建筑/单位损失和开支；同一份 Wasm 重复运行或换线程时才要求哈希相同。
-- `bot_audit` 每席全零、`stopped=no`、`domains=0xf`；500,000 ops 是引擎硬上限，本分支沿用低于 400,000 的较严验证目标，不放宽到旧方案的 450,000。第六阶段 `roulette` 单席峰值 415,781（4v4 大矿田 + 侦察/守家扫描同帧），低于 500,000 硬上限且 `stopped=no`，作为已知残留记录并在下一轮优化。无 Bot 的 `flat120` 仍要求 `ironmarshal_sim=0`、`final_hash=d1d94e344859438c`（合并上游 `3400e9e562` 后的引擎基线）。
-- 纯逻辑单测：`strategic/plan.rs` 6 项、`policy.rs` 3 项通过；构建 `cargo build --locked --release` 通过。
+- `bot_audit` 每席全零、`stopped=no`、`domains=0xf`；500,000 ops 是引擎硬上限，本分支沿用低于 400,000 的较严验证目标，不放宽到旧方案的 450,000。第七阶段标准矩阵 ops 最高 363,196（Death7），全部低于 400,000；无 Bot 的 `flat120` 仍要求 `ironmarshal_sim=0`、`final_hash=d1d94e344859438c`（合并上游 `3400e9e562` 后的引擎基线）。
+- 纯逻辑单测：`strategic/plan.rs` 9 项、`policy.rs` 3 项通过；构建 `cargo build --locked --release` 通过。
 - Bot 保存区布局由 Wasm 决定，不拿新 Wasm 替换运行中的旧 Wasm；多人参与者应使用同一份二进制。新旧 Wasm 不是可直接互换的存档状态格式。
 - 当前验收用例和结果见 [AI 2.x 验收记录](AI-2.0-VALIDATION.md)，旧设计、实验和规则表不再当作活动规范，归入 [Achieve](Achieve/)。

@@ -252,13 +252,16 @@ pub(crate) fn kd_scout_dogs(yard_cell: Cell, frame: i64) {
         .is_ok_and(|c| distance2(c, yard_cell) <= 225);
     if (m == Mission::Guard as i64 || m == Mission::Stop as i64 || m == Mission::AreaGuard as i64 || near_home)
         && frame - ld(&KD_HOME_ORDER_AT) >= 0
+        && lease_can_claim(dog, OrderOwner::Scout, frame)
     {
         for _ in 0..8 {
             let n = (idx.rem_euclid(8)) as u32;
             idx += 1;
             if let Ok(wp) = get(Waypoint::number(n), Prop::Cell).map(Cell) {
                 if distance2(wp, yard_cell) > 400 {
-                    let _ = send_order(house, &Order::move_to(&[dog], wp));
+                    if send_order(house, &Order::move_to(&[dog], wp)).is_ok() {
+                        lease_claim(&[dog], OrderOwner::Scout, frame, 300);
+                    }
                     break;
                 }
             }

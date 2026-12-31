@@ -3614,3 +3614,26 @@ flat120 无 Bot 哈希 `d1d94e344859438c`。
 3 项通过。与第五阶段相比 1v1 更快、roulette 提前获胜，但 death1 胜转平（4/4 对
 3/4）、death7/powdrkeg 平转败，作为下一轮战场决策修复目标；架构与迁移表见
 `docs/ironmarshal/AI-2.0-ARCHITECTURE.md`，验收见 `AI-2.0-VALIDATION.md` 第六阶段。
+
+## 第七轮（2026-12-31 通道租约与战场规则）
+
+Wasm `7a281638594f5e2f563b9728c6fee65bc83bdd35d35deb854f8abc4ad33f086e`
+（`feature/ai-2x-arbiter`，50,252 字节）。矩阵（`target/ai2x-lab/arb4`）：
+sov WIN 23395，all DRAW 40000，yuri DRAW 40000，amz1 WIN 27668，amz7 WIN 23438，
+amz13 WIN 25669，cut65 WIN 27032，death1 DRAW 60000（4/4 对 3/4），
+death7 **DRAW 60000（4/4 对 4/4，由 LOSS 55336 转平）**，powdrkeg LOSS 32898，
+roulette WIN 46185（4/4 对 0/4）；全部 stopped=no、audit=0、domains=0xf，ops 最高
+363196（全部低于 400000），death7 resell=1、其余 resell=0；flat120 无 Bot 哈希
+`d1d94e344859438c`。
+
+本轮补齐架构：`TriggerMode::{Once,While,Edge}` + `PlanState::step_active`；
+尤里兵营优先建造表（`yuri_bar_first`）；`OrderOwner`/`OrderLease` 与
+`operations/orders.rs` 48 槽租约表（defense/strike/squad/expedition 登记与检查，
+Defense=Strike 同级可互相覆盖，低优先级 Escort/Scout 不可抢占）；战场规则
+`defend_recall_radius2`（威胁≥4 或家边无防守时全图召回）与 `wave_send_count`
+（威胁≥2 时波次只投入一半）。单测 plan.rs 9 项、policy.rs 3 项。消融：严格
+Defense>Strike 使 Death1 1/4；严格 Strike>Defense 使 all LOSS 28439；护矿候选
+过滤租约使 all LOSS 28439；关闭尤里兵营优先后 Death1 3/4、Death7 LOSS 53531；
+关闭守家全图召回+威胁波次保留后 Death1 LOSS 0/4；关闭租约后 Death1 4/4 对 3/4、
+Death7 4/4 对 4/4。PowDrKeg 仍 LOSS，为下一轮目标；详见
+`docs/ironmarshal/AI-2.0-VALIDATION.md` 第七阶段。
