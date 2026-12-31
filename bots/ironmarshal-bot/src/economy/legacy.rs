@@ -898,6 +898,13 @@ pub(crate) fn build(yard_cell: Cell) {
 }
 
 pub(crate) fn place(building: TypeRef, yard_cell: Cell) {
+    let _ = place_ex(building, yard_cell, false);
+}
+
+/// Places a ready building and returns the chosen cell (Cell(0) when no
+/// candidate was sent). `resell` places a temporary refinery beside the yard
+/// instead of anchoring it to the ore patch.
+pub(crate) fn place_ex(building: TypeRef, yard_cell: Cell, resell: bool) -> Cell {
     // Refineries anchor to the nearest seen ore patch (expansion
     // utility: ore first, then distance); everything else rings the yard.
     // With an expansion yard standing, new refineries anchor to
@@ -920,7 +927,7 @@ pub(crate) fn place(building: TypeRef, yard_cell: Cell) {
     } else {
         yard_cell
     };
-    let anchor = if building.0 == ty(REFINERY).0 {
+    let anchor = if building.0 == ty(REFINERY).0 && !resell {
         nearest_ore(refinery_anchor_yard).unwrap_or(refinery_anchor_yard)
     } else if (building.0 == ty(DEFENSE).0
         || building.0 == ty(AA_DEFENSE).0
@@ -1107,6 +1114,7 @@ pub(crate) fn place(building: TypeRef, yard_cell: Cell) {
             .is_ok()
         {
             st(&PLACE_OK, ld(&PLACE_OK) + 1);
+            return Cell(best);
         }
     } else {
         st(&PLACE_NOCAND, ld(&PLACE_NOCAND) + 1);
@@ -1123,6 +1131,7 @@ pub(crate) fn place(building: TypeRef, yard_cell: Cell) {
                 .log();
         }
     }
+    Cell(NO_HANDLE)
 }
 
 /// Nearest ore cell the bot has seen (fair play: `seen_by`).

@@ -199,7 +199,10 @@ pub(crate) fn kd_scout_dogs(yard_cell: Cell, frame: i64) {
     let dogs_n = count_standing(SCOUT_UNIT);
     let iq = get(house, Prop::Factory_Infantry_Queued).unwrap_or(0);
     // Keep a few scout dogs for map fog reveal (cheap, never touches heavy queue).
-    if dogs_n < crate::economy::production::KD_SCOUT_DOGS
+    if (ld(&SIDE) == 0 || crate::runtime::KD_SCOUT_ALL)
+        && dogs_n < crate::economy::production::KD_SCOUT_DOGS
+        && frame >= crate::economy::production::KD_DOG_FROM
+        && frame <= crate::economy::production::KD_DOG_UNTIL
         && !dog_ty.is_none()
         && count_standing(BARRACKS) > 0
         && iq == 0
@@ -214,25 +217,39 @@ pub(crate) fn kd_scout_dogs(yard_cell: Cell, frame: i64) {
     }
     let mut dogs = [Techno(NO_HANDLE); 12];
     let dn = collect(SCOUT_UNIT, &mut dogs, 0).min(12);
+    if dn == 0 {
+        return;
+    }
+    // One designated scout dog walks the public waypoints; extra garrison
+    // dogs (Allied, Yuri brute) stay home to fight off infantry.
+    let mut scout = Techno(ld(&KD_SCOUT_DOG_HANDLE));
+    let mut found = false;
+    for &d in &dogs[..dn] {
+        if scout.0 != 0 && d.0 == scout.0 {
+            found = true;
+            break;
+        }
+    }
+    if !found {
+        scout = dogs[0];
+        st(&KD_SCOUT_DOG_HANDLE, scout.0);
+    }
     let mut idx = ld(&KD_SCOUT_IDX);
-    for &dog in &dogs[..dn] {
-        let m = get(dog, Prop::Mission).unwrap_or(-1);
-        // Reassign idle dogs or dogs sitting at home to public waypoints.
-        let near_home = get(dog, Prop::Cell)
-            .map(Cell)
-            .is_ok_and(|c| distance2(c, yard_cell) <= 225);
-        if (m == Mission::Guard as i64 || m == Mission::Stop as i64 || m == Mission::AreaGuard as i64 || near_home)
-            && frame - ld(&KD_HOME_ORDER_AT) >= 0
-        {
-            // Pick a waypoint >20 cells from yard.
-            for _ in 0..8 {
-                let n = (idx.rem_euclid(8)) as u32;
-                idx += 1;
-                if let Ok(wp) = get(Waypoint::number(n), Prop::Cell).map(Cell) {
-                    if distance2(wp, yard_cell) > 400 {
-                        let _ = send_order(house, &Order::move_to(&[dog], wp));
-                        break;
-                    }
+    let dog = scout;
+    let m = get(dog, Prop::Mission).unwrap_or(-1);
+    let near_home = get(dog, Prop::Cell)
+        .map(Cell)
+        .is_ok_and(|c| distance2(c, yard_cell) <= 225);
+    if (m == Mission::Guard as i64 || m == Mission::Stop as i64 || m == Mission::AreaGuard as i64 || near_home)
+        && frame - ld(&KD_HOME_ORDER_AT) >= 0
+    {
+        for _ in 0..8 {
+            let n = (idx.rem_euclid(8)) as u32;
+            idx += 1;
+            if let Ok(wp) = get(Waypoint::number(n), Prop::Cell).map(Cell) {
+                if distance2(wp, yard_cell) > 400 {
+                    let _ = send_order(house, &Order::move_to(&[dog], wp));
+                    break;
                 }
             }
         }

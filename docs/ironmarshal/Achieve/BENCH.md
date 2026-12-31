@@ -3567,3 +3567,29 @@ ops 最高 357372；flat120 无 Bot 哈希 `d1d94e344859438c`。
 DRAW 2/4；全阵营狗侦察 all LOSS 19606、yuri LOSS 28807；基洛夫留 2 架
 守家 + 6 狗 death1 LOSS 35458。原始日志：`target/ai2x-lab/k2`（完整矩阵）、
 `b1`、`c1`–`c3`、`d1`–`d2`、`e1`–`e2`、`g1`–`g3`、`h1`、`j1`、`k1`、`m1`。
+
+## 第五轮（2026-12-31 拟人化开局与经济管理）
+
+Wasm `6455e44d788b8509c37ed53fc258476267a5ee7b4b67f9cc1230d82ab21b2290`
+（`feature/ai-2x-eco`，46,169 字节）。默认构建在标准矩阵 11 格与 flat120 上逐格
+复现第四轮（`target/ai2x-lab/r6`）：sov WIN 27233，all DRAW 40000，yuri DRAW 40000，
+amz1 WIN 32325，amz7 WIN 21348，amz13 WIN 25028，cut65 WIN 28289，
+death1 WIN 59288（4/4 对 0/4），death7 DRAW 60000（2/4 对 4/4），
+powdrkeg DRAW 60000（1/4 对 4/4），roulette WIN 58985（4/4 对 0/4）；全部
+stopped=no、audit=0、domains=0xf，ops 最高 357374，11 局 resell=0；
+flat120 无 Bot 哈希 `d1d94e344859438c`。
+
+本轮按试玩建议实现：苏军兵营优先开局（`KD_OPEN_BAR_FIRST`）、开局单只侦察狗
+探雾（`KD_SCOUT_DOGS`，指定一只走公共航点）、按附近矿田格数限制精炼厂数量
+（`KD_ECO_REF_CAP_ON`，25 格/厂、半径 28、上限 5）、每精炼厂最多 4 辆矿车
+硬上限（`KD_ECO_HARV_PER_REF=4`）、矿车不足时建精炼厂再卖掉（`KD_ECO_RESELL_ON`，
+`place_ex(..., resell=true)` 放基地旁、`kd_ref_count()` 排除临时厂）、尤里
+YAREFN+SMIN 合并统计（`kd_yuri_mines()`，`KD_ECO_YURI_CAP`）。除 4 辆/厂硬上限
+与建卖兜底外均默认关闭：消融中兵营优先让 PowDrKeg 平局转败（苏军 28463，苏+尤里
+53027），单狗让 PowDrKeg 败 44018（只造不派 43789、延迟 8000 帧 27035），矿田
+上限单独开让 death1 由胜转平（4/4 对 2/4）；兵营优先+单狗+上限组合（`rW`/`rX`/
+`rAQ`）让 sov 23395、amz1 27668、cut65 27032 更快、Death7 4/4 对 1/4、roulette
+WIN 46619，但 Death1 平 4/4 对 2/4、PowDrKeg 败 34159，是唯一退步格；尤里上限
+4/6 破 Death1（41416/54165）与 yuri 1v1（上限 6 败 36270）；建卖在 `rX` Death7
+触发（23746 排队 harv 11 → 25051 卖掉 harv 13 → 25111/27271 → 28216/29806 →
+30796/35131）。详细数据见 `docs/ironmarshal/AI-2.0-VALIDATION.md` 第五阶段。

@@ -13,33 +13,45 @@ the handoff. Small completed tasks need only their final result.
 
 ## Active checkpoint (2026-12-31)
 
-- Active: `D:/temp_desktop/Proj/IronMarshal-ai2y`, branch `feature/ai-2x-decisions`
-  (from `origin/main` `2a20144e3c`), engine still `3400e9e562` (untouched).
-- Scope (decision fixes on the active Kirov-doctrine path):
-  - `runtime/mod.rs` + `economy/production.rs`: Soviet `kd_take_infantry()`
-    (barracks used to wedge on the first ready dog -> 0 engineers/dogs, no oil
-    capture); `KD_SCOUT_DOGS=0` (scout dogs flipped Death1 DRAW -> LOSS),
-    `KD_OIL_ENGINEERS=3`; Yuri SMIN total 3 (`KD_YURI_HARV`); Soviet war
-    factory order tank core 8 -> AA 2 -> Kirovs (cap 24) -> tanks
-    (`KD_SOV_TRAIN_ORDER`); Yuri tank target 5 -> 8.
-  - `tactical/strike.rs`: `KD_WAVE_MIN_ON` (Soviet/Yuri ground wave `tn >= 8`,
-    Allied keeps `v2_n >= 6 || tn >= 14`); `KD_PUSH_EXPLORE_ON=true` with
-    persistent `scout_target` waypoint probe and `KD_ENEMY_MEMORY_FRAMES=9000`;
-    in-flight AttackMove/Move units skipped on pushes; `KD_AIR_HOME_GUARD=0`.
-  - `world_model/intel.rs`: near-yard visible-enemy pass first (45 cells),
-    hash-set dedup, house pages fill the rest of the 160 candidates.
-- Validation (Wasm `42d65aee51c1c0d966b3329b794bb4c334646d15b22d18853bd12d8d97cfb1d0`,
-  45,029 bytes, logs `target/ai2x-lab/k2`): sov WIN 27233, all DRAW 40000,
-  yuri DRAW 40000, amz1 WIN 32325, amz7 WIN 21348, amz13 WIN 25028, cut65 WIN
-  28289, death1 WIN 59288 (4/4 vs 0/4), death7 DRAW 60000 (2/4 vs 4/4),
-  powdrkeg DRAW 60000 (1/4 vs 4/4), roulette WIN 58985 (4/4 vs 0/4); all
-  stopped=no, audit=0, domains=0xf, ops max 357372 < 400000; flat120 no-bot
+- Completed: `D:/temp_desktop/Proj/IronMarshal-ai2x`, branch `feature/ai-2x-eco`
+  (from `origin/main` `4ea0b6232e`), merged to `main` and pushed; worktree and
+  branch removed. Engine still `3400e9e562` (untouched).
+- Scope (human-like opening and economy management):
+  - `economy/production.rs`: `KD_ECO_HARV_PER_REF=4` hard harvester cap per
+    standing refinery (`refs*4` when refs>0, else 3; `kd_ref_count()` excludes
+    a temporary resell refinery); `KD_ECO_RESELL_ON=true` build-sell fallback
+    (building queue idle >=240f, money >=2000, refs at target, harvesters
+    below the war-factory target -> `place_ex(REFINERY, yard, true)` beside the
+    yard, sell once the free harvester spawns; log lines "resell refinery
+    queued/sold"); `kd_yuri_mines()` counts YAREFN + SMIN + pending. Default-off
+    ablation flags: `KD_OPEN_BAR_FIRST=false`, `KD_SCOUT_DOGS=0`
+    (`KD_DOG_FROM=0`, `KD_DOG_UNTIL=6000`, single designated
+    `KD_SCOUT_DOG_HANDLE`), ore-field refinery cap `KD_ECO_REF_CAP_ON=false`
+    (25 cells/ref, radius 28, max 5), `KD_ECO_YURI_CAP=false`.
+  - `economy/legacy.rs`: `place_ex(building, yard, resell)` returns the placed
+    cell; resell refineries ring the yard instead of anchoring to ore.
+  - `operations/expedition.rs` + `runtime/mod.rs`: scout dog production/move
+    gated to Soviet (or `KD_SCOUT_ALL`), one designated scout dog walks public
+    waypoints, extra garrison dogs stay home; `runtime/doctrine_state.rs` new
+    KD_ECO_*/KD_RESELL_*/KD_SCOUT_DOG_HANDLE statics.
+- Validation (Wasm `6455e44d788b8509c37ed53fc258476267a5ee7b4b67f9cc1230d82ab21b2290`,
+  46,169 bytes, logs `target/ai2x-lab/r6`): identical to fourth stage on all 11
+  cells: sov WIN 27233, all DRAW 40000, yuri DRAW 40000, amz1 WIN 32325,
+  amz7 WIN 21348, amz13 WIN 25028, cut65 WIN 28289, death1 WIN 59288
+  (4/4 vs 0/4), death7 DRAW 60000 (2/4 vs 4/4), powdrkeg DRAW 60000
+  (1/4 vs 4/4), roulette WIN 58985 (4/4 vs 0/4); all stopped=no, audit=0,
+  domains=0xf, ops max 357374 < 400000, resell=0; flat120 no-bot
   ironmarshal_sim=0, final_hash=d1d94e344859438c. Policy unit tests 3/3.
-- Deployed: `target/playtest/Bots/IronMarshal.wasm` = 42d65aee (backup
-  IronMarshal.wasm.bak = 14b0e93b).
-- Residuals: death7 2/4 alive vs 3/4 in third stage; scout dogs and all-side
-  dog scouting hurt every tested cell (off); opening, crisis relocation, idle
-  regroup, harvester_care remain off from third stage.
-- Next: if more playtest feedback arrives, tune from this baseline; candidate
-  ideas: superweapon build/fire in the active doctrine, static AA defense in
-  the build order, harvester idle recovery with a refinery-dock exclusion.
+- Deployed: `target/playtest/Bots/IronMarshal.wasm` = 6455e44d (backup
+  IronMarshal.wasm.bak-42d65aee).
+- Residuals: human-like opening (barracks first), one early scout dog,
+  ore-field refinery cap and Yuri mine cap are implemented but default off:
+  every tested combination regressed at least one standard cell (PowDrKeg
+  DRAW -> LOSS or Death1 WIN -> DRAW; details and ablation tags in
+  docs/ironmarshal/AI-2.0-VALIDATION.md fifth stage). The `rW`/`rX`/`rAQ`
+  combo improves 1v1 sov/amz1/cut65 and Death7 4/4 vs 1/4 but loses PowDrKeg
+  34159. `r6` behavior matches the fourth-stage wasm on the full matrix.
+- Next: if the owner accepts the PowDrKeg regression for faster 1v1 and stronger
+  Death7, flip `KD_OPEN_BAR_FIRST` / `KD_SCOUT_DOGS=1` / `KD_ECO_REF_CAP_ON` and
+  re-validate; other candidate ideas: superweapon build/fire, static AA defense,
+  harvester idle recovery with a refinery-dock exclusion.

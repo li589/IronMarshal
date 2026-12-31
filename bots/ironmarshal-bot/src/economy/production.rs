@@ -2,7 +2,7 @@
 
 use crate::*;
 
-/// Decision-fix ablation switches (all default on).
+/// Decision-fix switches and ablation toggles (defaults noted per flag).
 /// Soviet barracks product take: without it the first ready dog wedges the
 /// barracks for the whole match (no engineers, no scouts).
 pub(crate) const KD_TAKE_SOV_INF: bool = true;
@@ -12,10 +12,44 @@ pub(crate) const KD_YURI_HARV: bool = true;
 /// Soviet war-factory order: keep the tank core and mobile AA alive before
 /// and after Kirov unlock (the old order stopped replacing both).
 pub(crate) const KD_SOV_TRAIN_ORDER: bool = true;
-/// Soviet barracks queues: scout dogs wanted and engineers wanted (zero
-/// disables). Six scout dogs flipped Death1 4v4 DRAW -> LOSS 36140.
+/// Early scout dog (Soviet only; zero disables) and engineers wanted for oil
+/// wells. One dog leaves the opening barracks and walks public waypoints
+/// while the refinery goes up. Ablation: Death1 4v4 WIN 59,288 -> DRAW 4/4
+/// with one dog, and PowdrKeg DRAW 1/4 -> LOSS 44,018 even when the dog
+/// stays home, so default off.
 pub(crate) const KD_SCOUT_DOGS: i64 = 0;
+pub(crate) const KD_DOG_FROM: i64 = 0;
+pub(crate) const KD_DOG_UNTIL: i64 = 6000;
 pub(crate) const KD_OIL_ENGINEERS: i64 = 3;
+/// Human-like opening: fast power plant, barracks first, refinery after
+/// (Soviet only; Allied keeps refinery-first because bar-first flipped the
+/// "all" cell DRAW 40,000 -> LOSS). Ablation: Death1 WIN 55,861 (dog off),
+/// but PowdrKeg DRAW 1/4 -> LOSS 53,027, so default off.
+pub(crate) const KD_OPEN_BAR_FIRST: bool = false;
+/// Permanent refinery cap from nearby ore fields: one refinery per
+/// KD_ECO_ORE_CELLS_PER_REF seen ore cells within KD_ECO_ORE_RADIUS cells of
+/// the yard (latched early while vision is fresh), clamped to the max.
+/// Ablation (25 cells/ref, max 5): with the dog, 1v1 sov 23,395 and amz1
+/// 27,668 got faster, but Death1 WIN 59,288 -> DRAW 2/4 and PowdrKeg DRAW
+/// 1/4 -> LOSS, so default off.
+pub(crate) const KD_ECO_REF_CAP_ON: bool = false;
+pub(crate) const KD_ECO_ORE_CELLS_PER_REF: i64 = 25;
+pub(crate) const KD_ECO_ORE_RADIUS: i32 = 28;
+pub(crate) const KD_ECO_REF_CAP_MAX: i64 = 5;
+/// Hard harvester cap per standing refinery (more jams ore and dock). The war
+/// factory targets three per refinery (10/12 caps); build-sell tops up to
+/// this hard cap only while harvesters are below the war-factory target.
+pub(crate) const KD_ECO_HARV_PER_REF: i64 = 4;
+/// When the refinery count has reached its target and harvesters are below
+/// the war-factory target (3 per refinery), build a refinery while the
+/// building queue is idle and sell it once its free harvester spawns.
+/// Verified firing in Death7 under the capped ablation config (queued tick
+/// 23,746, sold tick 25,051 with the free harvester out, repeated).
+pub(crate) const KD_ECO_RESELL_ON: bool = true;
+/// Apply the ore-field refinery cap to Yuri's mines (YAREFN + SMIN) too.
+/// Ablation: cap 6 broke Yuri 1v1 (DRAW 40,000 -> LOSS 36,270) and Death1
+/// (WIN -> LOSS 54,165); Yuri keeps the three-SMIN + YAREFN order rule.
+pub(crate) const KD_ECO_YURI_CAP: bool = false;
 
 fn kd_napsis_ty() -> TypeRef {
     TypeRef::techno_type("NAPSIS").unwrap_or(TypeRef(0))
@@ -24,6 +58,100 @@ fn kd_napsis_ty() -> TypeRef {
 fn kd_has_napsis() -> bool {
     let t = kd_napsis_ty();
     !t.is_none() && !owned(me(), t).is_none()
+}
+
+fn kd_pending_prod(house: House, kind: i64, type_ref: TypeRef) -> i64 {
+    if type_ref.is_none() {
+        return 0;
+    }
+    let (queued, ready, ty_now) = match kind {
+        3 => (
+            get(house, Prop::Factory_Vehicle_Queued).unwrap_or(0),
+            get(house, Prop::Factory_Vehicle_Ready).unwrap_or(0),
+            get(house, Prop::Factory_Vehicle_Type).unwrap_or(0),
+        ),
+        4 => (
+            get(house, Prop::Factory_Building_Queued).unwrap_or(0),
+            get(house, Prop::Factory_Building_Ready).unwrap_or(0),
+            get(house, Prop::Factory_Building_Type).unwrap_or(0),
+        ),
+        _ => (0, 0, 0),
+    };
+    if (queued != 0 || ready != 0) && ty_now == type_ref.0 { 1 } else { 0 }
+}
+
+fn kd_resell_present() -> bool {
+    let h = ld(&KD_RESELL_HANDLE);
+    if h == 0 {
+        return false;
+    }
+    let mut refs = [Techno(NO_HANDLE); 8];
+    let n = collect(REFINERY, &mut refs, 0).min(8);
+    let mut alive = false;
+    for &b in &refs[..n] {
+        if b.0 == h {
+            alive = true;
+            break;
+        }
+    }
+    if !alive {
+        st(&KD_RESELL_HANDLE, 0);
+    }
+    alive
+}
+
+/// Standing permanent refineries (a temporary build-sell refinery does not
+/// count toward the ore-field cap or the harvester target).
+pub(crate) fn kd_ref_count() -> i64 {
+    let n = count_standing(REFINERY);
+    if kd_resell_present() { (n - 1).max(0) } else { n }
+}
+
+/// Yuri mines: YAREFN refineries (built or deployed SMIN) plus SMIN vehicles
+/// plus pending ones; each one is both refinery and harvester.
+fn kd_yuri_mines(house: House) -> i64 {
+    kd_ref_count()
+        + count_standing(HARVESTER)
+        + kd_pending_prod(house, 3, ty(HARVESTER))
+        + kd_pending_prod(house, 4, ty(REFINERY))
+}
+
+pub(crate) fn kd_ref_cap(house: House, frame: i64) -> i64 {
+    if !KD_ECO_REF_CAP_ON {
+        return 99;
+    }
+    if frame >= 2400 && frame <= 15000 && frame - ld(&KD_ECO_SCAN_AT) >= 3000 {
+        st(&KD_ECO_SCAN_AT, frame);
+        let yard_cell = Cell(ld(&KD_YARD_POS));
+        if yard_cell.0 != 0 {
+            let mut find = Find::cells()
+                .near(yard_cell, KD_ECO_ORE_RADIUS * 256)
+                .seen_by(house)
+                .where_prop(Prop::Ore, Op::Gt, 0);
+            let mut page = [NO_HANDLE; 32];
+            let mut after = 0;
+            let mut cells = 0i64;
+            for _ in 0..10 {
+                let Ok((count, next)) = find.page(&mut page, after) else { break };
+                cells += count as i64;
+                if next == 0 { break; }
+                after = next;
+            }
+            let cap = ((cells + KD_ECO_ORE_CELLS_PER_REF - 1) / KD_ECO_ORE_CELLS_PER_REF)
+                .clamp(1, KD_ECO_REF_CAP_MAX);
+            if cap > ld(&KD_ECO_REF_CAP) {
+                st(&KD_ECO_REF_CAP, cap);
+                Line::new()
+                    .text("ironmarshal: ore ref cap ")
+                    .num(cap)
+                    .text(" cells ")
+                    .num(cells)
+                    .log();
+            }
+        }
+    }
+    let cap = ld(&KD_ECO_REF_CAP);
+    if cap <= 0 { 1 } else { cap }
 }
 
 /// Non-Soviet barracks JIT: take ready infantry out (critical so finished
@@ -86,20 +214,29 @@ fn kd_train_other(frame: i64) {
     if vq != 0 || vt != 0 || frame - ld(&KD_VQ_AT) < crate::policy::JIT_SETTLE_FRAMES {
         return;
     }
-    let refineries = count_standing(REFINERY);
+    let refineries = kd_ref_count();
     let cur_harv = count_standing(HARVESTER);
-    // Every side keeps up to three harvesters per refinery (Yuri's SMIN is
-    // its harvester: the old refineries<3 rule left five refineries with a
-    // single SMIN and a dead economy).
+    // Up to three harvesters per refinery at the war factory; the hard cap is
+    // four per refinery (build-sell tops up the last one).
     let want_h = (refineries * 3).min(10).max(3);
-    let harv_need = if side == 2 {
-        // Yuri SMIN deploys into a refinery structure; each one is a full
-        // slave mine. Three total matches the other sides' early economy
-        // without turning the war factory into an SMIN-only queue.
-        let want_smin = if KD_YURI_HARV { 3 } else { refineries };
-        cur_harv < want_smin && !ty(HARVESTER).is_none()
+    let harv_cap = if refineries > 0 {
+        refineries * KD_ECO_HARV_PER_REF
     } else {
-        cur_harv < want_h && !ty(HARVESTER).is_none()
+        3
+    };
+    let harv_need = if side == 2 {
+        // Yuri's refinery is also its harvester: YAREFN (built or deployed
+        // SMIN) plus SMIN vehicles count as one mine each; stop at the
+        // ore-field cap. Without the cap keep the old three-SMIN rule.
+        if KD_ECO_REF_CAP_ON && KD_ECO_YURI_CAP {
+            let cap = kd_ref_cap(house, frame);
+            kd_yuri_mines(house) < cap && !ty(HARVESTER).is_none()
+        } else {
+            let want_smin = if KD_YURI_HARV { 3 } else { refineries };
+            cur_harv < want_smin && !ty(HARVESTER).is_none()
+        }
+    } else {
+        cur_harv < want_h && cur_harv < harv_cap && !ty(HARVESTER).is_none()
     };
     let main_t = count_standing(VEHICLE);
     let target_tanks = if side == 1 { 8 } else if crate::tactical::strike::KD_WAVE_MIN_ON { 8 } else { 5 };
@@ -193,6 +330,53 @@ pub(crate) fn kd_build(yard_cell: Cell, frame: i64) {
         }
     }
 
+    // Build-sell refinery: once the placed temporary refinery finishes and
+    // its free harvester is out, sell it; the permanent refinery count stays
+    // at the ore-field cap and the war factory stays on army production.
+    if ld(&KD_RESELL_ON) != 0 && ld(&KD_RESELL_CELL) == 0 && frame - ld(&KD_RESELL_AT) > 4500 {
+        st(&KD_RESELL_ON, 0);
+        st(&KD_RESELL_AT, 0);
+    }
+    if ld(&KD_RESELL_ON) != 0 && ld(&KD_RESELL_CELL) != 0 {
+        let cell = ld(&KD_RESELL_CELL);
+        let mut refs = [Techno(NO_HANDLE); 8];
+        let n = collect(REFINERY, &mut refs, 0).min(8);
+        let mut found = Techno(NO_HANDLE);
+        for &b in &refs[..n] {
+            if let Ok(c) = get(b, Prop::Cell).map(Cell) {
+                if c.0 == cell || distance2(c, Cell(cell)) <= 4 {
+                    found = b;
+                    break;
+                }
+            }
+        }
+        if found.is_none() {
+            if frame - ld(&KD_RESELL_AT) > 900 {
+                st(&KD_RESELL_ON, 0);
+                st(&KD_RESELL_CELL, 0);
+                st(&KD_RESELL_HANDLE, 0);
+            }
+        } else {
+            st(&KD_RESELL_HANDLE, found.0);
+            let under = get(found, Prop::UnderConstruction).unwrap_or(1) != 0;
+            if !under {
+                let harv_now = count_standing(HARVESTER);
+                let spawned = harv_now > ld(&KD_RESELL_HARV0);
+                if (spawned || frame - ld(&KD_RESELL_AT) > 900)
+                    && send_order(house, &Order::sell(&[found])).is_ok()
+                {
+                    st(&KD_RESELL_ON, 0);
+                    st(&KD_RESELL_CELL, 0);
+                    st(&KD_RESELL_AT, 0);
+                    Line::new()
+                        .text("ironmarshal: resell refinery sold harv ")
+                        .num(harv_now)
+                        .log();
+                }
+            }
+        }
+    }
+
     if get(house, Prop::Factory_Defense_Ready).unwrap_or(0) != 0 {
         if ld(&KD_DREADY_SINCE) < 0 {
             st(&KD_DREADY_SINCE, frame);
@@ -216,8 +400,19 @@ pub(crate) fn kd_build(yard_cell: Cell, frame: i64) {
         if frame - ld(&KD_BREADY_SINCE) > 1500 {
             let _ = send_order(house, &Order::cancel_production(product));
             st(&KD_BREADY_SINCE, -1);
+            if ld(&KD_RESELL_ON) != 0 && ld(&KD_RESELL_CELL) == 0 {
+                st(&KD_RESELL_ON, 0);
+                st(&KD_RESELL_AT, 0);
+            }
         } else {
-            place(product, yard_cell);
+            let resell = ld(&KD_RESELL_ON) != 0
+                && ld(&KD_RESELL_CELL) == 0
+                && product.0 == ty(REFINERY).0;
+            let placed = crate::economy::legacy::place_ex(product, yard_cell, resell);
+            if resell && placed.0 != 0 {
+                st(&KD_RESELL_CELL, placed.0);
+                st(&KD_RESELL_AT, frame);
+            }
             return;
         }
     } else {
@@ -238,6 +433,10 @@ pub(crate) fn kd_build(yard_cell: Cell, frame: i64) {
             if bt != 0 && bt != ty(POWER).0 && frame - ld(&KD_BQUEUE_AT) >= 120 {
                 let _ = send_order(house, &Order::cancel_production(TypeRef(bt)));
                 st(&KD_BQUEUE_AT, frame);
+                if ld(&KD_RESELL_ON) != 0 && ld(&KD_RESELL_CELL) == 0 && bt == ty(REFINERY).0 {
+                    st(&KD_RESELL_ON, 0);
+                    st(&KD_RESELL_AT, 0);
+                }
             }
         } else if frame - ld(&KD_BQUEUE_AT) >= 240 {
             if send_order(house, &Order::queue_production(ty(POWER))).is_ok() {
@@ -257,29 +456,57 @@ pub(crate) fn kd_build(yard_cell: Cell, frame: i64) {
     // and Yuri get faction defense-first orders.
     let radar_n = count_standing(RADAR);
     let side = ld(&SIDE);
+    let bar_first = KD_OPEN_BAR_FIRST && side == 0;
     let order: [(usize, i64); 22] = if side == 1 {
-        [
-            (POWER, 1), (REFINERY, 1), (BARRACKS, 1), (WAR_FACTORY, 1), (POWER, 2), (RADAR, 1),
-            (DEFENSE, 2), (LAB, 1), (REFINERY, 2), (WAR_FACTORY, 2), (DEPOT, 1), (RADAR, 4),
-            (DEFENSE, 4), (POWER, 3), (WAR_FACTORY, 3), (REFINERY, 3), (WAR_FACTORY, 4),
-            (REFINERY, 4), (POWER, 4), (WAR_FACTORY, 5), (POWER, 5), (REFINERY, 5),
-        ]
+        if bar_first {
+            [
+                (POWER, 1), (BARRACKS, 1), (REFINERY, 1), (WAR_FACTORY, 1), (POWER, 2), (RADAR, 1),
+                (DEFENSE, 2), (LAB, 1), (REFINERY, 2), (WAR_FACTORY, 2), (DEPOT, 1), (RADAR, 4),
+                (DEFENSE, 4), (POWER, 3), (WAR_FACTORY, 3), (REFINERY, 3), (WAR_FACTORY, 4),
+                (REFINERY, 4), (POWER, 4), (WAR_FACTORY, 5), (POWER, 5), (REFINERY, 5),
+            ]
+        } else {
+            [
+                (POWER, 1), (REFINERY, 1), (BARRACKS, 1), (WAR_FACTORY, 1), (POWER, 2), (RADAR, 1),
+                (DEFENSE, 2), (LAB, 1), (REFINERY, 2), (WAR_FACTORY, 2), (DEPOT, 1), (RADAR, 4),
+                (DEFENSE, 4), (POWER, 3), (WAR_FACTORY, 3), (REFINERY, 3), (WAR_FACTORY, 4),
+                (REFINERY, 4), (POWER, 4), (WAR_FACTORY, 5), (POWER, 5), (REFINERY, 5),
+            ]
+        }
     } else if side == 2 {
         // Slot 99 = NAPSIS psychic beacon: member of retail PrerequisiteRadar
         // group (unlike YAGRND) and buildable by YuriCountry, unlocking YATECH lab.
-        [
-            (POWER, 1), (REFINERY, 1), (BARRACKS, 1), (WAR_FACTORY, 1), (POWER, 2), (RADAR, 1),
-            (99, 1), (LAB, 1), (WAR_FACTORY, 2), (POWER, 3), (REFINERY, 3), (WAR_FACTORY, 3),
-            (REFINERY, 4), (WAR_FACTORY, 4), (POWER, 4), (WAR_FACTORY, 5), (POWER, 4),
-            (POWER, 4), (POWER, 4), (POWER, 4), (POWER, 4), (POWER, 4),
-        ]
+        if bar_first {
+            [
+                (POWER, 1), (BARRACKS, 1), (REFINERY, 1), (WAR_FACTORY, 1), (POWER, 2), (RADAR, 1),
+                (99, 1), (LAB, 1), (WAR_FACTORY, 2), (POWER, 3), (REFINERY, 3), (WAR_FACTORY, 3),
+                (REFINERY, 4), (WAR_FACTORY, 4), (POWER, 4), (WAR_FACTORY, 5), (POWER, 4),
+                (POWER, 4), (POWER, 4), (POWER, 4), (POWER, 4), (POWER, 4),
+            ]
+        } else {
+            [
+                (POWER, 1), (REFINERY, 1), (BARRACKS, 1), (WAR_FACTORY, 1), (POWER, 2), (RADAR, 1),
+                (99, 1), (LAB, 1), (WAR_FACTORY, 2), (POWER, 3), (REFINERY, 3), (WAR_FACTORY, 3),
+                (REFINERY, 4), (WAR_FACTORY, 4), (POWER, 4), (WAR_FACTORY, 5), (POWER, 4),
+                (POWER, 4), (POWER, 4), (POWER, 4), (POWER, 4), (POWER, 4),
+            ]
+        }
     } else {
-        [
-            (POWER, 1), (REFINERY, 1), (BARRACKS, 1), (WAR_FACTORY, 1), (POWER, 2), (REFINERY, 2),
-            (WAR_FACTORY, 2), (RADAR, 1), (POWER, 3), (DEFENSE, 2), (REFINERY, 3), (LAB, 1),
-            (WAR_FACTORY, 3), (REFINERY, 4), (WAR_FACTORY, 4), (DEFENSE, 3), (REFINERY, 5),
-            (WAR_FACTORY, 5), (WAR_FACTORY, 6), (REFINERY, 6), (POWER, 5), (WAR_FACTORY, 7),
-        ]
+        if bar_first {
+            [
+                (POWER, 1), (BARRACKS, 1), (REFINERY, 1), (WAR_FACTORY, 1), (POWER, 2), (REFINERY, 2),
+                (WAR_FACTORY, 2), (RADAR, 1), (POWER, 3), (DEFENSE, 2), (REFINERY, 3), (LAB, 1),
+                (WAR_FACTORY, 3), (REFINERY, 4), (WAR_FACTORY, 4), (DEFENSE, 3), (REFINERY, 5),
+                (WAR_FACTORY, 5), (WAR_FACTORY, 6), (REFINERY, 6), (POWER, 5), (WAR_FACTORY, 7),
+            ]
+        } else {
+            [
+                (POWER, 1), (REFINERY, 1), (BARRACKS, 1), (WAR_FACTORY, 1), (POWER, 2), (REFINERY, 2),
+                (WAR_FACTORY, 2), (RADAR, 1), (POWER, 3), (DEFENSE, 2), (REFINERY, 3), (LAB, 1),
+                (WAR_FACTORY, 3), (REFINERY, 4), (WAR_FACTORY, 4), (DEFENSE, 3), (REFINERY, 5),
+                (WAR_FACTORY, 5), (WAR_FACTORY, 6), (REFINERY, 6), (POWER, 5), (WAR_FACTORY, 7),
+            ]
+        }
     };
     for &(slot, target) in &order {
         if target == 0 {
@@ -298,7 +525,16 @@ pub(crate) fn kd_build(yard_cell: Cell, frame: i64) {
             }
             continue;
         }
-        if count_standing(slot) >= target {
+        if slot == REFINERY && KD_ECO_REF_CAP_ON && !(side == 2 && !KD_ECO_YURI_CAP) {
+            if target > kd_ref_cap(house, frame) {
+                continue;
+            }
+            if side == 2 && KD_ECO_YURI_CAP && kd_yuri_mines(house) >= kd_ref_cap(house, frame) {
+                continue;
+            }
+        }
+        let have = if slot == REFINERY { kd_ref_count() } else { count_standing(slot) };
+        if have >= target {
             continue;
         }
         if slot >= SLOTS || frame < ld(&KD_SKIP_UNTIL[slot]) || ty(slot).is_none() {
@@ -323,6 +559,55 @@ pub(crate) fn kd_build(yard_cell: Cell, frame: i64) {
             st(&KD_LAST_SLOT, slot as i64);
             st(&KD_LAST_SLOT_AT, frame);
             return;
+        }
+    }
+
+    // No permanent building wanted right now: top harvesters up to the
+    // 4-per-refinery cap with a build-sell refinery while the building queue
+    // is otherwise idle (the war factory stays on tanks/Kirovs).
+    if KD_ECO_RESELL_ON
+        && side != 2
+        && bq == 0
+        && frame - ld(&KD_BQUEUE_AT) >= 240
+        && ld(&KD_RESELL_ON) == 0
+        && ld(&KD_RESELL_HANDLE) == 0
+        && !ty(REFINERY).is_none()
+        && !ty(HARVESTER).is_none()
+    {
+        let refs = kd_ref_count();
+        let cap = if KD_ECO_REF_CAP_ON {
+            kd_ref_cap(house, frame)
+        } else if side == 1 {
+            5
+        } else {
+            6
+        };
+        if refs > 0 && refs >= cap {
+            let want_wf = if side == 1 {
+                (refs * 3).min(10).max(3)
+            } else {
+                (refs * 3).min(12).max(3)
+            };
+            let max_h = (refs * KD_ECO_HARV_PER_REF).min(16);
+            let cur_h = count_standing(HARVESTER);
+            let eff_h = cur_h + kd_pending_prod(house, 3, ty(HARVESTER));
+            if eff_h < want_wf
+                && cur_h < max_h
+                && get(house, Prop::Money).unwrap_or(0) >= 2000
+                && send_order(house, &Order::queue_production(ty(REFINERY))).is_ok()
+            {
+                st(&KD_RESELL_ON, 1);
+                st(&KD_RESELL_CELL, 0);
+                st(&KD_RESELL_HANDLE, 0);
+                st(&KD_RESELL_AT, frame);
+                st(&KD_RESELL_HARV0, cur_h);
+                st(&KD_BQUEUE_AT, frame);
+                st(&KD_LAST_SLOT, -1);
+                Line::new()
+                    .text("ironmarshal: resell refinery queued harv ")
+                    .num(cur_h)
+                    .log();
+            }
         }
     }
 }
@@ -353,16 +638,17 @@ pub(crate) fn kd_train(frame: i64) {
         return;
     }
 
-    let refineries = count_standing(REFINERY);
+    let refineries = kd_ref_count();
     let cur_harv = count_standing(HARVESTER);
     let want_harv = (refineries * 3).min(12).max(3);
+    let harv_cap = refineries * KD_ECO_HARV_PER_REF;
     let kirov_unlocked = count_standing(LAB) > 0 && count_standing(RADAR) > 0 && !ty(AIRCRAFT).is_none();
     let zep_n = if kirov_unlocked { count_standing(AIRCRAFT) } else { 0 };
     let cur_aa = count_standing(ANTI_AIR);
     let main_t = count_standing(VEHICLE);
 
     let chosen = if KD_SOV_TRAIN_ORDER {
-        if refineries > 0 && cur_harv < want_harv && !ty(HARVESTER).is_none() {
+        if refineries > 0 && cur_harv < want_harv && cur_harv < harv_cap && !ty(HARVESTER).is_none() {
             HARVESTER
         } else if main_t < 8 {
             // Keep the home armor core alive (it used to stop being replaced
@@ -377,7 +663,7 @@ pub(crate) fn kd_train(frame: i64) {
         } else {
             VEHICLE
         }
-    } else if refineries > 0 && cur_harv < want_harv && !ty(HARVESTER).is_none() {
+    } else if refineries > 0 && cur_harv < want_harv && cur_harv < harv_cap && !ty(HARVESTER).is_none() {
         HARVESTER
     } else if kirov_unlocked && zep_n < 24 {
         AIRCRAFT

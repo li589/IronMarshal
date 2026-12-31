@@ -26,7 +26,7 @@ const KD_OPENING_ON: bool = false;
 const KD_HARVEST_ON: bool = false;
 const KD_HARV_BRIDGE_ON: bool = true;
 const KD_IDLE_ON: bool = false;
-const KD_SCOUT_ALL: bool = false;
+pub(crate) const KD_SCOUT_ALL: bool = false;
 
 pub(crate) fn tick() {
     let tick_count = ld(&TICK_COUNT);
@@ -88,18 +88,19 @@ pub(crate) fn tick() {
     if ld(&SIDE) != 0 {
         kd_barracks_other(now);
         expedition::kd_oil_claims_only(yard_cell, now);
+        if KD_SCOUT_ALL {
+            expedition::kd_scout_dogs(yard_cell, now);
+        }
     } else {
         // Soviet barracks: nobody else pulls the finished product, so the
         // first ready dog/engineer wedged the factory for the whole match.
         if crate::economy::production::KD_TAKE_SOV_INF {
             kd_take_infantry();
         }
+        if KD_SCOUT_ALL || crate::economy::production::KD_SCOUT_DOGS > 0 {
+            expedition::kd_scout_dogs(yard_cell, now);
+        }
         expedition::kd_oil_raids(yard_cell, now);
-    }
-    // Fog scouting for every side, plus the opening map run (scout legs,
-    // crates, neutral tech) on the legacy opening playbook.
-    if KD_SCOUT_ALL || ld(&SIDE) == 0 {
-        expedition::kd_scout_dogs(yard_cell, now);
     }
     if KD_OPENING_ON && now % 150 == 105 && now % 45 != 0 && budget_left() > 400_000 {
         opening(yard_cell, now, Mode::Develop);
