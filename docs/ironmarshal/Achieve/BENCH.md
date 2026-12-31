@@ -3543,3 +3543,27 @@ attack-move 敌人格、跳过已交战单位；MCV 部署等待停下（卡住 
 - 扫描候选 256→160 把 4v4 扫描 ops 从 ~280–340k 降到 ~190–210k。
 - 原始日志：`target/ai2x-lab/p15`（sov、death1）、`p16`（all、yuri、amz1/7/13、
   cut65、flat120）、`p16b`（death7、powdrkeg、roulette）。
+
+## 第四轮（2026-12-31 决策修复）
+
+Wasm `42d65aee51c1c0d966b3329b794bb4c334646d15b22d18853bd12d8d97cfb1d0`
+（`feature/ai-2x-decisions`）。结果（`target/ai2x-lab/k2`）：
+sov WIN 27233，all DRAW 40000，yuri DRAW 40000，amz1 WIN 32325，amz7 WIN 21348，
+amz13 WIN 25028，cut65 WIN 28289，death1 **WIN 59288（4/4 对 0/4）**，
+death7 DRAW 60000（2/4 对 4/4），powdrkeg DRAW 60000（1/4 对 4/4），
+roulette **WIN 58985（4/4 对 0/4）**；全部 stopped=no、audit=0、domains=0xf，
+ops 最高 357372；flat120 无 Bot 哈希 `d1d94e344859438c`。
+
+本轮改动（均为决策修复）：苏军兵营取成品（旧代码苏军第一只狗 ready 后兵营
+永久卡死 → 0 工程师、0 侦察狗、不占油井）；尤里 SMIN 总数 3（旧规则 5 座
+精炼厂只有 1 辆 SMIN）；苏军生产顺序主战坦克 8/防空车 2 优先于基洛夫、
+基洛夫解锁后仍补坦克与防空；苏/尤里地面波次门槛 14→8、尤里坦克目标 5→8
+（盟军保持 6 Prism 或 14 辆，降到 12 会让 all 变败）；无可见敌建筑时向
+公共起点航点推进（`scout_target` 保持目标直到到达/超时）、记忆目标 9,000
+帧过期；扫描先取 45 格内可见敌人再补房舍分页（开放寻址去重），防止侦察
+视野把远处敌人塞满 160 候选导致 `THREAT_NEAR` 漏报。
+
+消融：苏军 6 狗侦察 death1 LOSS 36140、2 狗 DRAW 4/4 对 4/4、只造不派
+DRAW 2/4；全阵营狗侦察 all LOSS 19606、yuri LOSS 28807；基洛夫留 2 架
+守家 + 6 狗 death1 LOSS 35458。原始日志：`target/ai2x-lab/k2`（完整矩阵）、
+`b1`、`c1`–`c3`、`d1`–`d2`、`e1`–`e2`、`g1`–`g3`、`h1`、`j1`、`k1`、`m1`。

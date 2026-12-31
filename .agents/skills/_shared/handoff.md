@@ -13,39 +13,33 @@ the handoff. Small completed tasks need only their final result.
 
 ## Active checkpoint (2026-12-31)
 
-- Active: `D:/temp_desktop/Proj/IronMarshal-ai2x`, branch `feature/ai-2x-playtest`
-  (from `origin/main` `272992e86a`), worktree clean after the commit; engine
-  still `3400e9e562` (untouched).
-- Scope (playtest-feedback fixes, active Kirov-doctrine path):
-  - `operations/squad.rs`: guard point 2-6 cells from the ore site toward the
-    visible enemy (4 toward yard without one), never the site cell; release
-    sends survivors attack-move home; home sites (<=15 cells) prefer AA units;
-    dispatch cooldown 150.
-  - `tactical/defense.rs`: `KD_DEF_PROMPT=true` - threat 2, recall 360, rally
-    at the enemy peak when <=14 cells else yard, skip Mission::Attack units.
-  - `operations/deploy.rs` + `recovery.rs`: wait for Moving=0 (300-frame stuck
-    fallback), 12 refused deploys walk back to PREV_YARD_CELL, MCV ring guard,
-    Recover branch drives relocate_move first; `crisis(.., proactive)` split and
-    `relocation_step` shared with legacy.
-  - `economy/legacy.rs`: `kd_harvester_bridge` (bridge-stuck harvester drives
-    home); harvester_care threat-guard branch removed.
-  - `world_model/intel.rs`: MAX_CANDIDATES 256 -> 160 (scan ops ~200k).
-  - Default-off switches (evidence in AI-2.0-VALIDATION.md third stage):
-    KD_CRISIS_ON, KD_OPENING_ON, KD_HARVEST_ON, KD_IDLE_ON, KD_SCOUT_ALL,
-    KD_PUSH_EXPLORE_ON, KD_STUCK_RELEASE_ON, KD_READY_FILTER_ON.
-- Validation (Wasm `14b0e93bc5842b93255ed6e6112e6572c21b8e20c28843cdc049f4827f50399c`,
-  logs `target/ai2x-lab/p15`, `p16`, `p16b`): sov WIN 32558, all DRAW 40000,
-  yuri DRAW 40000, amz1 WIN 35919, amz7 WIN 33202, amz13 WIN 35481, cut65 WIN
-  39629, death1 DRAW 60000 (4/4 vs 4/4), death7 DRAW 60000 (3/4 vs 4/4),
-  powdrkeg LOSS 37148 (regression), roulette LOSS 44592 (regression); all
-  stopped=no, audit=0, domains=0xf, ops max 344283 < 400000; flat120 no-bot
-  ironmarshal_sim=0, final_hash=d1d94e344859438c.
-- Deployed: `target/playtest/Bots/IronMarshal.wasm` = 14b0e93b (backup
-  IronMarshal.wasm.main-53490d01.bak, IronMarshal.wasm.bak = 150649cd).
-- Residuals: roulette/powdrkeg 4v4 regressions (defense prompt or scan cap
-  interaction; bisect logs p14-p19); tank jitter not reproduced; opening,
-  crisis relocation, idle regroup, explore push, harvester_care and all-side
-  scouts are implemented behind flags but off pending 4v4-safe tuning.
-- Next: if 4v4 regressions matter, bisect roulette/powdrkeg with KD_DEF_PROMPT
-  off + MAX_CANDIDATES 256 (baseline scan guard) to isolate; otherwise tune the
-  default-off playtest extensions one at a time against death1/roulette.
+- Active: `D:/temp_desktop/Proj/IronMarshal-ai2y`, branch `feature/ai-2x-decisions`
+  (from `origin/main` `2a20144e3c`), engine still `3400e9e562` (untouched).
+- Scope (decision fixes on the active Kirov-doctrine path):
+  - `runtime/mod.rs` + `economy/production.rs`: Soviet `kd_take_infantry()`
+    (barracks used to wedge on the first ready dog -> 0 engineers/dogs, no oil
+    capture); `KD_SCOUT_DOGS=0` (scout dogs flipped Death1 DRAW -> LOSS),
+    `KD_OIL_ENGINEERS=3`; Yuri SMIN total 3 (`KD_YURI_HARV`); Soviet war
+    factory order tank core 8 -> AA 2 -> Kirovs (cap 24) -> tanks
+    (`KD_SOV_TRAIN_ORDER`); Yuri tank target 5 -> 8.
+  - `tactical/strike.rs`: `KD_WAVE_MIN_ON` (Soviet/Yuri ground wave `tn >= 8`,
+    Allied keeps `v2_n >= 6 || tn >= 14`); `KD_PUSH_EXPLORE_ON=true` with
+    persistent `scout_target` waypoint probe and `KD_ENEMY_MEMORY_FRAMES=9000`;
+    in-flight AttackMove/Move units skipped on pushes; `KD_AIR_HOME_GUARD=0`.
+  - `world_model/intel.rs`: near-yard visible-enemy pass first (45 cells),
+    hash-set dedup, house pages fill the rest of the 160 candidates.
+- Validation (Wasm `42d65aee51c1c0d966b3329b794bb4c334646d15b22d18853bd12d8d97cfb1d0`,
+  45,029 bytes, logs `target/ai2x-lab/k2`): sov WIN 27233, all DRAW 40000,
+  yuri DRAW 40000, amz1 WIN 32325, amz7 WIN 21348, amz13 WIN 25028, cut65 WIN
+  28289, death1 WIN 59288 (4/4 vs 0/4), death7 DRAW 60000 (2/4 vs 4/4),
+  powdrkeg DRAW 60000 (1/4 vs 4/4), roulette WIN 58985 (4/4 vs 0/4); all
+  stopped=no, audit=0, domains=0xf, ops max 357372 < 400000; flat120 no-bot
+  ironmarshal_sim=0, final_hash=d1d94e344859438c. Policy unit tests 3/3.
+- Deployed: `target/playtest/Bots/IronMarshal.wasm` = 42d65aee (backup
+  IronMarshal.wasm.bak = 14b0e93b).
+- Residuals: death7 2/4 alive vs 3/4 in third stage; scout dogs and all-side
+  dog scouting hurt every tested cell (off); opening, crisis relocation, idle
+  regroup, harvester_care remain off from third stage.
+- Next: if more playtest feedback arrives, tune from this baseline; candidate
+  ideas: superweapon build/fire in the active doctrine, static AA defense in
+  the build order, harvester idle recovery with a refinery-dock exclusion.

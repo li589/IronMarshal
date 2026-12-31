@@ -81,7 +81,7 @@ pub(crate) fn kd_oil_raids(yard_cell: Cell, frame: i64) {
     // Top up engineers (target 3) through barracks, well clear of infantry queue.
     let eng_n = count_standing(ENGINEER);
     let iq = get(house, Prop::Factory_Infantry_Queued).unwrap_or(0);
-    if eng_n < 3
+    if eng_n < crate::economy::production::KD_OIL_ENGINEERS
         && !ty(ENGINEER).is_none()
         && count_standing(BARRACKS) > 0
         && iq == 0
@@ -188,13 +188,18 @@ pub(crate) fn kd_oil_raids(yard_cell: Cell, frame: i64) {
     let _ = yard_cell;
 }
 
+/// Scout dogs walk public start waypoints to reveal fog (ablation switch:
+/// off keeps the dogs at home, testing whether their vision is what moves
+/// the 4v4 balance).
+const KD_SCOUT_MOVE_ON: bool = true;
+
 pub(crate) fn kd_scout_dogs(yard_cell: Cell, frame: i64) {
     let house = me();
     let dog_ty = ty(SCOUT_UNIT);
     let dogs_n = count_standing(SCOUT_UNIT);
     let iq = get(house, Prop::Factory_Infantry_Queued).unwrap_or(0);
-    // Keep ~6 scout dogs for map fog reveal (cheap, never touches heavy queue).
-    if dogs_n < 6
+    // Keep a few scout dogs for map fog reveal (cheap, never touches heavy queue).
+    if dogs_n < crate::economy::production::KD_SCOUT_DOGS
         && !dog_ty.is_none()
         && count_standing(BARRACKS) > 0
         && iq == 0
@@ -204,7 +209,7 @@ pub(crate) fn kd_scout_dogs(yard_cell: Cell, frame: i64) {
             st(&KD_INF_Q_AT, frame);
         }
     }
-    if frame % 300 >= 15 || dogs_n == 0 || dog_ty.is_none() {
+    if !KD_SCOUT_MOVE_ON || frame % 300 >= 15 || dogs_n == 0 || dog_ty.is_none() {
         return;
     }
     let mut dogs = [Techno(NO_HANDLE); 12];

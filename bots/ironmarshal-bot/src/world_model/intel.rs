@@ -28,6 +28,47 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
     let mut page = [NO_HANDLE; 32];
     let mut cand = [NO_HANDLE; MAX_CANDIDATES];
     let mut cn = 0usize;
+    // Open-addressed handle set for candidate dedup (the near pass and the
+    // house pages overlap; a linear contains scan cost ~100k ops).
+    let mut seen = [0i64; 512];
+    let push = |cand: &mut [i64], cn: &mut usize, seen: &mut [i64; 512], raw: i64| {
+        let mut slot = ((raw as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 55) as usize & 511;
+        loop {
+            if seen[slot] == raw {
+                return;
+            }
+            if seen[slot] == 0 {
+                seen[slot] = raw;
+                break;
+            }
+            slot = (slot + 1) & 511;
+        }
+        if *cn < cand.len() {
+            cand[*cn] = raw;
+            *cn += 1;
+        }
+    };
+    // Near-yard first: attackers around the base must never be pushed out of
+    // the candidate cap by far-away objects revealed by scouts (dogs at the
+    // enemy base filled the 160 slots and THREAT_NEAR read 0).
+    {
+        let mut find = visible_enemies(me()).near(yard_cell, 45 * 256);
+        let mut after = 0;
+        for _ in 0..3 {
+            let Ok((count, next)) = find.page(&mut page, after) else {
+                break;
+            };
+            for &raw in &page[..count] {
+                if cn < cand.len() {
+                    push(&mut cand, &mut cn, &mut seen, raw);
+                }
+            }
+            if next == 0 || cn >= cand.len() {
+                break;
+            }
+            after = next;
+        }
+    }
     // Enemy houses come from the house query: it is a handful of houses,
     // so the owner scan covers every enemy house, not only the ones that
     // came near the yard.
@@ -67,8 +108,7 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
                 };
                 for &raw in &page[..count] {
                     if cn < cand.len() {
-                        cand[cn] = raw;
-                        cn += 1;
+                        push(&mut cand, &mut cn, &mut seen, raw);
                     }
                 }
                 if next == 0 {
@@ -93,8 +133,7 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
             };
             for &raw in &page[..count] {
                 if cn < cand.len() {
-                    cand[cn] = raw;
-                    cn += 1;
+                    push(&mut cand, &mut cn, &mut seen, raw);
                 }
             }
             if next == 0 || cn >= cand.len() {

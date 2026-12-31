@@ -4,11 +4,21 @@ use crate::*;
 use crate::world_model::targets::kd_pick_enemy_building;
 
 /// Push to a public start waypoint when no enemy building is visible.
-const KD_PUSH_EXPLORE_ON: bool = false;
+const KD_PUSH_EXPLORE_ON: bool = true;
+/// A remembered enemy building counts as fresh for this long; after that the
+/// army probes public start waypoints instead of re-walking a dead cell.
+const KD_ENEMY_MEMORY_FRAMES: i64 = 9000;
+/// Ground waves launch once the standing armor core exists instead of
+/// waiting for a tank count the production policy never reaches.
+pub(crate) const KD_WAVE_MIN_ON: bool = true;
 /// Release attackers/attack-movers that stopped making progress.
 const KD_STUCK_RELEASE_ON: bool = false;
 /// Skip tanks already attacking or attack-moving when picking a wave.
 const KD_READY_FILTER_ON: bool = false;
+/// Kirovs kept at home while the rest of the fleet strikes a visible
+/// building: with scout vision the fleet used to leave home empty and the
+/// 4v4 base fell to the next ground push.
+const KD_AIR_HOME_GUARD: usize = 0;
 
 fn remember_enemy_building(cell: Cell, _frame: i64) {
     st(&KD_LAST_ENEMY_BLD, cell.0);
@@ -16,15 +26,19 @@ fn remember_enemy_building(cell: Cell, _frame: i64) {
 }
 
 /// Push destination when no enemy building is visible: the remembered base
-/// sector, else (when none was ever seen) the next public enemy start
-/// waypoint, a fog probe / map run. Without the waypoint fallback the army
-/// sat at home until a human ally revealed the enemy base.
-fn push_cell(yard_cell: Cell, _frame: i64) -> Cell {
+/// sector while it is fresh, else a persistent public start waypoint probe
+/// (scout_target keeps one waypoint until reached or timed out). Without the
+/// waypoint fallback the army sat at home until an ally revealed the enemy.
+fn push_cell(yard_cell: Cell, frame: i64, army: &[Techno]) -> Cell {
     let known = ld(&KD_LAST_ENEMY_BLD);
-    if known != 0 || !KD_PUSH_EXPLORE_ON {
+    if !KD_PUSH_EXPLORE_ON {
         return if known != 0 { Cell(known) } else { yard_cell };
     }
-    next_start(yard_cell).unwrap_or(yard_cell)
+    let fresh = known != 0 && frame - ld(&KD_LAST_ENEMY_AT) < KD_ENEMY_MEMORY_FRAMES;
+    if fresh {
+        return Cell(known);
+    }
+    scout_target(army, yard_cell, frame).unwrap_or(yard_cell)
 }
 
 /// Release army units that stopped making progress on an attack or move
@@ -160,14 +174,15 @@ fn kd_air_strikes_other(yard_cell: Cell, frame: i64) {
                     }
                 }
             } else {
-                let go_cell = push_cell(yard_cell, frame);
+                let go_cell = push_cell(yard_cell, frame, &zeps[..zn]);
                 if go_cell.0 != yard_cell.0 {
                     let mut idle_z = [Techno(NO_HANDLE); 64];
                     let mut iz = 0usize;
                     for &z in &zeps[..zn] {
                         let m = get(z, Prop::Mission).unwrap_or(-1);
                         let returning = m == Mission::Return as i64 || m == Mission::Enter as i64;
-                        if m != Mission::Attack as i64 && !returning && iz < 64 {
+                        let moving = m == Mission::AttackMove as i64 || m == Mission::Move as i64;
+                        if m != Mission::Attack as i64 && !returning && !moving && iz < 64 {
                             idle_z[iz] = z;
                             iz += 1;
                         }
@@ -185,7 +200,15 @@ fn kd_air_strikes_other(yard_cell: Cell, frame: i64) {
     let mut tn = if ty(VEHICLE2).is_none() { 0 } else { collect(VEHICLE2, &mut tanks, 0) };
     tn = collect(VEHICLE, &mut tanks, tn.min(96));
     let v2_n = if ty(VEHICLE2).is_none() { 0 } else { count_standing(VEHICLE2) };
-    let enough = if side == 1 { v2_n >= 6 || tn >= 14 } else { tn >= 14 };
+    let enough = if side == 1 {
+        // Allied waves keep the Prism wing gate; the 12-tank gate fed the
+        // "all" cell into the enemy defenses (DRAW 40000 -> LOSS 33255).
+        v2_n >= 6 || tn >= 14
+    } else if KD_WAVE_MIN_ON {
+        tn >= 8
+    } else {
+        tn >= 14
+    };
     let ground_delay = crate::policy::ground_wave_cooldown(side);
     if enough && frame - ld(&KD_GROUND_AT) >= ground_delay && ld(&THREAT_NEAR) < 8 {
         let mut ready = [Techno(NO_HANDLE); 96];
@@ -200,7 +223,7 @@ fn kd_air_strikes_other(yard_cell: Cell, frame: i64) {
                     st(&WAVES, ld(&WAVES) + 1);
                 }
             } else {
-                let go_cell = push_cell(yard_cell, frame);
+                let go_cell = push_cell(yard_cell, frame, &tanks[..tn.min(96)]);
                 if go_cell.0 != yard_cell.0 && order_attack_move(&ready[..send], go_cell) {
                     st(&KD_GROUND_AT, frame);
                     st(&WAVES, ld(&WAVES) + 1);
@@ -258,8 +281,9 @@ pub(crate) fn kd_air_strikes(yard_cell: Cell, frame: i64) {
                 iz += 1;
             }
         }
-        if iz > 0 {
-            if send_order(me(), &Order::attack(&idle_z[..iz], target_b)).is_ok() {
+        let send_n = iz.saturating_sub(KD_AIR_HOME_GUARD);
+        if send_n > 0 {
+            if send_order(me(), &Order::attack(&idle_z[..send_n], target_b)).is_ok() {
                 st(&KD_RAIDS, ld(&KD_RAIDS) + 1);
             }
         }
@@ -269,14 +293,16 @@ pub(crate) fn kd_air_strikes(yard_cell: Cell, frame: i64) {
     // No visible enemy building right now: push Kirovs to the last known enemy
     // base sector (or a public start waypoint) so they reveal fog and
     // auto-acquire structures on arrival.
-    let go_cell = push_cell(yard_cell, frame);
+    let go_cell = push_cell(yard_cell, frame, &zeps[..zn]);
     if go_cell.0 != yard_cell.0 {
-        // Send Kirovs that are far from the goal / sitting idle.
+        // Send Kirovs that are not attacking and not already flying to the
+        // persistent probe waypoint.
         let mut idle_z = [Techno(NO_HANDLE); 64];
         let mut iz = 0usize;
         for &z in &zeps[..zn] {
             let m = get(z, Prop::Mission).unwrap_or(-1);
-            if m != Mission::Attack as i64 && iz < 64 {
+            let moving = m == Mission::AttackMove as i64 || m == Mission::Move as i64;
+            if m != Mission::Attack as i64 && !moving && iz < 64 {
                 idle_z[iz] = z;
                 iz += 1;
             }

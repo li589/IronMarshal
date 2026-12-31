@@ -14,7 +14,7 @@ use crate::{
     side_of, st, tier, ty,
 };
 use crate::adapter::observation::observe_home;
-use crate::economy::production::{kd_barracks_other, kd_build, kd_train};
+use crate::economy::production::{kd_barracks_other, kd_build, kd_take_infantry, kd_train};
 use crate::operations::{expedition, recovery, squad};
 use crate::strategic::{self, Intent};
 use crate::tactical::{defense, strike};
@@ -89,6 +89,11 @@ pub(crate) fn tick() {
         kd_barracks_other(now);
         expedition::kd_oil_claims_only(yard_cell, now);
     } else {
+        // Soviet barracks: nobody else pulls the finished product, so the
+        // first ready dog/engineer wedged the factory for the whole match.
+        if crate::economy::production::KD_TAKE_SOV_INF {
+            kd_take_infantry();
+        }
         expedition::kd_oil_raids(yard_cell, now);
     }
     // Fog scouting for every side, plus the opening map run (scout legs,

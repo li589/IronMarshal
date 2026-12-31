@@ -2,6 +2,21 @@
 
 use crate::*;
 
+/// Decision-fix ablation switches (all default on).
+/// Soviet barracks product take: without it the first ready dog wedges the
+/// barracks for the whole match (no engineers, no scouts).
+pub(crate) const KD_TAKE_SOV_INF: bool = true;
+/// Yuri keeps three SMIN total: the old refineries<3 rule left five
+/// refineries with one SMIN, and three per refinery overbuilt ten.
+pub(crate) const KD_YURI_HARV: bool = true;
+/// Soviet war-factory order: keep the tank core and mobile AA alive before
+/// and after Kirov unlock (the old order stopped replacing both).
+pub(crate) const KD_SOV_TRAIN_ORDER: bool = true;
+/// Soviet barracks queues: scout dogs wanted and engineers wanted (zero
+/// disables). Six scout dogs flipped Death1 4v4 DRAW -> LOSS 36140.
+pub(crate) const KD_SCOUT_DOGS: i64 = 0;
+pub(crate) const KD_OIL_ENGINEERS: i64 = 3;
+
 fn kd_napsis_ty() -> TypeRef {
     TypeRef::techno_type("NAPSIS").unwrap_or(TypeRef(0))
 }
@@ -14,10 +29,14 @@ fn kd_has_napsis() -> bool {
 /// Non-Soviet barracks JIT: take ready infantry out (critical so finished
 /// engineers/dogs never wedge the queue), and submit at most one unit
 /// when Infantry queue is observed empty and >=120f since last order.
-pub(crate) fn kd_barracks_other(frame: i64) {
+pub(crate) fn kd_take_infantry() {
     if get(me(), Prop::Factory_Infantry_Ready).unwrap_or(0) != 0 {
         let _ = send_order(me(), &Order::take_product(KIND_INFANTRY));
     }
+}
+
+pub(crate) fn kd_barracks_other(frame: i64) {
+    kd_take_infantry();
     if count_standing(BARRACKS) == 0 { return; }
     let house = me();
     let q = get(house, Prop::Factory_Infantry_Queued).unwrap_or(0);
@@ -69,15 +88,21 @@ fn kd_train_other(frame: i64) {
     }
     let refineries = count_standing(REFINERY);
     let cur_harv = count_standing(HARVESTER);
+    // Every side keeps up to three harvesters per refinery (Yuri's SMIN is
+    // its harvester: the old refineries<3 rule left five refineries with a
+    // single SMIN and a dead economy).
+    let want_h = (refineries * 3).min(10).max(3);
     let harv_need = if side == 2 {
-        // Yuri SMIN unpacks into refinery: keep <=3 extra SMIN only if refs low.
-        refineries < 3 && !ty(HARVESTER).is_none()
+        // Yuri SMIN deploys into a refinery structure; each one is a full
+        // slave mine. Three total matches the other sides' early economy
+        // without turning the war factory into an SMIN-only queue.
+        let want_smin = if KD_YURI_HARV { 3 } else { refineries };
+        cur_harv < want_smin && !ty(HARVESTER).is_none()
     } else {
-        let want_h = (refineries * 3).min(10).max(3);
         cur_harv < want_h && !ty(HARVESTER).is_none()
     };
     let main_t = count_standing(VEHICLE);
-    let target_tanks = if side == 1 { 8 } else { 5 };
+    let target_tanks = if side == 1 { 8 } else if crate::tactical::strike::KD_WAVE_MIN_ON { 8 } else { 5 };
     let cur_aa = if ty(ANTI_AIR).is_none() { 99 } else { count_standing(ANTI_AIR) };
     let lab_on = count_standing(LAB) > 0;
     let zep_n = if air_cat == 1 && !ty(AIRCRAFT).is_none() { count_standing(AIRCRAFT) } else { 0 };
@@ -336,19 +361,34 @@ pub(crate) fn kd_train(frame: i64) {
     let cur_aa = count_standing(ANTI_AIR);
     let main_t = count_standing(VEHICLE);
 
-    let chosen = if refineries > 0 && cur_harv < want_harv && !ty(HARVESTER).is_none() {
+    let chosen = if KD_SOV_TRAIN_ORDER {
+        if refineries > 0 && cur_harv < want_harv && !ty(HARVESTER).is_none() {
+            HARVESTER
+        } else if main_t < 8 {
+            // Keep the home armor core alive (it used to stop being replaced
+            // the moment Kirovs unlocked, leaving the ground army at zero).
+            VEHICLE
+        } else if cur_aa < 2 && !ty(ANTI_AIR).is_none() {
+            // Mobile AA before Kirovs: the old order made this branch unreachable.
+            ANTI_AIR
+        } else if kirov_unlocked && zep_n < 24 {
+            // Kirov doctrine: once unlocked, war factories mass Kirovs.
+            AIRCRAFT
+        } else {
+            VEHICLE
+        }
+    } else if refineries > 0 && cur_harv < want_harv && !ty(HARVESTER).is_none() {
         HARVESTER
     } else if kirov_unlocked && zep_n < 24 {
-        // Kirov doctrine: once unlocked, war factories mass Kirovs.
         AIRCRAFT
     } else if main_t < 8 {
-        // Small home defense armor until Kirovs are online.
         VEHICLE
     } else if cur_aa < 2 && !ty(ANTI_AIR).is_none() {
         ANTI_AIR
+    } else if kirov_unlocked {
+        AIRCRAFT
     } else {
-        // All prerequisites met and army stocked: still build Kirovs if possible.
-        if kirov_unlocked { AIRCRAFT } else { VEHICLE }
+        VEHICLE
     };
     let ct = ty(chosen);
     if !ct.is_none() && send_order(house, &Order::queue_production(ct)).is_ok() {
