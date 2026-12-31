@@ -1223,8 +1223,11 @@ pub(crate) fn harvester_care(yard_cell: Cell, frame: i64) {
         }
     }
     // Playtest: harvester on strike -- same cell for a long stretch
-    // (blocked refinery exit / lost route). Re-dispatch to ore.
+    // (blocked refinery exit / lost route). Re-dispatch to ore; a
+    // harvester stuck on a bridge deck (single unit, never reaches the
+    // congestion cluster threshold) is driven off the deck toward home.
     let mut stuck = [Techno(NO_HANDLE); 8];
+    let mut stuck_bridge = [false; 8];
     let mut stuck_len = 0usize;
     for &unit in &harvesters[..len] {
         let Ok(cell) = get(unit, Prop::Cell).map(Cell) else {
@@ -1246,38 +1249,100 @@ pub(crate) fn harvester_care(yard_cell: Cell, frame: i64) {
             st(&HARV_CELL[i], cell.0);
             st(&HARV_SINCE[i], frame);
         } else if frame - ld(&HARV_SINCE[i]) >= decision::HARVESTER_STUCK_FRAMES
-            && get(unit, Prop::Storage).unwrap_or(0) == 0
             && stuck_len < stuck.len()
         {
-            stuck[stuck_len] = unit;
-            stuck_len += 1;
-            st(&HARV_SINCE[i], frame);
+            let on_bridge = get(unit, Prop::OnBridge).unwrap_or(0) != 0;
+            if on_bridge || get(unit, Prop::Storage).unwrap_or(0) == 0 {
+                stuck[stuck_len] = unit;
+                stuck_bridge[stuck_len] = on_bridge;
+                stuck_len += 1;
+                st(&HARV_SINCE[i], frame);
+            }
         }
     }
     if stuck_len > 0 {
-        if let Some(ore) = nearest_ore(yard_cell) {
-            let _ = send_order(me(), &Order::harvest(&stuck[..stuck_len], ore));
-            st(&HARV_RECOVERED, ld(&HARV_RECOVERED) + stuck_len as i64);
+        let refinery = owned(me(), ty(REFINERY));
+        let home = get(refinery, Prop::Cell)
+            .map(Cell)
+            .ok()
+            .unwrap_or(yard_cell);
+        let mut to_ore = [Techno(NO_HANDLE); 8];
+        let mut on = 0usize;
+        let mut freed = 0i64;
+        for i in 0..stuck_len {
+            if stuck_bridge[i] {
+                let _ = send_order(me(), &Order::move_to(&[stuck[i]], home));
+                freed += 1;
+            } else {
+                to_ore[on] = stuck[i];
+                on += 1;
+            }
+        }
+        if on > 0 {
+            if let Some(ore) = nearest_ore(yard_cell) {
+                let _ = send_order(me(), &Order::harvest(&to_ore[..on], ore));
+                freed += on as i64;
+            }
+        }
+        if freed > 0 {
+            st(&HARV_RECOVERED, ld(&HARV_RECOVERED) + freed);
             Line::new()
                 .text("ironmarshal: harvester strike recovered ")
-                .num(stuck_len as i64)
+                .num(freed)
                 .text(" total ")
                 .num(ld(&HARV_RECOVERED))
                 .log();
         }
     }
-    if let Some(victim) = threatened {
-        if frame - ld(&GUARD_FRAME) >= 600 {
-            st(&GUARD_FRAME, frame);
-            let mut army = [Techno(NO_HANDLE); 96];
-            let army_len = collect_army(&mut army);
-            let guards = army_len.min(4);
-            if guards > 0 {
-                let _ = send_order(me(), &Order::guard(&army[..guards], victim));
-                Line::new()
-                    .text("ironmarshal: harvester guard dispatched")
-                    .log();
+    // The ore escort squad (operations/squad.rs) answers a threatened
+    // harvester: it picks the nearest units and stands between the site and
+    // the attacker. The old guard order took the first four army units (not
+    // the nearest) every 600 frames, dragging tanks off the front while the
+    // harvester kept being shot (Death1 4v4: 6-10 dispatches per seat).
+    let _ = threatened;
+}
+
+/// A harvester that sits on a bridge deck for 300 frames is stuck (single
+/// unit, below the congestion cluster threshold): drive it off the deck
+/// toward the refinery. Cheap per-visit check, no world scan.
+pub(crate) fn kd_harvester_bridge(frame: i64) {
+    let mut harvesters = [Techno(NO_HANDLE); 16];
+    let len = collect(HARVESTER, &mut harvesters, 0);
+    if len == 0 {
+        return;
+    }
+    let refinery = owned(me(), ty(REFINERY));
+    let home = get(refinery, Prop::Cell)
+        .map(Cell)
+        .ok()
+        .unwrap_or_else(|| Cell(ld(&KD_YARD_POS)));
+    for &unit in &harvesters[..len] {
+        let Ok(cell) = get(unit, Prop::Cell).map(Cell) else {
+            continue;
+        };
+        if get(unit, Prop::OnBridge).unwrap_or(0) == 0 {
+            continue;
+        }
+        let mut slot = None;
+        for i in 0..HARV_HANDLE.len() {
+            if ld(&HARV_HANDLE[i]) == unit.0 {
+                slot = Some(i);
+                break;
             }
+            if ld(&HARV_HANDLE[i]) == 0 && slot.is_none() {
+                slot = Some(i);
+            }
+        }
+        let Some(i) = slot else { continue };
+        if ld(&HARV_HANDLE[i]) != unit.0 || ld(&HARV_CELL[i]) != cell.0 {
+            st(&HARV_HANDLE[i], unit.0);
+            st(&HARV_CELL[i], cell.0);
+            st(&HARV_SINCE[i], frame);
+        } else if frame - ld(&HARV_SINCE[i]) >= 300 {
+            st(&HARV_SINCE[i], frame);
+            let _ = send_order(me(), &Order::move_to(&[unit], home));
+            st(&HARV_RECOVERED, ld(&HARV_RECOVERED) + 1);
+            Line::new().text("ironmarshal: harvester off bridge").log();
         }
     }
 }

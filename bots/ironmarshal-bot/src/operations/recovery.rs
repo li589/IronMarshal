@@ -86,7 +86,28 @@ pub(crate) fn kd_no_yard_recovery(frame: i64) {
         if frame - ld(&KD_HOME_ORDER_AT) >= 600 {
             st(&KD_HOME_ORDER_AT, frame);
             if let Ok(mc) = get(mcv, Prop::Cell).map(Cell) {
-                let _ = order_attack_move(&units[..n.min(80)], mc);
+                // Guard the MCV from an 8-cell ring: units ordered onto the
+                // MCV cell stand on the yard deploy footprint and block both
+                // the deploy and the retry moves forever (yuri relocation:
+                // 20000 frames of refused deploy with 50 units on the MCV).
+                let offsets = [
+                    (8i64, 0i64),
+                    (-8, 0),
+                    (0, 8),
+                    (0, -8),
+                    (8, 8),
+                    (-8, -8),
+                    (8, -8),
+                    (-8, 8),
+                ];
+                for (i, &unit) in units[..n.min(80)].iter().enumerate() {
+                    let (dx, dy) = offsets[i % 8];
+                    let ring = Cell::at(
+                        (i64::from(mc.x()) + dx).clamp(2, 249) as u16,
+                        (i64::from(mc.y()) + dy).clamp(2, 249) as u16,
+                    );
+                    let _ = send_order(me(), &Order::attack_move(&[unit], ring));
+                }
             }
         }
     } else {
@@ -348,7 +369,14 @@ pub(crate) fn count_near(slot: usize, cell: Cell) -> i64 {
 
 /// M5d crisis evaluation: influence-map threat vs local defense.
 /// Returns true when relocation was ordered (strategy stops here).
-pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
+/// `proactive` enables the ETA-based early evacuation (the legacy
+/// scheduler); the active doctrine only packs when the yard is actually
+/// being overrun (doomed / overwhelmed / air group / building damage),
+/// because its lean early army reads a normal first wave as an overmatch
+/// and an early pack abandons a healthy base (Death1 4v4: seats packed at
+/// 6466 with yard_hp 100 and all four lost at 27430).
+pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64, proactive: bool) -> bool {
+    let ops_before = i64::from(budget_left());
     if ld(&RELOCATE_CELL) != 0 {
         // Already relocating (two-phase pack delay): do not
         // re-trigger, reset the destination, or scatter again.
@@ -641,7 +669,7 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
     // (bot-hardening2 ablation above).
     let overwhelmed_home = reserve_dist <= 35
         && ((enemy_dist <= 25 && yard_hp < 90)
-            || (ld(&ENEMY_HOUSES_NEAR) >= 2 && enemy_dist <= 55));
+            || (proactive && ld(&ENEMY_HOUSES_NEAR) >= 2 && enemy_dist <= 55));
     let doomed = decision::doomed_yard_relocate(
         enemy_power,
         defense_power,
@@ -650,23 +678,39 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
         frame,
         reloc_gate,
     );
+    // Active doctrine (proactive == false): pack only when the yard is
+    // actually being lost. Its lean army reads a normal 4v4 wave as a
+    // four-to-one overmatch (defense*4 < enemy) while the yard is at full
+    // HP, and the legacy doomed/overwhelmed gates then evacuate a healthy
+    // base on every approach (Death1 4v4: seats packed at 6466-33166 with
+    // yard_hp 100, relocated up to 4 times and all four lost at 42440
+    // instead of the 60000 draw). yard_under_fire is the honest signal.
+    let yard_under_fire = yard_hp < 50
+        && enemy_dist <= 25
+        && enemy_power >= 24
+        && enemy_power > defense_power * 2;
     let relocate = air_crisis
-        || doomed
         || damage_crisis
         || forced_pack
-        || decision::crisis_relocate(
-            enemy_power,
-            defense_power,
-            enemy_eta,
-            reserve_eta,
-            expected_loss,
-            30,
-            true,
-            frame,
-            reloc_gate,
-            overwhelmed_home,
-            ld(&ENEMY_HOUSES_NEAR) >= 3 && enemy_dist <= 25,
-        );
+        || overwhelmed_home
+        || if proactive {
+            doomed
+                || decision::crisis_relocate(
+                    enemy_power,
+                    defense_power,
+                    enemy_eta,
+                    reserve_eta,
+                    expected_loss,
+                    30,
+                    true,
+                    frame,
+                    reloc_gate,
+                    overwhelmed_home,
+                    ld(&ENEMY_HOUSES_NEAR) >= 3 && enemy_dist <= 25,
+                )
+        } else {
+            yard_under_fire
+        };
     if frame % 3000 < 45 {
         Line::new()
             .text("ironmarshal: crisis eval enemy_power ")
@@ -897,6 +941,8 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64) -> bool {
         .num(i64::from(dest.x()))
         .text(",")
         .num(i64::from(dest.y()))
+        .text(" ops ")
+        .num(ops_before - i64::from(budget_left()))
         .log();
     true
 }

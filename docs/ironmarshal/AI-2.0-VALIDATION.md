@@ -59,3 +59,48 @@
 - 扫描前检查当前访问剩余预算（`budget_left() > 380_000` 才扫描），并用局部类型缓存消除逐建筑权重/成本循环；这些是 ops 从 473k+ 降到 333k 上限的关键。
 
 原始日志在 `target/ai2x-lab/final1/`（标准矩阵与 flat120）、`exp19`/`exp25`–`exp28`（对照与消融）。Death7 退步的消融见 `bis-noescort`（去掉护矿后 Death7 回到 60,000 帧平局 2/4 对 2/4，但 Roulette 有 2/4 席阵亡）与 `escX`/`escY`（收紧派发条件会丢掉尤里平局）。
+
+## 第三阶段验收（2026-12-31 试玩反馈修复）
+
+**结论：** 现役路径的护矿小队、守家响应、MCV 部署与矿车卡桥修复后，标准矩阵 1v1 全部不劣于第二阶段（all 由败转 40,000 平局，sov/amz1/amz7/amz13/cut65 胜局保留，yuri 平局），Death 两局回到/保持 60,000 平局（death7 由败转平、3/4 存活），但 4v4 的 roulette 与 powdrkeg 退步（roulette 由胜转败、powdrkeg 由平转败）。更激进的拟人化扩展（危机搬家、开局跑图 opening、闲置集结 idle_regroup、向迷雾推进、全阵营侦察犬、矿车 idle/卡死重派、守家阈值下调+峰值集结）均已实现但默认关闭，逐项消融显示它们会让 4v4 或 1v1 标准矩阵退步。
+
+- 代码：`feature/ai-2x-playtest`，引擎仍为合并上游后的 `3400e9e562`，未改引擎、SDK 或零售数据。
+- Wasm SHA-256：`14b0e93bc5842b93255ed6e6112e6572c21b8e20c28843cdc049f4827f50399c`。
+- 对照基线为第二阶段 `150649cd9cdef6eba116fdfee4f316d22985a5051f6a5b7f298973c33e763f17`（`final1` 日志）。
+
+| 验收项 | 第二阶段 → 本阶段 |
+|---|---|
+| sov-brutal | WIN 36,332 → WIN 32,558 |
+| all-brutal | LOSS 34,344 → DRAW 40,000（1/1 对 1/1） |
+| yuri-brutal | DRAW 40,000 → DRAW 40,000 |
+| amz1 / amz7 / amz13 | WIN 34,145 / 32,043 / 37,950 → WIN 35,919 / 33,202 / 35,481 |
+| cut65 | WIN 38,791 → WIN 39,629 |
+| death1 (4v4) | DRAW 60,000 (4/4 对 4/4) → DRAW 60,000 (4/4 对 4/4) |
+| death7 (4v4) | LOSS 45,552 → DRAW 60,000 (3/4 对 4/4) |
+| powdrkeg (4v4) | DRAW 60,000 (4/4 对 3/4) → LOSS 37,148（退步，记录） |
+| roulette (4v4) | WIN 38,828 (4/4 对 0/4) → LOSS 44,592（退步，记录） |
+| 算力与公平 | 11 局全部 `stopped=no`、`bot_audit=0`、`domains=0xf`；ops 最高 344,283 / 500,000（低于 400,000 验证预算） |
+| 无 Bot 寻路守卫 | `ironmarshal_sim=0`，`flat120 final_hash=d1d94e344859438c`（引擎未改） |
+
+### 本阶段机制（默认开启）
+
+- **护矿小队**（`operations/squad.rs`）：派发冷却 300 → 150 帧；守点从「矿点格」改为「矿点朝可见敌人方向 2–6 格的拦截点」（无可见敌人时朝基地方向 4 格），不再把护卫 attack-move 到矿车/精炼厂格上；任务释放时存活护卫 attack-move 回基地，离开矿田；矿点在基地 15 格内（安全腹地）时优先选防空单位（苏 HTK、盟 FV+GGI、尤里 YTNK），没有防空再退回最近战斗单位。
+- **守家**（`tactical/defense.rs`，`KD_DEF_PROMPT`）：地面威胁阈值 4 → 2，召回冷却 450 → 360；集结目标改为最强可见敌人（30 格内且距基地 ≤14 格时直接 attack-move 其所在格，否则回基地格），不再把整支军队堆到基地格/窄口；已在 `Mission::Attack` 的单位不再被重新下令（不打断交火、不让炮塔来回摆）；防空集火保留。
+- **MCV 部署**（`operations/deploy.rs`、`operations/recovery.rs`）：部署前等待 MCV 停下（`Moving=0`，同一格卡住 300 帧则强制继续），修复危机搬家后 MCV 一直在移动、deploy 一直被引擎拒绝（尤里 7800 帧拒部署）；连续 12 次拒部署后走回旧基地格（已知可建地）；无基地时护卫改为 8 格环保护 MCV 而不是站到 MCV 格上（站上去会堵死部署足迹）；`Recover` 分支先 `relocate_move()` 再 `kd_no_yard_recovery`；危机打包流程（`relocation_step`）与 `crisis` 接线保留在开关后面。
+- **矿车卡桥**（`economy/legacy.rs` `kd_harvester_bridge`，`KD_HARV_BRIDGE_ON`）：矿车在桥上同一格 ≥300 帧 → 驶回精炼厂/基地方向脱困（单辆矿车卡桥达不到 `congestion_adjust` 的 6 辆阈值）；`harvester_care` 里「威胁矿车拉走前 4 个单位去 guard」分支删除（每 600 帧把前排坦克拖走，Death1 每席 6–10 次）。
+- **可见扫描候选上限** 256 → 160：4v4 扫描 ops 约 280–340k → ~190–210k，守家扫描预算门槛保持 380k。
+
+### 默认关闭的扩展与消融（Death1 4v4，基线 60,000 帧平局 4/4 对 4/4）
+
+| 开关（默认值） | 作用 | 开启后 Death1 / 其它 |
+|---|---|---|
+| `KD_CRISIS_ON`（false，`runtime/mod.rs`） | 危机打包搬家（`crisis` 非 ETA 触发 + `relocate_move`） | LOSS 32,901；主动 ETA 触发在 6,466 帧就打包满血基地，4 席全灭于 27,430 |
+| `KD_OPENING_ON`（false） | `opening()` 开局跑图/箱子/中立建筑/驻守 | LOSS 36,119（杀 2/4 AI 但 4 席全灭） |
+| `KD_HARVEST_ON`（false） | `harvester_care` 闲置/卡死矿车重派 | LOSS 30,250 |
+| `KD_IDLE_ON` / `KD_SCOUT_ALL`（false） | `idle_regroup` 闲置集结 + 全阵营侦察犬 | LOSS 29,640 |
+| `KD_STUCK_RELEASE_ON` / `KD_READY_FILTER_ON` / `KD_PUSH_EXPLORE_ON`（false，`tactical/strike.rs`） | 卡住 450 帧释放 Stop、波次只选空闲坦克、无可见敌建筑时向公共起点推进 | 与关闭同帧（48,470 / 43,176 / 48,470）；`KD_LAST_ENEMY_BLD` 记忆保持不过期（基线行为） |
+| `KD_DEF_PROMPT` 的调参对照（最终为 true：2/360/14 格） | 阈值 1 + 240 冷却 + 峰值追击 | sov DRAW、death1 LOSS 41,835；关闭（基线守家）时 sov DRAW、roulette DRAW(4/4 对 1/4)、powdrkeg LOSS、death1 DRAW |
+
+另外：把守家扫描挪到 tick 顶部（每次 45 帧必扫）、把扫描预算门槛提高到 450k、或把油井/侦察犬/空袭相位改到 30/60/240 模 300，都会让 Death1 从 60,000 平局变成 ~43,176–48,470 败局或让 sov/yuri 退步，因此相位与扫描位置保持基线不变（`target/ai2x-lab/z0`–`z3`、`x0`–`x3`、`y0`–`y2`、`w1`–`w4`、`p14`–`p19` 日志）。
+
+试玩反馈中「坦克原地抖动、炮塔左右摆」没有找到可复现的引擎或 Bot 复现用例：现役路径里坦克的远距离命令只有对可见敌建筑的 Attack 与对最近敌基地格的 attack-move；默认关闭的 `KD_STUCK_RELEASE_ON` 就是针对「Attack 目标不可达、原地不动 450 帧」的看门狗。如果实机仍出现，需要一份带地图和大概时间的回放/日志来定位是寻路还是命令反复重发。

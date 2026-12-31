@@ -3515,3 +3515,31 @@ roulette WIN 43546（ops 392013）。合并引擎的 flat120 无 Bot 哈希为
   audit=0、domains=0xf，ops 最高 333749。
 - 原始日志：`target/ai2x-lab/final1`、`exp19`、`exp25`–`exp28`、`bis-noescort`、
   `escX`、`escY`、`dbgops26/27`（阶段 ops 剖析）。
+
+## 第三轮（2026-12-31 试玩反馈修复）
+
+Wasm `14b0e93bc5842b93255ed6e6112e6572c21b8e20c28843cdc049f4827f50399c`（`feature/ai-2x-playtest`）。结果（`target/ai2x-lab/p15`、`p16`、`p16b`）：
+sov WIN 32558，all DRAW 40000，yuri DRAW 40000，amz1 WIN 35919，amz7 WIN 33202，
+amz13 WIN 35481，cut65 WIN 39629，death1 DRAW 60000（4/4 对 4/4），
+death7 DRAW 60000（3/4 对 4/4），powdrkeg LOSS 37148（退步），roulette LOSS 44592（退步）；
+全部 stopped=no、audit=0、domains=0xf，ops 最高 344283；flat120 无 Bot 哈希
+`d1d94e344859438c`。
+
+本轮改动：护矿小队守点改为矿点朝敌人 2–6 格拦截点、释放后回基地、基地 15 格内
+优先防空单位、派发冷却 150 帧；守家阈值 4→2、冷却 450→360、峰值 ≤14 格时
+attack-move 敌人格、跳过已交战单位；MCV 部署等待停下（卡住 300 帧强制继续）+
+12 次拒部署走回旧基地格 + 无基地时 8 格环护卫；矿车卡桥 300 帧驶回精炼厂；
+`harvester_care` 威胁护卫分支删除；可见扫描候选上限 256→160。
+
+关键发现（消融日志 `z0`–`z3`、`x0`–`x3`、`y0`–`y2`、`w1`–`w4`、`p14`–`p19`）：
+- 危机搬家在瘦身现役经济下有害：ETA 主动触发在 6,466 帧打包满血基地，4 席全灭
+  于 27,430；非 ETA（仅被压制时）触发仍把 death1 从 60,000 平局变 32,901 败局。
+- 开局跑图 opening（36,119）、harvester_care 重派（30,250）、idle_regroup+全阵营
+  侦察犬（29,640）都让 death1 退步，默认关闭（开关在 `runtime/mod.rs`）。
+- 守家阈值 1 + 峰值追击过激（sov 变平局、death1 败 41,835）；2/360/14 格调参
+  保住了 sov 胜局与 death1 平局，但 roulette/powdrkeg 退步。
+- 扫描相位与位置极敏感：把扫描挪到 tick 顶部或改油井/侦察犬/空袭相位都会让
+  death1 或 sov/yuri 退步，保持基线相位。
+- 扫描候选 256→160 把 4v4 扫描 ops 从 ~280–340k 降到 ~190–210k。
+- 原始日志：`target/ai2x-lab/p15`（sov、death1）、`p16`（all、yuri、amz1/7/13、
+  cut65、flat120）、`p16b`（death7、powdrkeg、roulette）。

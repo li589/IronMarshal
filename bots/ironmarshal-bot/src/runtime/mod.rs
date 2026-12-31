@@ -8,7 +8,9 @@ pub(crate) mod state;
 pub(crate) use init::start;
 
 use crate::{
-    KD_YARD_POS, KIROV_DOC_ON, Line, Prop, SIDE, TICK_COUNT, YARD, frame, get, ld, me, owned,
+    KD_YARD_POS, KIROV_DOC_ON, Line, Mode, Prop, RELOCATE_CELL, SIDE, TICK_COUNT, YARD, army_size,
+    budget_left, crisis, frame, get, harvester_care, idle_regroup, kd_harvester_bridge, ld, me,
+    opening, owned,
     side_of, st, tier, ty,
 };
 use crate::adapter::observation::observe_home;
@@ -16,6 +18,15 @@ use crate::economy::production::{kd_barracks_other, kd_build, kd_train};
 use crate::operations::{expedition, recovery, squad};
 use crate::strategic::{self, Intent};
 use crate::tactical::{defense, strike};
+
+// Playtest-fix feature flags (bisect and rollout switches for the active
+// doctrine; all default on).
+const KD_CRISIS_ON: bool = false;
+const KD_OPENING_ON: bool = false;
+const KD_HARVEST_ON: bool = false;
+const KD_HARV_BRIDGE_ON: bool = true;
+const KD_IDLE_ON: bool = false;
+const KD_SCOUT_ALL: bool = false;
 
 pub(crate) fn tick() {
     let tick_count = ld(&TICK_COUNT);
@@ -44,6 +55,11 @@ pub(crate) fn tick() {
 
     let yard_cell = match strategic::intent(observe_home(yard)) {
         Intent::Recover => {
+            // Packed MCV travelling to the crisis destination: drive it there
+            // before the in-place deploy recovery can claim it.
+            if ld(&RELOCATE_CELL) != 0 && recovery::relocate_move() {
+                return;
+            }
             recovery::kd_no_yard_recovery(i64::from(frame()));
             return;
         }
@@ -53,17 +69,49 @@ pub(crate) fn tick() {
     st(&KD_YARD_POS, yard_cell.0);
     let now = i64::from(frame());
 
+    // Crisis relocation: the 450-frame footprint-clear delay and the pack
+    // order own the tick while the yard is being packed up.
+    if legacy::relocation_step(house, yard, yard_cell) {
+        return;
+    }
+    // Crisis trigger on its own phase (15 mod 150), never on the scan visit.
+    if KD_CRISIS_ON
+        && now % 150 == 15
+        && now % 45 != 0
+        && budget_left() > 420_000
+        && crisis(yard_cell, now, army_size(), false)
+    {
+        return;
+    }
+
     // Preserve the established sequence: logistics, factory queues, then forces.
     if ld(&SIDE) != 0 {
         kd_barracks_other(now);
         expedition::kd_oil_claims_only(yard_cell, now);
     } else {
         expedition::kd_oil_raids(yard_cell, now);
+    }
+    // Fog scouting for every side, plus the opening map run (scout legs,
+    // crates, neutral tech) on the legacy opening playbook.
+    if KD_SCOUT_ALL || ld(&SIDE) == 0 {
         expedition::kd_scout_dogs(yard_cell, now);
+    }
+    if KD_OPENING_ON && now % 150 == 105 && now % 45 != 0 && budget_left() > 400_000 {
+        opening(yard_cell, now, Mode::Develop);
+    }
+    if now % 150 == 75 && now % 45 != 0 && budget_left() > 400_000 {
+        if KD_HARVEST_ON {
+            harvester_care(yard_cell, now);
+        } else if KD_HARV_BRIDGE_ON {
+            kd_harvester_bridge(now);
+        }
     }
     kd_train(now);
     kd_build(yard_cell, now);
     defense::kd_home_defense(yard_cell, now);
     squad::kd_ore_escort(yard_cell, now);
+    if KD_IDLE_ON && now > 6000 && now % 450 == 15 && now % 45 != 0 && budget_left() > 400_000 {
+        idle_regroup(yard_cell, now);
+    }
     strike::kd_air_strikes(yard_cell, now);
 }

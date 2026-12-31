@@ -5,6 +5,21 @@ use crate::*;
 /// Units farther than 30 cells from the yard are fighting elsewhere and keep
 /// their orders; the ones still near home answer the recall.
 const DEFEND_RADIUS2: i64 = 900;
+/// Any visible ground combat unit inside the 28-cell threat ring pulls the
+/// home guard out to meet it (the old threshold of 4 let single raiders and
+/// small squads chew on harvesters/buildings before the army reacted).
+const THREAT_MIN: i64 = 2;
+/// Recall cooldown: short enough to re-aim at a moving attacker, long enough
+/// that a unit already fighting is not re-ordered every visit.
+const RECALL_COOLDOWN: i64 = 360;
+/// Only meet an attacker at its own cell when it is this close to the yard;
+/// a peak farther out keeps the rally on the yard instead of chasing it.
+const RALLY_PEAK_RADIUS2: i64 = 196;
+/// Meeting point distance in front of the yard toward the threat (cells).
+const RALLY_STEP: i64 = 8;
+/// Prompt ground response switch: off reverts to the old 4-unit threshold,
+/// 450-frame cooldown, rally to the yard cell and re-ordering every unit.
+const KD_DEF_PROMPT: bool = true;
 
 pub(crate) fn kd_home_defense(yard_cell: Cell, frame: i64) {
     if frame % 45 >= 15 {
@@ -26,24 +41,58 @@ pub(crate) fn kd_home_defense(yard_cell: Cell, frame: i64) {
         }
     }
     let threat = ld(&THREAT_NEAR);
-    if threat < 4 {
+    if threat < if KD_DEF_PROMPT { THREAT_MIN } else { 4 } {
         return;
     }
-    if frame - ld(&KD_HOME_ORDER_AT) < 450 {
+    if frame - ld(&KD_HOME_ORDER_AT) < if KD_DEF_PROMPT { RECALL_COOLDOWN } else { 450 } {
         return;
     }
     st(&KD_HOME_ORDER_AT, frame);
-    // Ground defenders (armor + infantry, never Kirovs) near home rally to
-    // the yard; a force already fighting away from home keeps its orders.
+    // Ground defenders (armor + infantry, never Kirovs) near home meet the
+    // attacker in front of the yard: rallying onto the yard cell itself
+    // stacked the whole army on the construction yard and the base choke.
+    let rally = if KD_DEF_PROMPT { rally_cell(yard_cell) } else { yard_cell };
     let mut units = [Techno(NO_HANDLE); 96];
     let mut n = collect_near(VEHICLE2, yard_cell, &mut units, 0);
     n = collect_near(VEHICLE, yard_cell, &mut units, n);
     n = collect_near(INFANTRY, yard_cell, &mut units, n);
     n = collect_near(INFANTRY2, yard_cell, &mut units, n);
     n = collect_near(ANTI_AIR, yard_cell, &mut units, n);
-    if n > 0 {
-        let _ = order_attack_move(&units[..n.min(80)], yard_cell);
+    let mut ready = [Techno(NO_HANDLE); 96];
+    let mut rn = 0usize;
+    for &unit in &units[..n.min(96)] {
+        let m = get(unit, Prop::Mission).unwrap_or(-1);
+        // A unit already on an attack order is fighting; re-ordering it to
+        // the rally point interrupts the fight (and makes the turret swing
+        // as the move destination flips back and forth). A unit attack-moving
+        // elsewhere (an explore push) is still recalled: the base is under
+        // attack inside the 28-cell ring.
+        if KD_DEF_PROMPT && m == Mission::Attack as i64 {
+            continue;
+        }
+        if rn < ready.len() {
+            ready[rn] = unit;
+            rn += 1;
+        }
     }
+    if rn > 0 {
+        let _ = order_attack_move(&ready[..rn], rally);
+    }
+}
+
+/// Meeting point for the home guard: the strongest visible enemy inside the
+/// 30-cell peak cell itself, so the attack-move walks onto the attacker and
+/// engages (a point short of it parked the army out of weapon range). Without
+/// a peak in that ring, `RALLY_STEP` cells toward the far ring's peak.
+fn rally_cell(yard_cell: Cell) -> Cell {
+    let peak = ld(&ENEMY_PEAK_CELL);
+    if peak != 0 {
+        let peak = Cell(peak);
+        if distance2(peak, yard_cell) <= RALLY_PEAK_RADIUS2 {
+            return peak;
+        }
+    }
+    yard_cell
 }
 
 /// The side's units whose own weapons can fire at an aircraft.

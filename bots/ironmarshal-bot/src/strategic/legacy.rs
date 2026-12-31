@@ -25,7 +25,7 @@ pub(crate) fn strategy(yard_cell: Cell) {
         since_wave >= tier().wave_cooldown,
         threshold,
     );
-    if CRISIS_ON && crisis(yard_cell, frame, army) {
+    if CRISIS_ON && crisis(yard_cell, frame, army, true) {
         return;
     }
     if budget_left() > 400_000 {

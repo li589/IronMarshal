@@ -13,43 +13,39 @@ the handoff. Small completed tasks need only their final result.
 
 ## Active checkpoint (2026-12-31)
 
-- Active: `D:/temp_desktop/Proj/IronMarshal-ai2x`, branch `feature/ai-2x-next`
-  (from `origin/main` `3400e9e562`, merged upstream engine). HEAD `67a3a437f5`
-  plus a docs commit pending; nothing pushed, no PR opened (publishing needs
-  user/goal authority).
-- Scope (AI 2.x architecture, items 1-3 partial):
-  - `world_model/intel.rs`: Visible scan walks enemy houses round-robin with
-    `visible_enemies(me()).owned_by(House(ref))` (house list from
-    `Find::houses` relation query, not learned from yard-near enemies), batched
-    `get_many` six props, `Layer >= Air` flying detection, top-8 building
-    cache, ore-threat sites, observation-only estimator contacts (yard <= 50
-    cells), budget guard in `tactical/defense.rs` (`budget_left() > 380_000`),
-    local weight/cost caches.
-  - `world_model/targets.rs`: `building_weight` + cache picker (no world Find).
-  - `tactical/defense.rs`: air-peak AA order (300f cooldown), 30-cell
-    `collect_near` rally, VEHICLE2 included.
-  - `operations/squad.rs`: ore escort task lifecycle (Idle/Active; 2 units,
-    reserve 4 + pair, clear 180f, timeout 2400f, cooldown 300f).
-  - `world_model/estimator.rs`: single-pass upsert; 6 pure tests pass via
-    `rustc --edition=2024 --test src/world_model/estimator.rs` (output to a
-    Windows-style path; `/d/...` confuses rustc's temp dir).
-- Validation (Wasm `150649cd9cdef6eba116fdfee4f316d22985a5051f6a5b7f298973c33e763f17`,
-  logs `target/ai2x-lab/final1/`): sov WIN 36332, all LOSS 34344, yuri DRAW
-  40000, amz1 WIN 34145, amz7 WIN 32043, amz13 WIN 37950, cut65 WIN 38791,
-  death1 DRAW 60000 (4/4 vs 4/4), death7 LOSS 45552, powdrkeg DRAW 60000
-  (4/4 vs 3/4), roulette WIN 38828 (4/4 vs 0/4); all stopped=no, audit=0,
-  domains=0xf, ops max 333749 < 400000. flat120 no-bot: ironmarshal_sim=0,
-  final_hash=d1d94e344859438c (merged-engine baseline; pre-merge was
-  cd280674714a981d, changed by upstream merge, engine untouched here).
-- Residuals: Death7 regressed DRAW 60000 -> LOSS 45552 (ore escort is the
-  cause; removing it restores Death7 but loses Roulette seats and yuri draw).
-  Architecture items: 3 utility selection only has the building-cache picker
-  (local force/losses/reachability pending); 4 offline integer-parameter
-  optimization with holdout/opponent pool not started. MCV deploy retry bug
-  in recovery still open.
-- Deployed playtest bot: `target/playtest/Bots/IronMarshal.wasm` needs the
-  `150649cd…` build copied in (game exe unchanged, engine not modified).
-- Next: commit docs/handoff, copy the wasm to the playtest Bots dir, run an
-  independent read-only critic on the branch diff before any PR; then continue
-  with utility selection (item 3) and offline parameter sweep (item 4), and
-  fix the Death7 escort tradeoff.
+- Active: `D:/temp_desktop/Proj/IronMarshal-ai2x`, branch `feature/ai-2x-playtest`
+  (from `origin/main` `272992e86a`), worktree clean after the commit; engine
+  still `3400e9e562` (untouched).
+- Scope (playtest-feedback fixes, active Kirov-doctrine path):
+  - `operations/squad.rs`: guard point 2-6 cells from the ore site toward the
+    visible enemy (4 toward yard without one), never the site cell; release
+    sends survivors attack-move home; home sites (<=15 cells) prefer AA units;
+    dispatch cooldown 150.
+  - `tactical/defense.rs`: `KD_DEF_PROMPT=true` - threat 2, recall 360, rally
+    at the enemy peak when <=14 cells else yard, skip Mission::Attack units.
+  - `operations/deploy.rs` + `recovery.rs`: wait for Moving=0 (300-frame stuck
+    fallback), 12 refused deploys walk back to PREV_YARD_CELL, MCV ring guard,
+    Recover branch drives relocate_move first; `crisis(.., proactive)` split and
+    `relocation_step` shared with legacy.
+  - `economy/legacy.rs`: `kd_harvester_bridge` (bridge-stuck harvester drives
+    home); harvester_care threat-guard branch removed.
+  - `world_model/intel.rs`: MAX_CANDIDATES 256 -> 160 (scan ops ~200k).
+  - Default-off switches (evidence in AI-2.0-VALIDATION.md third stage):
+    KD_CRISIS_ON, KD_OPENING_ON, KD_HARVEST_ON, KD_IDLE_ON, KD_SCOUT_ALL,
+    KD_PUSH_EXPLORE_ON, KD_STUCK_RELEASE_ON, KD_READY_FILTER_ON.
+- Validation (Wasm `14b0e93bc5842b93255ed6e6112e6572c21b8e20c28843cdc049f4827f50399c`,
+  logs `target/ai2x-lab/p15`, `p16`, `p16b`): sov WIN 32558, all DRAW 40000,
+  yuri DRAW 40000, amz1 WIN 35919, amz7 WIN 33202, amz13 WIN 35481, cut65 WIN
+  39629, death1 DRAW 60000 (4/4 vs 4/4), death7 DRAW 60000 (3/4 vs 4/4),
+  powdrkeg LOSS 37148 (regression), roulette LOSS 44592 (regression); all
+  stopped=no, audit=0, domains=0xf, ops max 344283 < 400000; flat120 no-bot
+  ironmarshal_sim=0, final_hash=d1d94e344859438c.
+- Deployed: `target/playtest/Bots/IronMarshal.wasm` = 14b0e93b (backup
+  IronMarshal.wasm.main-53490d01.bak, IronMarshal.wasm.bak = 150649cd).
+- Residuals: roulette/powdrkeg 4v4 regressions (defense prompt or scan cap
+  interaction; bisect logs p14-p19); tank jitter not reproduced; opening,
+  crisis relocation, idle regroup, explore push, harvester_care and all-side
+  scouts are implemented behind flags but off pending 4v4-safe tuning.
+- Next: if 4v4 regressions matter, bisect roulette/powdrkeg with KD_DEF_PROMPT
+  off + MAX_CANDIDATES 256 (baseline scan guard) to isolate; otherwise tune the
+  default-off playtest extensions one at a time against death1/roulette.

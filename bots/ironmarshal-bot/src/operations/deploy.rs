@@ -15,6 +15,25 @@ pub(crate) fn deploy() {
         // short move to a ring offset so the MCV finds open ground
         // instead of refusing forever (bench: cmd 6 refused every
         // 900 frames, money piling with no yard).
+        // Wait for the MCV to stand still first: deploy_mcv is refused
+        // while the unit is moving (nav_com set), and the retry moves were
+        // re-issued faster than the MCV travels (about 60 frames a cell),
+        // so it never stopped and every deploy refused (yuri relocation:
+        // 7800 frames of refused deploys while the MCV orbited 103,62).
+        if get(mcv, Prop::Moving).unwrap_or(0) != 0 {
+            // A unit that reports Moving but has not changed cell for 300
+            // frames is stuck, not travelling: fall through and retry.
+            let cell = get(mcv, Prop::Cell).map(Cell).ok().map_or(0, |c| c.0);
+            if ld(&DEPLOY_WAIT_CELL) == cell && frame - ld(&DEPLOY_WAIT_AT) >= 300 {
+                st(&DEPLOY_WAIT_CELL, 0);
+            } else {
+                if ld(&DEPLOY_WAIT_CELL) != cell {
+                    st(&DEPLOY_WAIT_CELL, cell);
+                    st(&DEPLOY_WAIT_AT, frame);
+                }
+                return;
+            }
+        }
         let tries = ld(&DEPLOY_TRIES) + 1;
         st(&DEPLOY_TRIES, tries);
         // Crisis-survival: the whole-army escort guarding the MCV
@@ -50,6 +69,35 @@ pub(crate) fn deploy() {
                 return;
             }
         }
+        // Bad destination recovery: a dozen refused deploys means the
+        // destination ground cannot hold the yard (ore field, cliff, shore
+        // pocket; the yuri air-crisis destination 107,64 refused for 7800
+        // frames while the MCV orbited). Walk back to the old yard cell,
+        // which is known buildable ground: the yard stood there.
+        if tries >= 12 {
+            let prev = ld(&PREV_YARD_CELL);
+            if prev != 0 {
+                if let Ok(cell) = get(mcv, Prop::Cell).map(Cell) {
+                    if cell.x() == 0 && cell.y() == 0 {
+                        // Off-map / limbo cell: nothing to deploy onto.
+                        return;
+                    }
+                    if distance2(cell, Cell(prev)) > 16 {
+                        if tries % 3 == 0 {
+                            let _ = send_order(me(), &Order::move_to(&[mcv], Cell(prev)));
+                            st(&DEPLOY_FRAME, frame + 240);
+                            Line::new()
+                                .text("ironmarshal: deploy retry back to old yard tries ")
+                                .num(tries)
+                                .log();
+                            return;
+                        }
+                    } else {
+                        st(&DEPLOY_TRIES, 0);
+                    }
+                }
+            }
+        }
         if tries % 3 == 0 {
             if let Ok(cell) = get(mcv, Prop::Cell).map(Cell) {
                 // Escalating search radius: fixed +-6/8 offsets can
@@ -80,6 +128,14 @@ pub(crate) fn deploy() {
                 Line::new()
                     .text("ironmarshal: deploy retry move tries ")
                     .num(tries)
+                    .text(" mcv ")
+                    .num(i64::from(cell.x()))
+                    .text(",")
+                    .num(i64::from(cell.y()))
+                    .text(" dest ")
+                    .num(i64::from(dest.x()))
+                    .text(",")
+                    .num(i64::from(dest.y()))
                     .log();
                 return;
             }

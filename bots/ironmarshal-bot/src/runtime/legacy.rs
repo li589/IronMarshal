@@ -90,6 +90,30 @@ pub(super) fn tick(house: House, yard: Techno) {
         }
         return;
     };
+    if relocation_step(house, yard, yard_cell) {
+        return;
+    }
+    let visit = ld(&VISITS);
+    st(&VISITS, visit + 1);
+    // Train every visit so production queues never idle between jobs;
+    // build and strategy alternate.
+    train();
+    if tier().both_jobs {
+        // Hard tier reacts faster: build and strategy every visit
+        // instead of alternating.
+        build(yard_cell);
+        strategy(yard_cell);
+    } else if visit % 2 == 0 {
+        build(yard_cell);
+    } else {
+        strategy(yard_cell);
+    }
+}
+
+/// Crisis relocation flow shared by both schedulers: the 450-frame
+/// footprint-clear pack delay, then one UndeployBuilding pack order.
+/// True while the relocation owns the tick (pack delay or pack wait).
+pub(super) fn relocation_step(house: House, yard: Techno, yard_cell: Cell) -> bool {
     // Crisis pack delay: keep the yard footprint clear. Running
     // the normal jobs here let strategy recall the army onto the
     // yard (1v3 hard: own_near 8 / enemy_near 6 at pack time, MCV
@@ -132,7 +156,7 @@ pub(super) fn tick(house: House, yard: Techno) {
                 let _ = send_order(house, &Order::move_to(&[unit], ring));
             }
         }
-        return;
+        return true;
     }
     // Crisis two-phase pack, phase 2: escort scattered 450 frames
     // ago, now pack the yard up into its MCV. This must be the
@@ -200,21 +224,7 @@ pub(super) fn tick(house: House, yard: Techno) {
                 .text("ironmarshal: crisis yard still standing, relocation aborted")
                 .log();
         }
-        return;
+        return true;
     }
-    let visit = ld(&VISITS);
-    st(&VISITS, visit + 1);
-    // Train every visit so production queues never idle between jobs;
-    // build and strategy alternate.
-    train();
-    if tier().both_jobs {
-        // Hard tier reacts faster: build and strategy every visit
-        // instead of alternating.
-        build(yard_cell);
-        strategy(yard_cell);
-    } else if visit % 2 == 0 {
-        build(yard_cell);
-    } else {
-        strategy(yard_cell);
-    }
+    false
 }

@@ -15,7 +15,15 @@ const CLEAR_FRAMES: i64 = 180;
 /// An escort that has not finished by then is released.
 const MAX_TASK_FRAMES: i64 = 2400;
 /// Dispatch cooldown.
-const DISPATCH_COOLDOWN: i64 = 300;
+const DISPATCH_COOLDOWN: i64 = 150;
+/// Ore sites within this radius of the yard sit in the safe home interior:
+/// only air matters there, so the escort prefers AA-capable units.
+const HOME_SITE_RADIUS2: i64 = 225;
+/// Guard point distance from the site toward the visible enemy (cells).
+const GUARD_MIN: i64 = 2;
+const GUARD_MAX: i64 = 6;
+/// Distance from the site toward the yard for the no-enemy guard point.
+const GUARD_HOME_STEP: i64 = 4;
 
 /// One task slot per seat: Idle -> Active -> Idle. Home defense and the
 /// attack waves still order every unit they collect, so the escort never
@@ -25,7 +33,7 @@ pub(crate) fn kd_ore_escort(yard_cell: Cell, frame: i64) {
         return;
     }
     if ld(&SQUAD_TASK) == 0 {
-        dispatch(frame);
+        dispatch(yard_cell, frame);
         return;
     }
     let mut alive = 0i64;
@@ -50,12 +58,28 @@ pub(crate) fn kd_ore_escort(yard_cell: Cell, frame: i64) {
         || (clear_at != 0 && frame - clear_at >= CLEAR_FRAMES)
         || frame - ld(&SQUAD_START) >= MAX_TASK_FRAMES;
     if done {
-        release(frame);
+        release(yard_cell, frame);
     }
-    let _ = yard_cell;
 }
 
-fn release(frame: i64) {
+fn release(yard_cell: Cell, frame: i64) {
+    // Escorts go back to the yard instead of parking on the ore field or the
+    // harvester cell, where they would block the next harvest trip.
+    let mut alive = [Techno(NO_HANDLE); ESCORT_SIZE];
+    let mut n = 0usize;
+    for slot in SQUAD_UNITS.iter() {
+        let handle = ld(slot);
+        if handle != 0
+            && n < ESCORT_SIZE
+            && get(Techno(handle), on_map()).unwrap_or(0) != 0
+        {
+            alive[n] = Techno(handle);
+            n += 1;
+        }
+    }
+    if n > 0 {
+        let _ = order_attack_move(&alive[..n], yard_cell);
+    }
     st(&SQUAD_TASK, 0);
     st(&SQUAD_AT, frame);
     st(&SQUAD_RELEASED, ld(&SQUAD_RELEASED) + 1);
@@ -64,7 +88,73 @@ fn release(frame: i64) {
     }
 }
 
-fn dispatch(frame: i64) {
+/// Guard point between the site and the visible enemy: never the site cell
+/// itself (the harvester/refinery cell), so escorts do not stand on the ore
+/// or block the dock. Without a visible enemy the point is offset toward the
+/// yard, off the ore field.
+fn guard_cell(site: Cell, yard_cell: Cell) -> Cell {
+    let enemy = Techno(ld(&ORE_THREAT_ENEMY));
+    let (target, max_step) = match get(enemy, Prop::Cell).map(Cell) {
+        Ok(e) => (e, GUARD_MAX),
+        Err(_) => (yard_cell, GUARD_HOME_STEP),
+    };
+    let dx = i64::from(target.x()) - i64::from(site.x());
+    let dy = i64::from(target.y()) - i64::from(site.y());
+    let len = isqrt(dx * dx + dy * dy);
+    if len == 0 {
+        return site;
+    }
+    let step = (len / 2).clamp(GUARD_MIN, max_step).min(len);
+    Cell::at(
+        (i64::from(site.x()) + dx * step / len).clamp(2, 247) as u16,
+        (i64::from(site.y()) + dy * step / len).clamp(2, 247) as u16,
+    )
+}
+
+/// AA-capable units of this side (same arms as the home AA response).
+fn collect_escort_aa(units: &mut [Techno]) -> usize {
+    let side = ld(&SIDE);
+    if side == 2 {
+        return collect(VEHICLE, units, 0);
+    }
+    let n = collect(ANTI_AIR, units, 0);
+    if side == 1 {
+        return collect(INFANTRY2, units, n);
+    }
+    n
+}
+
+fn pick_nearest(
+    units: &[Techno],
+    site: Cell,
+    picked: &mut [Techno; ESCORT_SIZE],
+    picked_d: &mut [i64; ESCORT_SIZE],
+    picked_n: &mut usize,
+) {
+    for &unit in units {
+        let Ok(cell) = get(unit, Prop::Cell).map(Cell) else {
+            continue;
+        };
+        let d = distance2(cell, site);
+        if *picked_n == ESCORT_SIZE && d >= picked_d[ESCORT_SIZE - 1] {
+            continue;
+        }
+        let mut at = (*picked_n).min(ESCORT_SIZE - 1);
+        if *picked_n < ESCORT_SIZE {
+            *picked_n += 1;
+            at = *picked_n - 1;
+        }
+        while at > 0 && picked_d[at - 1] > d {
+            picked_d[at] = picked_d[at - 1];
+            picked[at] = picked[at - 1];
+            at -= 1;
+        }
+        picked_d[at] = d;
+        picked[at] = unit;
+    }
+}
+
+fn dispatch(yard_cell: Cell, frame: i64) {
     if frame - ld(&SQUAD_AT) < DISPATCH_COOLDOWN {
         return;
     }
@@ -83,35 +173,22 @@ fn dispatch(frame: i64) {
     if army < RESERVE_MIN + ESCORT_SIZE as i64 {
         return;
     }
-    let mut units = [Techno(NO_HANDLE); 64];
-    let mut n = collect(VEHICLE2, &mut units, 0);
-    n = collect(VEHICLE, &mut units, n);
-    n = collect(INFANTRY2, &mut units, n);
-    n = collect(ANTI_AIR, &mut units, n);
-    n = collect(INFANTRY, &mut units, n);
     let mut picked = [Techno(NO_HANDLE); ESCORT_SIZE];
     let mut picked_d = [i64::MAX; ESCORT_SIZE];
     let mut picked_n = 0usize;
-    for &unit in &units[..n] {
-        let Ok(cell) = get(unit, Prop::Cell).map(Cell) else {
-            continue;
-        };
-        let d = distance2(cell, site);
-        if picked_n == ESCORT_SIZE && d >= picked_d[ESCORT_SIZE - 1] {
-            continue;
-        }
-        let mut at = picked_n.min(ESCORT_SIZE - 1);
-        if picked_n < ESCORT_SIZE {
-            picked_n += 1;
-            at = picked_n - 1;
-        }
-        while at > 0 && picked_d[at - 1] > d {
-            picked_d[at] = picked_d[at - 1];
-            picked[at] = picked[at - 1];
-            at -= 1;
-        }
-        picked_d[at] = d;
-        picked[at] = unit;
+    if distance2(site, yard_cell) <= HOME_SITE_RADIUS2 {
+        let mut aa = [Techno(NO_HANDLE); 64];
+        let an = collect_escort_aa(&mut aa);
+        pick_nearest(&aa[..an], site, &mut picked, &mut picked_d, &mut picked_n);
+    }
+    if picked_n == 0 {
+        let mut units = [Techno(NO_HANDLE); 64];
+        let mut n = collect(VEHICLE2, &mut units, 0);
+        n = collect(VEHICLE, &mut units, n);
+        n = collect(INFANTRY2, &mut units, n);
+        n = collect(ANTI_AIR, &mut units, n);
+        n = collect(INFANTRY, &mut units, n);
+        pick_nearest(&units[..n.min(64)], site, &mut picked, &mut picked_d, &mut picked_n);
     }
     if picked_n == 0 {
         return;
@@ -129,5 +206,6 @@ fn dispatch(frame: i64) {
     if !enemy.is_none() && send_order(me(), &Order::attack(&picked[..picked_n], enemy)).is_ok() {
         return;
     }
-    let _ = order_attack_move(&picked[..picked_n], site);
+    let guard = guard_cell(site, yard_cell);
+    let _ = order_attack_move(&picked[..picked_n], guard);
 }

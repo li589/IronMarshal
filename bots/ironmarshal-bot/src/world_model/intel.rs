@@ -13,7 +13,7 @@ const SCAN_PROPS: [i32; 6] = [
     Prop::Layer.0,
 ];
 
-const MAX_CANDIDATES: usize = 256;
+const MAX_CANDIDATES: usize = 160;
 
 /// Visible enemy composition counts for counter-production
 /// (fair play: `Visible` only). Flying units are told apart by their display

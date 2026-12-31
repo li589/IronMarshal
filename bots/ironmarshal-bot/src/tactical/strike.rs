@@ -3,12 +3,120 @@
 use crate::*;
 use crate::world_model::targets::kd_pick_enemy_building;
 
+/// Push to a public start waypoint when no enemy building is visible.
+const KD_PUSH_EXPLORE_ON: bool = false;
+/// Release attackers/attack-movers that stopped making progress.
+const KD_STUCK_RELEASE_ON: bool = false;
+/// Skip tanks already attacking or attack-moving when picking a wave.
+const KD_READY_FILTER_ON: bool = false;
+
+fn remember_enemy_building(cell: Cell, _frame: i64) {
+    st(&KD_LAST_ENEMY_BLD, cell.0);
+    st(&KD_LAST_ENEMY_AT, i64::from(frame()));
+}
+
+/// Push destination when no enemy building is visible: the remembered base
+/// sector, else (when none was ever seen) the next public enemy start
+/// waypoint, a fog probe / map run. Without the waypoint fallback the army
+/// sat at home until a human ally revealed the enemy base.
+fn push_cell(yard_cell: Cell, _frame: i64) -> Cell {
+    let known = ld(&KD_LAST_ENEMY_BLD);
+    if known != 0 || !KD_PUSH_EXPLORE_ON {
+        return if known != 0 { Cell(known) } else { yard_cell };
+    }
+    next_start(yard_cell).unwrap_or(yard_cell)
+}
+
+/// Release army units that stopped making progress on an attack or move
+/// order: a far destination the unit cannot reach (across water/cliff, an
+/// island waypoint) leaves it standing in place with the heading flipping
+/// and the turret swinging. A stopped unit goes back to Guard and the next
+/// wave or regroup re-orders it somewhere reachable.
+fn release_stuck_orders(frame: i64) {
+    let mut units = [Techno(NO_HANDLE); 96];
+    let mut len = if ty(VEHICLE2).is_none() { 0 } else { collect(VEHICLE2, &mut units, 0) };
+    len = collect(VEHICLE, &mut units, len.min(96));
+    for &unit in &units[..len.min(96)] {
+        let m = get(unit, Prop::Mission).unwrap_or(-1);
+        let attacking = m == Mission::Attack as i64;
+        let moving = m == Mission::AttackMove as i64 || m == Mission::Move as i64;
+        if !attacking && !moving {
+            continue;
+        }
+        if get(unit, Prop::Moving).unwrap_or(1) != 0 {
+            continue;
+        }
+        if attacking && get(unit, Prop::TargetInRange).unwrap_or(0) != 0 {
+            continue;
+        }
+        let Ok(cell) = get(unit, Prop::Cell).map(Cell) else {
+            continue;
+        };
+        let mut slot = None;
+        for i in 0..KD_STUCK_HANDLE.len() {
+            if ld(&KD_STUCK_HANDLE[i]) == unit.0 {
+                slot = Some(i);
+                break;
+            }
+            if ld(&KD_STUCK_HANDLE[i]) == 0 && slot.is_none() {
+                slot = Some(i);
+            }
+        }
+        let Some(i) = slot else { continue };
+        if ld(&KD_STUCK_HANDLE[i]) != unit.0 || ld(&KD_STUCK_CELL[i]) != cell.0 {
+            st(&KD_STUCK_HANDLE[i], unit.0);
+            st(&KD_STUCK_CELL[i], cell.0);
+            st(&KD_STUCK_SINCE[i], frame);
+        } else if frame - ld(&KD_STUCK_SINCE[i]) >= 450 {
+            st(&KD_STUCK_SINCE[i], frame);
+            if send_order(me(), &Order::stop(&[unit])).is_ok() {
+                st(&KD_STUCK_RELEASED, ld(&KD_STUCK_RELEASED) + 1);
+                Line::new()
+                    .text("ironmarshal: stuck order released mission ")
+                    .num(m)
+                    .log();
+            }
+        }
+    }
+}
+
+/// Tanks free to take a new order: `striking` is false for an explore push
+/// (a tank already on an attack-move keeps its destination) and true for an
+/// attack on a visible building (a tank attack-moving elsewhere is recalled
+/// to fight it). A tank already in Mission::Attack is fighting and stays.
+fn ready_ground(tanks: &[Techno], striking: bool, ready: &mut [Techno]) -> usize {
+    let mut n = 0usize;
+    for &unit in tanks {
+        if n >= ready.len() {
+            break;
+        }
+        if !KD_READY_FILTER_ON {
+            ready[n] = unit;
+            n += 1;
+            continue;
+        }
+        let m = get(unit, Prop::Mission).unwrap_or(-1);
+        if m == Mission::Attack as i64 {
+            continue;
+        }
+        if !striking && m == Mission::AttackMove as i64 {
+            continue;
+        }
+        ready[n] = unit;
+        n += 1;
+    }
+    n
+}
+
 /// Non-Soviet strikes: fly/aircraft strikes + ground tank pushes.
 fn kd_air_strikes_other(yard_cell: Cell, frame: i64) {
     if frame - ld(&KD_SW_ARMY_AT) < 300 {
         return;
     }
     st(&KD_SW_ARMY_AT, frame);
+    if KD_STUCK_RELEASE_ON && budget_left() > 250_000 {
+        release_stuck_orders(frame);
+    }
     let side = ld(&SIDE);
 
     // Air wing (ORCA jets or DISK discs) strike visible high-value buildings.
@@ -31,7 +139,7 @@ fn kd_air_strikes_other(yard_cell: Cell, frame: i64) {
                 yard_cell
             };
             if let Some((target_b, tcell)) = kd_pick_enemy_building(front) {
-                st(&KD_LAST_ENEMY_BLD, tcell.0);
+                remember_enemy_building(tcell, frame);
                 let mut ready_z = [Techno(NO_HANDLE); 64];
                 let mut iz = 0usize;
                 for &z in &zeps[..zn] {
@@ -51,19 +159,22 @@ fn kd_air_strikes_other(yard_cell: Cell, frame: i64) {
                         st(&KD_RAIDS, ld(&KD_RAIDS) + 1);
                     }
                 }
-            } else if ld(&KD_LAST_ENEMY_BLD) != 0 {
-                let go_cell = Cell(ld(&KD_LAST_ENEMY_BLD));
-                let mut idle_z = [Techno(NO_HANDLE); 64];
-                let mut iz = 0usize;
-                for &z in &zeps[..zn] {
-                    let m = get(z, Prop::Mission).unwrap_or(-1);
-                    if m != Mission::Attack as i64 && iz < 64 {
-                        idle_z[iz] = z;
-                        iz += 1;
+            } else {
+                let go_cell = push_cell(yard_cell, frame);
+                if go_cell.0 != yard_cell.0 {
+                    let mut idle_z = [Techno(NO_HANDLE); 64];
+                    let mut iz = 0usize;
+                    for &z in &zeps[..zn] {
+                        let m = get(z, Prop::Mission).unwrap_or(-1);
+                        let returning = m == Mission::Return as i64 || m == Mission::Enter as i64;
+                        if m != Mission::Attack as i64 && !returning && iz < 64 {
+                            idle_z[iz] = z;
+                            iz += 1;
+                        }
                     }
-                }
-                if iz >= 4 {
-                    let _ = order_attack_move(&idle_z[..iz], go_cell);
+                    if iz >= 4 {
+                        let _ = order_attack_move(&idle_z[..iz], go_cell);
+                    }
                 }
             }
         }
@@ -77,16 +188,23 @@ fn kd_air_strikes_other(yard_cell: Cell, frame: i64) {
     let enough = if side == 1 { v2_n >= 6 || tn >= 14 } else { tn >= 14 };
     let ground_delay = crate::policy::ground_wave_cooldown(side);
     if enough && frame - ld(&KD_GROUND_AT) >= ground_delay && ld(&THREAT_NEAR) < 8 {
-        let tn_send = tn.min(24);
-        let send = tn_send - (tn_send / 4).max(1);
-        if let Some((target_b, _)) = kd_pick_enemy_building(yard_cell) {
-            if send_order(me(), &Order::attack(&tanks[..send], target_b)).is_ok() {
-                st(&KD_GROUND_AT, frame);
-                st(&WAVES, ld(&WAVES) + 1);
-            }
-        } else if ld(&KD_LAST_ENEMY_BLD) != 0 {
-            if order_attack_move(&tanks[..send], Cell(ld(&KD_LAST_ENEMY_BLD))) {
-                st(&KD_GROUND_AT, frame);
+        let mut ready = [Techno(NO_HANDLE); 96];
+        let target = kd_pick_enemy_building(yard_cell);
+        let rn = ready_ground(&tanks[..tn.min(96)], target.is_some(), &mut ready);
+        if rn > 0 {
+            let send = (rn - (rn / 4).max(1)).max(1);
+            if let Some((target_b, tcell)) = target {
+                remember_enemy_building(tcell, frame);
+                if send_order(me(), &Order::attack(&ready[..send], target_b)).is_ok() {
+                    st(&KD_GROUND_AT, frame);
+                    st(&WAVES, ld(&WAVES) + 1);
+                }
+            } else {
+                let go_cell = push_cell(yard_cell, frame);
+                if go_cell.0 != yard_cell.0 && order_attack_move(&ready[..send], go_cell) {
+                    st(&KD_GROUND_AT, frame);
+                    st(&WAVES, ld(&WAVES) + 1);
+                }
             }
         }
     }
@@ -101,6 +219,9 @@ pub(crate) fn kd_air_strikes(yard_cell: Cell, frame: i64) {
         return;
     }
     st(&KD_SW_ARMY_AT, frame);
+    if KD_STUCK_RELEASE_ON && budget_left() > 250_000 {
+        release_stuck_orders(frame);
+    }
     if ty(AIRCRAFT).is_none() {
         return;
     }
@@ -125,7 +246,7 @@ pub(crate) fn kd_air_strikes(yard_cell: Cell, frame: i64) {
     };
 
     if let Some((target_b, tcell)) = kd_pick_enemy_building(front) {
-        st(&KD_LAST_ENEMY_BLD, tcell.0);
+        remember_enemy_building(tcell, frame);
         // Only command Kirovs that are not already attacking, so in-flight
         // bombing runs never get their orders interrupted.
         let mut idle_z = [Techno(NO_HANDLE); 64];
@@ -145,24 +266,10 @@ pub(crate) fn kd_air_strikes(yard_cell: Cell, frame: i64) {
         return;
     }
 
-    // No visible enemy building right now: push Kirovs to last known enemy base
-    // sector (attack-move reveals fog and auto-acquires structures on arrival).
-    let go_cell = if ld(&KD_LAST_ENEMY_BLD) != 0 {
-        Cell(ld(&KD_LAST_ENEMY_BLD))
-    } else {
-        // Explore a public waypoint far from yard.
-        let mut chosen = yard_cell;
-        for i in 0..8 {
-            let n = ((ld(&KD_SCOUT_IDX) + i as i64).rem_euclid(8)) as u32;
-            if let Ok(c) = get(Waypoint::number(n), Prop::Cell).map(Cell) {
-                if distance2(c, yard_cell) > 900 {
-                    chosen = c;
-                    break;
-                }
-            }
-        }
-        chosen
-    };
+    // No visible enemy building right now: push Kirovs to the last known enemy
+    // base sector (or a public start waypoint) so they reveal fog and
+    // auto-acquire structures on arrival.
+    let go_cell = push_cell(yard_cell, frame);
     if go_cell.0 != yard_cell.0 {
         // Send Kirovs that are far from the goal / sitting idle.
         let mut idle_z = [Techno(NO_HANDLE); 64];
