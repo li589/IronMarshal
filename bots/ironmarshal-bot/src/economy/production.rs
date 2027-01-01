@@ -51,7 +51,9 @@ pub(crate) fn kd_aa_infantry(frame: i64) {
         return;
     }
     let eff_air = kd_eff_air(count_standing(RADAR) > 0);
-    if eff_air < 3 {
+    // Two remembered aircraft are enough to start reactive AA; waiting for
+    // three let early Kirov pairs destroy yards on Death1 and Roulette.
+    if eff_air < 2 {
         return;
     }
     let want = decision::aa_want(eff_air, side).min(4);
@@ -516,7 +518,9 @@ pub(crate) fn kd_build(yard_cell: Cell, frame: i64) {
         st(&KD_AA_DEF_AT, frame);
         return;
     }
-    if aa_air >= 4
+    // Match the infantry early warning: a Kirov pair can kill the yard
+    // before a gun queued only after a larger air group finishes.
+    if aa_air >= 2
         && !ty(AA_DEFENSE).is_none()
         && count_standing(BARRACKS) > 0
         && dq == 0

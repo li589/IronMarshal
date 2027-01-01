@@ -336,3 +336,49 @@
 - Roulette ops 峰值 462,939 仍超 400,000 目标；下一步按架构表第 5 项合并守家可见扫描与放置/矿田 `Find::cells` 查询。
 - 1v1 胜局略慢（sov +1,017、amz13 +743 帧）但均保持胜利；后续若调 AA 上限需同时盯住这三格与 Death7 4/4。
 - replay/部署：部署 Bot Wasm 已更新为 `164af892…`（`target/playtest/Bots/IronMarshal.wasm`，69,703 字节），引擎 `target/playtest/vera20k.exe` 未变（sha256 `a2eff88f…`，166,830,592 字节）；新回放 `target/playtest/replays/replay_all_brutal_v5.vrep`（sha256 `a28d55cb346e1c2a54237e0987b6fd3540325721e4c55d0cf82282608537600d`，40,000 tick、40,000 个 hash 校验通过，final_state_hash `4577246768278373264` / `3f85a5af38898390`）已用部署后的 `vera20k.exe --replay-verify` 复核通过。旧 Bot Wasm（`865025f9…`）与旧回放已归档到 `target/ai2x-lab/legacy/`。
+
+## 第十阶段验收（2027-01-01 提前防空预警：两架敌机即触发反应式防空）
+
+**结论：** 把反应式防空的两条预警阈值从“三架敌机才补防空步兵、四架才排静态防空”提前到“记住两架敌机就启动”，让 Death1/Roulette 的早期双基洛夫在摧毁建造场前遇到防空反应：**Death1 由 DRAW 60,000（1/4 存活）变为 DRAW 60,000（4/4 存活）**，**Roulette 由 DRAW 60,000（4/4 对 4/4）变为 DRAW 60,000（4/4 对 1/4）**，击败 Computer5@30972、Computer6@42288、Computer7@58610，仅剩 Computer8 4 座建筑；矩阵 ops 峰值由 462,939 降到 412,533，Roulette 单席峰值 389,440 回到 400,000 目标以内。代价是 Death7 由 4/4 存活退为 3/4（仍 DRAW，Computer1@45685 被击败，AI 建筑损失 6 对 25），PowDrKeg 仍 LOSS 且由 48,070 提前到 41,495；1v1 胜局/平局全部保持但四格变慢。作为本阶段取舍保留，并把 Death7/PowDrKeg 退步与 PowDrKeg ops 峰值残留写入下一轮。
+
+- 代码：`feature/ai-2x-yard`（基于 `origin/main` `c327803b56`），仅改 `bots/ironmarshal-bot/src/economy/production.rs` 两处阈值及注释：`kd_aa_infantry` 的 `eff_air < 3` → `< 2`，`kd_build` 静态防空的 `aa_air >= 4` → `>= 2`；第九阶段苏军首波后小上限移动防空、静态防空放置、防空步兵、侦察、守家/波次规则均未改；引擎未改（仍为 canonical `ironmarshal-sim-v5`），不改 SDK 版本或零售数据。
+- Bot 构建：`cd bots/ironmarshal-bot && cargo build --locked --release` 通过；最终 Wasm sha256 `6ae760a1d03aca259d48e42ae0d273b952eb728dc1c5d5e2f6b24094d7d451b6`（69,703 字节）。纯逻辑单测：`rustc --edition=2024 --test bots/ironmarshal-bot/src/strategic/plan.rs` 9 项通过；`policy.rs` 3 项通过。
+- 标准矩阵日志：`target/ai2x-lab/ai2x_offense_y1/`（零售数据 `WESTWOOD/RA2YR`，11 格 + flat120；与上一阶段相同的 1v1/4v4 参数）。
+
+| 验收项 | 第九阶段（首波后 AA 上限） → 本阶段（两机预警） |
+|---|---|
+| sov-brutal | WIN 35,079 → WIN 36,533（仍胜，+1,454 帧） |
+| all-brutal | DRAW 40,000 → DRAW 40,000 |
+| yuri-brutal | DRAW 40,000 → DRAW 40,000 |
+| amz1 / amz7 / amz13 | WIN 24,654 / 30,102 / 35,638 → WIN 26,675 / 31,733 / 33,836（三格仍胜；amz1 +2,021、amz7 +1,631、amz13 -1,802 帧） |
+| cut65 | WIN 30,860 → WIN 32,069（仍胜，+1,209 帧） |
+| death1 (4v4) | DRAW 60,000 (1/4 对 4/4；仅 Computer2 剩 9 建筑，AI 建筑损失 2/35/4/1=42) → **DRAW 60,000 (4/4 对 4/4)**；四席存活剩 12/15/10/17 建筑，AI 建筑损失 4/0/2/6=12 |
+| death7 (4v4) | DRAW 60,000 (4/4 对 4/4；四席剩 10/6/11/22 建筑，AI 损失 5/0/9/11=25) → DRAW 60,000 (3/4 对 4/4)；Computer1@45,685 被击败，存活三席剩 4/9/4 建筑，AI 损失 0/0/5/1=6 |
+| powdrkeg (4v4) | LOSS 48,070 (0/4；AI 建筑损失 0) → LOSS 41,495 (0/4；AI 建筑损失 0；四席分别于 36,907/37,320/40,261/41,495 被击败) |
+| roulette (4v4) | DRAW 60,000 (4/4 对 4/4；AI 建筑损失 4/4/3/1=12) → **DRAW 60,000 (4/4 对 1/4)**；击败 Computer5@30,972、Computer6@42,288、Computer7@58,610，Computer8 仅剩 4 座 ATESLA，AI 建筑损失 8/15/23/17=63 |
+| 算力与公平 | 全部 `stopped=no`、`bot_audit=0`、`domains=0xf`、`ironmarshal_sim=0000000000000000`；ops 峰值由 462,939 降到 **412,533**（powdrkeg，仍超 400,000 验证目标 12,533，低于 500,000 硬上限；roulette 389,440 已回到目标内；death1 365,848、death7 335,163，均低于第九阶段） |
+| 无 Bot 基线 | `flat120 final_hash=d1d94e344859438c`，`ironmarshal_sim=0000000000000000`（引擎未改） |
+
+### 机制与消融
+
+- **两机预警**：`kd_aa_infantry` 在 `eff_air >= 2` 时就按 `decision::aa_want` 排队防空步兵（此前要等 3 架）；`kd_build` 在 `aa_air >= 2` 时就允许排静态防空（此前要等 4 架）。两者使用同一份已记忆敌机数量，目的是让早期双基洛夫在接近/投弹前就遭遇步兵与静态防空，而不是等第三/第四架出现才排产；第九阶段的苏军首波后移动防空上限保持不动。
+- **消融记录（均使用同一 v5 引擎，Death1/Death7/PowDrKeg/Roulette 四图对照）**：
+  - Y1（采用）：步兵阈值 2 + 静态防空阈值 2（全阵营）→ Death1 DRAW 4/4、Death7 DRAW 3/4、PowDrKeg LOSS 41,495、Roulette DRAW 4/4 对 1/4。
+  - Y2 仅静态防空阈值 2：Death1 LOSS 54,574、Death7 LOSS 51,976、PowDrKeg LOSS 56,747、Roulette DRAW 4/4 对 3/4；否决。
+  - Y3 仅防空步兵阈值 2：Death1 LOSS 55,145、Death7 LOSS 47,029、PowDrKeg LOSS 44,235、Roulette DRAW 4/4 对 4/4；否决。
+  - Y4 阈值 2 但仅 `WAVES > 0` 后生效：Death1 LOSS 58,889、Death7 LOSS 57,207、PowDrKeg LOSS 48,070、Roulette DRAW 4/4 对 3/4；否决。
+  - Y6 `eff_air <= 2` 时步兵上限 2、静态防空上限 1：Death1 LOSS 38,306、Death7 LOSS 51,459、PowDrKeg LOSS 47,303、Roulette DRAW 4/4 对 3/4；否决。
+  - Y7 仅敌机近场（`ENEMY_AIR_NEAR >= 2 || ENEMY_AIR_POWER_NEAR >= 24`）才用阈值 2：Death1 DRAW 4/4、Death7 LOSS 49,044、PowDrKeg LOSS 43,506、Roulette DRAW 4/4 对 4/4；否决。
+  - Y8 仅苏军阈值 2：Death1 DRAW 1/4、Death7 DRAW 1/4、PowDrKeg LOSS 49,808、Roulette DRAW 4/4 对 2/4；否决。
+  - Y9 近场条件 `ENEMY_AIR_NEAR >= 1 || ENEMY_AIR_POWER_NEAR >= 12` 才用阈值 2：Death1 DRAW 1/4、Death7 DRAW 4/4、PowDrKeg LOSS 43,506、Roulette DRAW 4/4 对 4/4；否决。
+  - Y10 仅非苏军阈值 2：Death1 DRAW 4/4、Death7 LOSS 37,206、PowDrKeg LOSS 31,911、Roulette DRAW 4/4 对 3/4；否决。
+  - Y11 步兵阈值 2 + 静态防空阈值 3：Death1 LOSS 46,743、Death7 DRAW 3/4、PowDrKeg LOSS 54,900、Roulette DRAW 4/4 对 4/4；否决。
+  - 单边或近场门控都无法同时保住 Death1 4/4 与 Death7/PowDrKeg，Y1 对两张最困难图的改善最大且 ops 峰值最低，因此采用 Y1 并停止继续在阈值上追调。
+
+### 残留与下一轮
+
+- Death7 由 4/4 退为 3/4（Computer1@45,685 被击败）且只摧毁 AI 6 座建筑（第九阶段 25 座）；PowDrKeg 仍 LOSS 且存活由 48,070 提前到 41,495。两格都是提前防空占用早期经济/进攻产能的代价，下一轮优先做波次承诺/集火与早期防御取舍，而不是继续单点调阈值。
+- Roulette 虽从 4/4 平局改善到 4/4 对 1/4（剩 4 建筑），但仍是平局；苏军席 Computer2 仍在约 30k 后反复出现 `refused cmd 9 reason 4`（`QueueProduction` 前置条件不足），无建造场时无法排服务车厂/建造场，无基地恢复死循环仍在。下一轮优先保护早期建造场或保留备用 MCV/提前搬家。
+- ops 峰值 412,533（powdrkeg）仍超 400,000 目标 12,533（低于 500,000 硬上限）；Roulette 389,440 已回到目标内。下一步按架构表第 5 项合并守家可见扫描与放置/矿田 `Find::cells` 查询，压回 400,000 以内。
+- 1v1 全部保持胜利/平局，但 sov +1,454、amz1 +2,021、amz7 +1,631、cut65 +1,209 帧变慢（amz13 -1,802 帧变快）；后续调整需同时盯住这四格与 Death7 3/4。
+- replay/部署：部署 Bot Wasm 已更新为 `6ae760a1…`（`target/playtest/Bots/IronMarshal.wasm`，69,703 字节），引擎 `target/playtest/vera20k.exe` 未变（sha256 `a2eff88f…`，166,830,592 字节）；新回放 `target/playtest/replays/replay_all_brutal_v5.vrep`（sha256 `a51bb529c3ca9cb539edb74695d20ec8aa923cb838bf85509042a3ba77cdcf63`，3,607,641 字节，40,000 tick、40,000 个 hash 校验通过，final_state_hash `17535331470507611422` / `f35a0310f655951e`）已用部署后的 `vera20k.exe --replay-verify` 复核通过（exit 0）。旧第九阶段 Bot Wasm（`164af892…`）与旧回放（`a28d55cb…`）已归档到 `target/ai2x-lab/legacy/`（`IronMarshal_164af892.wasm`、`replay_all_brutal_v5_stage9.vrep`）。
