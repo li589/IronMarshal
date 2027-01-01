@@ -849,12 +849,13 @@ pub fn damage_crisis_relocate(
 /// the comparison is air power vs the AA arm only. Extracted as a
 /// pure gate so the trigger is unit-testable without a live air
 /// group; the adapter logs eval/trigger counters around it.
-/// Relocation-quality retune (2026-12-27): air_power >= 52 and
-/// 1.5x AA (was 32 / 1.2x). The old gate packed the yard for a
-/// two-Kirov probe (4v4 Roulette: all four seats relocated at
-/// ~9.5k on air 48 with ground defense 74-85, two died at
-/// 11.9k); 64 was too late on Death (seat stopped, ops), 52
-/// keeps both. Second-relocation cooldown lives in the adapter.
+/// Playtest retune: only a real air group relocates the yard.
+/// Three Kirovs (air_power 60) used to pass the old 52 gate and
+/// pack a healthy base during an amazon all-brutal match; the MCV
+/// then relocated twice and died. Require 4+ aircraft (air_power
+/// 80+) and keep the 1.5x AA overmatch test so a defended base
+/// fights instead of running. Second-relocation cooldown lives in
+/// the adapter.
 pub fn air_crisis_relocate(
     air_near: i64,
     air_power: i64,
@@ -864,8 +865,8 @@ pub fn air_crisis_relocate(
 ) -> bool {
     frame > 3000
         && already_relocated < 2
-        && air_near >= 2
-        && air_power >= 52
+        && air_near >= 4
+        && air_power >= 80
         && air_power * 2 > aa_defense * 3
 }
 
