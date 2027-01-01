@@ -13,45 +13,48 @@ the handoff. Small completed tasks need only their final result.
 
 ## Active checkpoint (2027-01-01)
 
-- Completed stage 7: branch `feature/ai-2x-arbiter` (from `origin/main` `61917a673c`)
-  committed as `dfb5621c4e`, fast-forwarded to `main`, pushed, worktree/branch removed.
-  Scope: unit-order leases (`OrderOwner`/`OrderLease`, `operations/orders.rs` 48-slot
-  table), `TriggerMode::{Once,While,Edge}` + `PlanState::step_active`, Yuri barracks-first
-  `ORDER_YURI_BAR_FIRST`, `defend_recall_radius2`, `wave_send_count`, Doctrine switches
-  `yuri_bar_first`/`lease_arbiter`/`defend_recall_all`/`wave_threat_keep`.
-  Validated wasm `7a281638594f5e2f563b9728c6fee65bc83bdd35d35deb854f8abc4ad33f086e`
-  (50,252 bytes), logs `target/ai2x-lab/arb4`: sov WIN 23395, all DRAW 40000,
-  yuri DRAW 40000, amz1 WIN 27668, amz7 WIN 23438, amz13 WIN 25669, cut65 WIN 27032,
-  death1 DRAW 60000 (4/4 vs 3/4), death7 DRAW 60000 (4/4 vs 4/4), powdrkeg LOSS 32898,
-  roulette WIN 46185 (4/4 vs 0/4); all stopped=no, audit=0, domains=0xf, ops max 363196,
-  flat120 no-bot `ironmarshal_sim=0` hash `d1d94e344859438c` (old engine baseline).
-  Unit tests plan.rs 9/9, policy.rs 3/3.
-- Completed upstream merge: branch `feature/merge-upstream-20270101` (from `main`
-  `dfb5621c4e`) merged `upstream/main` `0a58ab3d39` (73 commits: #7365/#7364/#7363
-  Viewer Gifts/ping/cheat menu, build version saves, Computer Takeover #7334, Phobos
-  re-cloak/InitialStrength, etc.), fast-forwarded to `main` and pushed.
-  Resolutions: i18n union (IronMarshal diagnostics + upstream stream/gift keys);
-  ABI `PROPERTIES` keeps upstream list then IronMarshal 4 at end (runtime lookup by
-  name); `GameOptions`/`SkirmishLaunchOptions`/`TacticalOptions` carry both
-  `ironmarshal_pathfinding` and `computer_takeover`; snapshot header order is
-  `compatibility, build_version, ironmarshal_sim`; history DAG combines both lines
-  and ends at new current layout `0xE51C4D6B`; frozen fixture `E51C4D6B.sav` added
-  with SHA256SUMS line; `storage::decode` uses `GameSnapshot::read_stored_header`;
-  `client_reads` took upstream normalized sight; `LegacyCompatibleGameSnapshotHeader`
-  metadata maps both `build_version` and `ironmarshal_sim` empty/0.
-- Validation after merge: `cargo check -p vera20k --tests` OK; snapshot group
-  `sim::snapshot` 246 passed/1 ignored (includes release saves, migration, history,
-  ironmarshal save/load); `vera20k-ui` `skirmish_shell` 121 passed;
-  `vera20k-skirmish-launch` 20 passed; `vera20k-sim-ext` `client_reads` 17 passed;
-  `vera20k-sim-base` `game_options` 7 passed; `vera20k-sim-runtime`
-  `sim::scenario_session` 14 passed; `vera20k-wasm-ext` property tests 2+4 passed.
-  Merge conflicts resolved with no remaining `UU` files.
-- Deployed playtest: `target/playtest/Bots/IronMarshal.wasm` = `7a281638` (backup
-  `IronMarshal.wasm.bak-f332f553`). `target/playtest/vera20k.exe` still old engine
-  build (Dec 31 01:27, before this upstream merge); not yet rebuilt/deployed.
-- Residuals: playtest exe is stale relative to merged `main`; `docs/ironmarshal`
-  matrix baseline (`flat120` hash `d1d94e344859438c`) was measured on the old engine
-  and may differ on merged engine; PowDrKeg LOSS 32898 remains next battlefield target.
-- Next: optionally rebuild playtest exe from merged `main` (`--no-default-features`
-  release or fast runnable target), backup old exe, re-run sim-bench matrix and update
-  docs baseline; otherwise continue AI 2.x stage 8 battlefield decisions.
+- Playtest fixes complete on `main` `b349367c4c` (pushed to `origin/main`):
+  - `0148282ad5` engine + bot fixes: `track_fresh` code2 re-path stabilization,
+    pathfinding convoy/interface exemptions for active human/non-passive houses
+    (canonical v4), shared ground wave, Soviet ground wave without aircraft,
+    stuck/ready strike filters, AA scaling/static AA/GGI deploy prep, all-side
+    opening scout with Yuri Brute, scout/squad/defense lease fixes.
+  - `27546420f6` / `9ce1911e5f` air-crisis relocation restricted to real large
+    air groups (4+ aircraft / 80+ power), ground/damage relocation disabled.
+  - `b349367c4c` final tuning: AA production prioritizes vehicles only when air
+    is near/approaching, GGI capped at 4 and deployed near yard under air attack,
+    static AA cancels non-AA defense work under imminent air, old-base buildings
+    stay standing as decoy during relocation, opening scout route capped at
+    40 cells to avoid luring Kirovs before AA stands, duplicate take-infantry
+    removed (`refused cmd 27`).
+- Validation:
+  - `python -m tools.cargo_run -- test -p vera20k-sim-pathfinding --lib core_tests`
+    25 passed; `python -m tools.cargo_run -- check -p vera20k-sim` OK.
+  - Final bot Wasm `865025f9de24455caf1d84ba4038f7c23b2bfcd99dc9ca3d39edee0b09dedee3`
+    (69,656 bytes), built from `b349367c4c`.
+  - Matrix `target/ai2x-lab/final4`: sov-brutal WIN 31011; all-brutal DRAW 40000;
+    yuri-brutal DRAW 40000; death1 LOSS 54347 (baseline on new engine LOSS 54055,
+    old engine DRAW 60000); flat120 hash `69734d59426843eb`. All stopped_ok=yes,
+    audit=0, sim=0, ops max 352252.
+- Deployed playtest build:
+  - `target/playtest/vera20k.exe` sha256
+    `f8740af949a4292edf8dca0a2a0b504bd83739a5580de156bc0faa4220bb08c3`
+    (166,830,080 bytes).
+  - `target/playtest/Bots/IronMarshal.wasm` sha256
+    `865025f9de24455caf1d84ba4038f7c23b2bfcd99dc9ca3d39edee0b09dedee3`
+    (69,656 bytes).
+  - Game must be restarted to load the new exe/Wasm.
+- Cleanup done: removed `D:/temp_desktop/Proj/IronMarshal-playtest-fixes` and
+  `IronMarshal-bisect` worktrees, merged `feature/playtest-fixes`, deleted
+  `target/owned-worktrees` (~154 GB), `bots/ironmarshal-bot/target`, old
+  variant wasm/logs and old playtest backups. Kept latest bench tools in
+  `target/ai2x-lab/bin/` (`sim-bench.exe`, `movement-trace.exe`), final4 logs,
+  `target/brutal-lab`, and `target/playtest`; `target` is now ~470 MB.
+- Residuals: death1 is still LOSS 54347 (matches new-engine baseline 54055, not
+  old-engine DRAW 60000); `flat120` old v3 replay cannot be loaded by canonical
+  v4 (`mechanism identity/header disagree`); remaining matrix cells
+  (amz1/amz7/amz13/cut65/death7/powdrkeg/roulette) were not rerun with the final
+  Wasm; `.workbuddy/` left untouched.
+- Next safe action: optionally rerun remaining matrix cells with
+  `target/ai2x-lab/bin/sim-bench.exe` and investigate Death1 late-game survival /
+  PowDrKeg; keep AA/GGI economy balanced.
