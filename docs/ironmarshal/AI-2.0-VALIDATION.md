@@ -260,3 +260,38 @@
 - **单位命令通道租约**：`OrderOwner` 优先级 `Recovery(50) > Defense(40) = Strike(40) > Escort(20) > Scout(10) > None(0)`；`OrderLease { handle, owner, until }` 纯逻辑在 `plan.rs`，运行时表 `KD_LEASE_HANDLE/OWNER/UNTIL`（48 槽）与 `lease_can_claim/lease_claim/lease_release` 在 `operations/orders.rs`。`defense` 对 AA 集火与召回单位租用 300/360 帧，`strike` 对地面波次单位租用 600 帧，`squad` 派遣护矿租用任务时长并在释放时清理，`expedition` 侦察狗移动前检查 Scout 租约并租用 300 帧。
 - **战场规则**：`defend_recall_radius2(threat, near_units)` 在威胁 ≥4 或（威胁 ≥2 且家边无防守单位）时全图召回，否则 30 格；`wave_send_count(ready, threat_near)` 常规留 1/4 在家、威胁 ≥2 时留 1/2、至少投入 1 辆；`strike` 使用后者，`defense` 使用前者。
 - **消融记录**：严格 `Defense > Strike` 租约优先级使 Death1 掉到 1/4 存活（`arb1`）；严格 `Strike > Defense` 使 `all` 由平转败（`arb2`）；同级 + 不因租约过滤护矿候选保留 `all` DRAW 40,000、Death1 4/4 对 3/4、Death7 4/4 对 4/4（`arb4`）；`squad` 候选过滤租约单独消融让 `all` 变 LOSS 28,439（`ab-ns`）；关闭尤里兵营优先后 Death1 3/4、Death7 LOSS 53,531（`arb-yb`）；关闭守家全图召回与威胁波次保留后 Death1 LOSS 0/4、Death7 4/4 对 3/4（`arb-nr`）；整体关闭租约后 Death1 4/4 对 3/4、Death7 4/4 对 4/4（`arb-nl`）。原始日志：`target/ai2x-lab/arb4`、`arb1`–`arb3`、`arb-yb`、`arb-nr`、`arb-nl`、`ab-ns`。
+## 第八阶段验收（2027-01-01 寻路稳定化回归修复）
+
+**结论：** 试玩修复中为人类载具抖动加入的 code-2 重寻路队列稳定化原本作用于所有房舍，复测确认它把 4v4 的 AI/机器人寻路一并改坏：只把稳定化限定回活跃人类房舍（非 passive）后，Death1 由 LOSS 54,347（0/4 存活）恢复为 **DRAW 60,000（1/4 存活）**，与完全去掉稳定化的行为一致；人类载具的抖动修复保留。1v1 胜局/平局保持，canonical 指纹升为 `ironmarshal-sim-v5`。4v4 的 Death7/PowDrKeg 仍败、Roulette 仍平，且 Roulette ops 峰值 462,939 超过 400,000 验证目标，是下一轮战场决策与扫描压缩的输入。
+
+- 代码：`feature/ai-2x-battlefield`，引擎改动仅 `src/sim/movement/track_fresh.rs`（稳定化只对活跃人类房舍生效）与 `src/sim/pathfinding/core.rs` / `core_tests.rs`（canonical v5）；Bot 源码未改，仍为 `865025f9de24455caf1d84ba4038f7c23b2bfcd99dc9ca3d39edee0b09dedee3`。
+- 纯单测：`python -m tools.cargo_run -- test -p vera20k-sim-pathfinding --lib core_tests` 25 项通过；`python -m tools.cargo_run -- check -p vera20k-sim` 通过。
+- 标准矩阵日志：`target/ai2x-lab/ai2x_v5/`（同一 guarded sim-bench，零售数据 `WESTWOOD/RA2YR`，1v1 普通/冷酷与 4v4 参数同前）。
+
+| 验收项 | 试玩 final4（v4，全房舍稳定化） → 本阶段（v5，仅人类稳定化） |
+|---|---|
+| sov-brutal | WIN 31,011 → WIN 34,062 |
+| all-brutal | DRAW 40,000 → DRAW 40,000 |
+| yuri-brutal | DRAW 40,000 → DRAW 40,000 |
+| amz1 / amz7 / amz13 | WIN 24,654 / 30,102 / 35,083 → WIN 24,654 / 30,102 / 34,895 |
+| cut65 | WIN 30,949 → WIN 30,952 |
+| death1 (4v4) | LOSS 54,347 (0/4) → **DRAW 60,000 (1/4 对 4/4)** |
+| death7 (4v4) | LOSS 47,754 (0/4) → LOSS 45,848 (0/4) |
+| powdrkeg (4v4) | LOSS 44,846 (0/4) → LOSS 45,182 (0/4) |
+| roulette (4v4) | DRAW 60,000 (4/4 对 4/4) → DRAW 60,000 (4/4 对 4/4) |
+| 算力与公平 | 全部 `stopped=no`、`bot_audit=0`、`domains=0xf`；ops 最高 462,939（roulette 单席，超过 400,000 验证目标，仍低于 500,000 硬上限；其余最高 death7 405,351、powdrkeg 366,512、death1 319,743） |
+| 无 Bot 寻路守卫 | `ironmarshal_sim=0000000000000000`，`flat120 final_hash=d1d94e344859438c`（回到合并引擎基线；v4 的 `69734d59426843eb` 含全房舍稳定化差异） |
+
+### 机制与消融
+
+- **稳定化限定人类房舍**（`track_fresh.rs`）：code-2 重寻路后若新首方向入口码为 2，只有活跃人类房舍（`owner_is_human && !multiplay_passive`）恢复旧路径队列；计算机/AI 保留原生重规划。引擎与 Bot 未改其他语义；canonical 前缀 v4 → v5，旧 v4 replay 不能用于 v5（见下）。
+- **接口 batch hold 消融**：把 v4 的“所有活跃房舍豁免 interface hold”收回成仅人类房舍时，Death1 仍是 LOSS 54,347（结束帧/席位完全相同，仅 hash `ead08d884737489e` 因代码差异不同），说明接口 hold 豁免不是 4v4 退步主因，保持 v4 现状。
+- **稳定化范围消融**：完全删除稳定化（全部房舍原生重规划）Death1 为 DRAW 60,000（1/4 对 4/4，hash `64b673f08c396369`），与 v5 的 Death1 逐项/hash 一致；v4 全房舍稳定化是 LOSS 54,347 的直接原因。仅人类稳定化保留人类 FV 抖动修复，同时让机器人/AI 回到原生寻路。
+- **旧版机器人对照**：第七阶段 Bot（`7a281638…`）在同一 v5 引擎上 Death1 为 DRAW 60,000，4/4 存活且 Computer5 于 56,678 被击败、其余 AI 仅余 4–19 建筑；当前试玩 Bot 在 v5 上仅 1/4 存活且未能击毁 AI。说明试玩期的 AA/静态防空/侦察/苏军地面波次改动提高了对空生存，却牺牲了进攻产能；下一轮应做波次承诺/目标选择与防空-进攻产能平衡，而不是继续单点砍功能。
+- **试玩 Bot 单点消融（v5 引擎，Death1）**：基线 DRAW 60,000（1/4）；关闭危机搬家 LOSS 46,407；关闭苏军地面波次 LOSS 52,934；只给苏军开局侦察 LOSS 59,841；关闭静态防空 LOSS 43,925；旧 AA 公式+关闭 AA 优先 LOSS 41,383；仅紧急空中威胁才优先 AA LOSS 43,218；关闭卡住释放/就绪过滤 LOSS 44,664；整套回退到第七阶段 AA 生产 LOSS 47,556。单项全部使存活变差，保留现状并记录为后续联合调参约束。
+
+### 残留与下一轮
+
+- 4v4 的 Death7（LOSS 45,848）、PowDrKeg（LOSS 45,182）仍败，Roulette 仅平（4/4 对 4/4）；第七阶段旧 Bot 曾达到 Death1 4/4 存活、Death7 4/4 平、Roulette WIN，需要在不撤销试玩防空/侦察修复的前提下补回进攻端。
+- Roulette ops 峰值 462,939 超 400,000 目标；当前最高成本来自守家可见扫描（45 帧一次，候选 160 的 `get_many`/分页）与建筑放置/找矿的 `Find::cells` 扫描，下一步按架构表第 5 项合并重复扫描并缓存放置/矿田查询。
+- replay 兼容：v4 replay 在 v5 下不可用，`replay_all_brutal_v4.vrep` 与试玩期 `replay_tick74263_1798792207.vrep` 已归档到 `target/ai2x-lab/legacy/`（后者命名为 `.v4.vrep`）。试玩目录改为 v5 录制并逐帧校验的 `replay_all_brutal_v5.vrep`（sha256 `d4eda4ef7505d786a02dc0f5d76dca1f44b68f5ee089bb0c729404a18b477e2f`，40,000 tick、40,000 个 hash 校验通过，final_state_hash `4577246768278373264` / `3f85a5af38898390`），并用部署后的 `target/playtest/vera20k.exe --replay-verify` 复核通过（sha256 `3941f52d521e87d63790e94fe3dba0bfd6cf27f453fb4a7e1f6ecbc72e5bcc57`，166,830,592 字节；Bot Wasm 仍为 `865025f9…`）。

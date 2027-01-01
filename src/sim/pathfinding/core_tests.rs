@@ -607,7 +607,7 @@ fn ironmarshal_any_mechanism_or_parameter_changes_fingerprint() {
         let fingerprint = variant.fingerprint();
         assert_ne!(fingerprint, base);
         assert!(seen.insert(fingerprint), "fingerprints must differ");
-        assert!(variant.canonical().starts_with("ironmarshal-sim-v4;"));
+        assert!(variant.canonical().starts_with("ironmarshal-sim-v5;"));
     }
     // Same configuration, same fingerprint, every time.
     assert_eq!(variants[0].fingerprint(), variants[0].fingerprint());

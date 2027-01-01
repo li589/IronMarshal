@@ -1472,18 +1472,20 @@ impl IronMarshalConfig {
     }
 
     /// Canonical serialization: fixed field order, integer values,
-    /// `ironmarshal-sim-v4` version prefix (v2: convoy owner-order
+    /// `ironmarshal-sim-v5` version prefix (v2: convoy owner-order
     /// cancellation, 2026-12-26; v3: active human player's house
     /// exempt from the interface batch hold, 2026-12-28; v4: every
     /// active house exempt from the interface batch hold and the
-    /// human player's house exempt from convoy yielding, 2027-01-01).
+    /// human player's house exempt from convoy yielding, 2027-01-01;
+    /// v5: code-2 re-path queue stabilization limited to active human
+    /// houses so computer pathing keeps the native re-plan).
     /// A semantics change to any mechanism bumps the version, never reuses it.
     pub fn canonical(&self) -> String {
         fn opt<T: std::fmt::Display>(value: Option<T>) -> String {
             value.map_or_else(|| "-".to_owned(), |value| value.to_string())
         }
         format!(
-            "ironmarshal-sim-v4;alpha={};yield={};clear_beta={};period={};gate={};lane={};budget={};hold={};hold_trip={};hold_move_only={};hold_density={};offset={};pricing_faction={};pricing_adaptive={};t_max={};hold_fire={};setback={};clear={};meter={};disperse={};bridge_faction={};convoy={};priority={};bridge_adaptive={}",
+            "ironmarshal-sim-v5;alpha={};yield={};clear_beta={};period={};gate={};lane={};budget={};hold={};hold_trip={};hold_move_only={};hold_density={};offset={};pricing_faction={};pricing_adaptive={};t_max={};hold_fire={};setback={};clear={};meter={};disperse={};bridge_faction={};convoy={};priority={};bridge_adaptive={}",
             self.congestion_alpha_quarters,
             opt(self.yield_beta_quarters),
             opt(self.clear_beta_quarters),

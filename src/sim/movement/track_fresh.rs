@@ -1069,11 +1069,26 @@ impl Simulation {
             destination,
             urgency,
         )?;
-        let previous_queue = self
-            .substrate
-            .entities
-            .get(id)
-            .map(|actor| actor.navigation.path_replay().clone());
+        // Keep the stabilization for active human houses only: it stops
+        // player vehicles oscillating on a blocked code-2 entry, while
+        // computer/AI columns keep the native re-plan (restricting it to
+        // all houses regressed 4v4 bot survival).
+        let human_owned = self.substrate.entities.get(id).is_some_and(|actor| {
+            let owner = actor.owner();
+            crate::sim::world::owner_is_human(&self.session, &self.houses, owner)
+                && self
+                    .houses
+                    .get(&owner)
+                    .is_some_and(|house| !house.multiplay_passive())
+        });
+        let previous_queue = if human_owned {
+            self.substrate
+                .entities
+                .get(id)
+                .map(|actor| actor.navigation.path_replay().clone())
+        } else {
+            None
+        };
         let previous_first = previous_queue
             .as_ref()
             .and_then(|queue| queue.first_direction());

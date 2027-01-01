@@ -1,6 +1,6 @@
 # IronMarshal AI 2.x — 运行时架构与迁移计划
 
-状态：第七阶段（2026-12-31，`feature/ai-2x-arbiter`）在第六阶段 **Doctrine / Trigger / Plan / Rule / 建造仲裁** 之上补齐了 **单位命令通道 owner + lease**、触发器 `Once`/`While`/`Edge` 语义、尤里兵营优先开局，以及两条战场规则（守家全图召回、受威胁时保留半个波次）；标准矩阵的 `ops` 峰值压回 400,000 以内，Death7 由败转平（4/4 对 4/4）。此前的第一至第六阶段迁移记录见 [AI 2.x 验收记录](AI-2.0-VALIDATION.md)。不重写制胜策略，不改引擎、SDK 版本或零售数据。
+状态：第八阶段（2027-01-01，`feature/ai-2x-battlefield`）在第七阶段 **Doctrine / Trigger / Plan / Rule / 建造仲裁 + 单位命令通道 owner + lease** 之上修复了试玩稳定化回归：code-2 重寻路队列稳定化只保留给活跃人类房舍（canonical `ironmarshal-sim-v5`），机器人/AI 恢复原生重规划，Death1 从 LOSS 54,347 恢复为 DRAW 60,000（1/4 存活），1v1 胜局/平局保持；试玩 Bot 的防空/侦察/苏军地面波次改动全部保留，4v4 的 Death7/PowDrKeg 仍败、Roulette 仍平，ops 峰值 462,939 仍待压缩。此前的第一至第七阶段迁移记录见 [AI 2.x 验收记录](AI-2.0-VALIDATION.md)。不重写制胜策略，不改 SDK 版本或零售数据。
 
 ## 设计选择
 
