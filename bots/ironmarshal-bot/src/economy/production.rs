@@ -732,11 +732,20 @@ pub(crate) fn kd_train(frame: i64) {
     let cur_aa = if ty(ANTI_AIR).is_none() { 99 } else { count_standing(ANTI_AIR) };
     let main_t = count_standing(VEHICLE);
 
+    // Keep the armor core ahead of the full AA goal: a small early AA cap
+    // covers air raids without starving wave rebuilds (the old full-priority
+    // branch kept Soviet main armor below 8 after the first wave on Death7).
+    let early_aa = aa_goal.min(2);
     let chosen = if plan::DOCTRINE.sov_train_order {
         if refineries > 0 && cur_harv < want_harv && cur_harv < harv_cap && !ty(HARVESTER).is_none() {
             HARVESTER
-        } else if air_group && cur_aa < aa_goal && !ty(ANTI_AIR).is_none() {
-            // Enemy air group: mobile AA outranks armor and Kirovs.
+        } else if air_group
+            && ld(&WAVES) > 0
+            && main_t >= 4
+            && ld(&THREAT_NEAR) < 8
+            && cur_aa < early_aa
+            && !ty(ANTI_AIR).is_none()
+        {
             ANTI_AIR
         } else if main_t < 8 {
             // Keep the home armor core alive (it used to stop being replaced

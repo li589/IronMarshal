@@ -295,3 +295,44 @@
 - 4v4 的 Death7（LOSS 45,848）、PowDrKeg（LOSS 45,182）仍败，Roulette 仅平（4/4 对 4/4）；第七阶段旧 Bot 曾达到 Death1 4/4 存活、Death7 4/4 平、Roulette WIN，需要在不撤销试玩防空/侦察修复的前提下补回进攻端。
 - Roulette ops 峰值 462,939 超 400,000 目标；当前最高成本来自守家可见扫描（45 帧一次，候选 160 的 `get_many`/分页）与建筑放置/找矿的 `Find::cells` 扫描，下一步按架构表第 5 项合并重复扫描并缓存放置/矿田查询。
 - replay 兼容：v4 replay 在 v5 下不可用，`replay_all_brutal_v4.vrep` 与试玩期 `replay_tick74263_1798792207.vrep` 已归档到 `target/ai2x-lab/legacy/`（后者命名为 `.v4.vrep`）。试玩目录改为 v5 录制并逐帧校验的 `replay_all_brutal_v5.vrep`（sha256 `d4eda4ef7505d786a02dc0f5d76dca1f44b68f5ee089bb0c729404a18b477e2f`，40,000 tick、40,000 个 hash 校验通过，final_state_hash `4577246768278373264` / `3f85a5af38898390`），并用部署后的 `target/playtest/vera20k.exe --replay-verify` 复核通过（sha256 `a2eff88f9d11dfbac448520420ab97adba077f3d2b7206d76b70ec72db4bfd31`，166,830,592 字节；Bot Wasm 仍为 `865025f9…`）。
+## 第九阶段验收（2027-01-01 进攻端恢复：首波后小上限防空）
+
+**结论：** 试玩期的对空生产把苏军战车工厂的移动防空（Flak Track）排在装甲核心之前，且 `aa_want` 在敌机群记忆下最高要求 12 辆；首波地面波次送出 4–6 辆后主力坦克只剩 4–6 辆，工厂持续补防空而凑不回 8 辆，第二波及后续波次停摆。Death7 因此 45,848 帧全灭（0/4 存活，只毁掉 AI 4 座建筑）。把苏军开局后的小上限防空限定为“首波已发出、装甲至少 4 辆、基地地面威胁 < 8、敌机群存在时最多补 2 辆 Flak Track，其余仍先补装甲到 8 辆再补满防空目标”，既保留试玩防空/侦察/静态防空修复，又恢复波次重建：**Death7 由 LOSS 45,848（0/4）变为 DRAW 60,000（4/4 存活，摧毁 AI 25 座建筑）**；Death1 保持 DRAW 60,000（1/4 存活）；Roulette 保持 DRAW 60,000（4/4）；PowDrKeg 仍 LOSS 但存活由 45,182 延长到 48,070 帧；1v1 胜局/平局全部保持。Roulette ops 峰值 462,939 仍超 400,000 验证目标，是下一轮扫描压缩与守家/无基地恢复的输入。
+
+- 代码：`feature/ai-2x-offense`，Bot 源码仅改 `bots/ironmarshal-bot/src/economy/production.rs::kd_train` 苏军分支（10 行新增）；盟军/尤里生产、静态防空、防空步兵、地面波次与守家规则未改；引擎未改（仍为 canonical `ironmarshal-sim-v5`）。
+- Bot 构建：`cd bots/ironmarshal-bot && cargo build --locked --release` 通过；最终 Wasm sha256 `164af892bbb757c2cd09affe7f4e3902414d8230e31f8e669159a3b669e878ee`（69,703 字节）。纯逻辑单测：`rustc --edition=2024 --test bots/ironmarshal-bot/src/strategic/plan.rs` 9 项通过；`policy.rs` 3 项通过。
+- 标准矩阵日志：`target/ai2x-lab/ai2x_offense_final/`（零售数据 `WESTWOOD/RA2YR`，11 格 + flat120；与上一阶段相同的 1v1/4v4 参数）。
+
+| 验收项 | 第八阶段（v5，旧 Bot） → 本阶段（首波后 AA 上限） |
+|---|---|
+| sov-brutal | WIN 34,062 → WIN 35,079（仍胜，+1,017 帧） |
+| all-brutal | DRAW 40,000 → DRAW 40,000 |
+| yuri-brutal | DRAW 40,000 → DRAW 40,000 |
+| amz1 / amz7 / amz13 | WIN 24,654 / 30,102 / 34,895 → WIN 24,654 / 30,102 / 35,638（amz13 仍胜，+743 帧） |
+| cut65 | WIN 30,952 → WIN 30,860（仍胜，-92 帧） |
+| death1 (4v4) | DRAW 60,000 (1/4 对 4/4) → DRAW 60,000 (1/4 对 4/4)；存活席 Computer2 剩 9 建筑，AI 建筑损失 2/35/4/1（旧 Bot 1 席剩 7 建筑，AI 损失 2/1/2/1） |
+| death7 (4v4) | LOSS 45,848 (0/4) → **DRAW 60,000 (4/4 对 4/4)**；四席存活分别剩 10/6/11/22 建筑，AI 建筑损失 5/0/9/11（共 25 座，旧 Bot 共 4 座） |
+| powdrkeg (4v4) | LOSS 45,182 (0/4) → LOSS 48,070 (0/4)（仍败，存活延长 2,888 帧，AI 建筑损失 0） |
+| roulette (4v4) | DRAW 60,000 (4/4 对 4/4) → DRAW 60,000 (4/4 对 4/4)（结果与旧 Bot 逐项相同） |
+| 算力与公平 | 全部 `stopped=no`、`bot_audit=0`、`domains=0xf`、`ironmarshal_sim=0000000000000000`；ops 峰值 roulette 462,939（仍超 400,000 验证目标，低于 500,000 硬上限；其余 death7 377,943、death1 371,450、powdrkeg 316,704） |
+| 无 Bot 基线 | `flat120 final_hash=d1d94e344859438c`，`ironmarshal_sim=0000000000000000`（引擎未改） |
+
+### 机制与消融
+
+- **苏军首波后小上限防空**（`kd_train`）：`early_aa = aa_goal.min(2)`；仅当 `air_group && WAVES > 0 && main_t >= 4 && THREAT_NEAR < 8 && cur_aa < early_aa` 时，在 `main_t < 8` 之前插一辆 `ANTI_AIR`；之后仍先补装甲到 8 辆，再补满 `aa_goal`，最后 Kirov/装甲。首波之前（`WAVES == 0`）保持纯装甲优先，不拖慢 1v1 首波；`THREAT_NEAR < 8` 避免基地已被地面部队压住时抽走工厂产能。盟军/尤里和所有静态防空、防空步兵、守家/波次规则保持原样。
+- **消融记录（均使用同一 v5 引擎，Death1/Death7 至少两格对照）**：
+  - 全阵营把 AA 移到装甲/棱镜之后（V1）：Death7 DRAW 3/4、Death1 LOSS 49,040；否决。
+  - 全阵营装甲前早补 AA 上限 4（V2）：Death7 LOSS 37,382、Death1 LOSS 57,732；否决。
+  - 全阵营 `air_urgent` 早补 AA（V3）：Death1 LOSS 45,975、Death7 LOSS 50,316；否决。
+  - 仅苏军装甲优先、无早期 AA（V4）：Death7 DRAW 4/4、Death1 LOSS 49,665；否决。
+  - 仅苏军 `air_urgent` 早补满 `aa_goal`（V5）：Death1 LOSS 42,139、Death7 DRAW 1/4；否决。
+  - 仅苏军 `main_t >= 4` 后早补上限 4（V6）：Death1 DRAW 1/4、Death7 LOSS 46,550；否决。
+  - 仅苏军 `main_t >= 4` 后早补上限 2（V7/V8/V9，`THREAT_NEAR < 8` 与 `air_group || air_urgent` 变体结果相同）：Death1 DRAW 1/4、Death7 DRAW 4/4、Roulette DRAW 4/4、PowDrKeg LOSS 41,507（PowDrKeg 比旧 Bot 45,182 更早败）；因此再加 `WAVES > 0` 得到 V10，PowDrKeg 回到 48,070 且其余格保持，采用 V10。
+- **Roulette 无基地恢复诊断**（仅临时诊断，未提交）：两个苏军席在约 9–10k 帧失去建造场后停在 `kd_no_yard_recovery`，约每 900 帧出现 `refused cmd 9 reason 4`（`QueueProduction` 前置条件不足）。临时日志显示 `wf=1–2, radar=1, depot=0, mcv=0, bq=0, vq=1` 且资金持续增长：没有建造场就无法排服务车厂/建造建筑，MCV 又依赖服务车厂，形成死循环。下一轮应优先保护早期建造场（提前静态防空/守家或提前搬家）或保留备用 MCV，而不是继续加无基地恢复的队列重试。
+
+### 残留与下一轮
+
+- Death1 仅 1/4 存活平局，Death7 4/4 存活但仍未击毁任何冷酷 AI（平局），PowDrKeg 仍 LOSS 48,070（四席全灭，AI 未损失建筑）；Roulette 4/4 平局且两个苏军席仍早失建造场。
+- Roulette ops 峰值 462,939 仍超 400,000 目标；下一步按架构表第 5 项合并守家可见扫描与放置/矿田 `Find::cells` 查询。
+- 1v1 胜局略慢（sov +1,017、amz13 +743 帧）但均保持胜利；后续若调 AA 上限需同时盯住这三格与 Death7 4/4。
+- replay/部署：部署 Bot Wasm 已更新为 `164af892…`（`target/playtest/Bots/IronMarshal.wasm`，69,703 字节），引擎 `target/playtest/vera20k.exe` 未变（sha256 `a2eff88f…`，166,830,592 字节）；新回放 `target/playtest/replays/replay_all_brutal_v5.vrep`（sha256 `a28d55cb346e1c2a54237e0987b6fd3540325721e4c55d0cf82282608537600d`，40,000 tick、40,000 个 hash 校验通过，final_state_hash `4577246768278373264` / `3f85a5af38898390`）已用部署后的 `vera20k.exe --replay-verify` 复核通过。旧 Bot Wasm（`865025f9…`）与旧回放已归档到 `target/ai2x-lab/legacy/`。
