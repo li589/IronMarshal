@@ -132,7 +132,11 @@ fn pick_nearest(
     picked_d: &mut [i64; ESCORT_SIZE],
     picked_n: &mut usize,
 ) {
+    let scout = ld(&KD_SCOUT_DOG_HANDLE);
     for &unit in units {
+        if scout != 0 && unit.0 == scout {
+            continue;
+        }
         let Ok(cell) = get(unit, Prop::Cell).map(Cell) else {
             continue;
         };

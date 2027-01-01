@@ -607,7 +607,7 @@ fn ironmarshal_any_mechanism_or_parameter_changes_fingerprint() {
         let fingerprint = variant.fingerprint();
         assert_ne!(fingerprint, base);
         assert!(seen.insert(fingerprint), "fingerprints must differ");
-        assert!(variant.canonical().starts_with("ironmarshal-sim-v3;"));
+        assert!(variant.canonical().starts_with("ironmarshal-sim-v4;"));
     }
     // Same configuration, same fingerprint, every time.
     assert_eq!(variants[0].fingerprint(), variants[0].fingerprint());
@@ -720,7 +720,7 @@ fn owner_order_cancels_convoy_yield() {
         ((70, 30), Some((10, 10)), 42, 0, 1, true),
         ((70, 32), Some((70, 32)), 43, 0, 1, true),
     ];
-    let moves = lock.convoy_moves(200, &units, &|a, b| a == b);
+    let moves = lock.convoy_moves(200, &units, &|a, b| a == b, &|_| false);
     assert!(
         !moves.iter().any(|(id, _)| *id == 42),
         "cancelled yield must not restore over the owner order: {moves:?}"
@@ -731,6 +731,50 @@ fn owner_order_cancels_convoy_yield() {
             .any(|(id, dest)| *id == 43 && *dest == (90, 52))
     );
     assert!(lock.yielded.is_empty());
+}
+
+#[test]
+fn active_human_house_is_exempt_from_convoy_yield() {
+    // A human player's unit waiting in an exit corridor keeps its own
+    // destination; a computer house's unit is still yielded aside, and
+    // an already-yielded human unit gets its original destination back.
+    let (width, height) = (32u16, 32u16);
+    let mut grid = super::PathGrid::new(width, height);
+    for y in 10..=11 {
+        for x in 4..=6 {
+            grid.set_cell_for_test(x, y, 0, true, false);
+        }
+    }
+    let mut lock = BridgeLockState::new(1200);
+    lock.set_faction(true);
+    lock.set_convoy(true);
+    lock.refresh(100, &grid, &[], 1, &|a, b| a == b);
+    assert_eq!(lock.segments.len(), 1);
+    lock.segments[0].direction = 1;
+    lock.yielded.push(YieldedUnit {
+        stable_id: 11,
+        original_dest: (90, 50),
+        yield_target: (70, 30),
+        sign: 1,
+        segment_bounds: (4, 10, 6, 11),
+        priority: 1,
+        issued_tick: 100,
+    });
+    let units = [
+        ((8, 11), Some((2, 11)), 11, 1, 1, true),
+        ((8, 11), Some((2, 11)), 12, 2, 1, true),
+    ];
+    let moves = lock.convoy_moves(200, &units, &|a, b| a == b, &|house| house == 1);
+    assert!(
+        moves.iter().any(|(id, dest)| *id == 11 && *dest == (90, 50)),
+        "human unit must be restored to its own destination: {moves:?}"
+    );
+    assert!(
+        moves.iter().any(|(id, dest)| *id == 12 && *dest != (2, 11)),
+        "computer unit is still yielded: {moves:?}"
+    );
+    assert!(lock.yielded.iter().all(|y| y.stable_id != 11));
+    assert!(lock.yielded.iter().any(|y| y.stable_id == 12));
 }
 
 #[test]

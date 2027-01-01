@@ -613,18 +613,6 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64, proactive: bool) ->
             }
         }
     }
-    let peak = if ld(&ENEMY_PEAK_FAR_CELL) != 0 {
-        Cell(ld(&ENEMY_PEAK_FAR_CELL))
-    } else {
-        Cell(ld(&ENEMY_PEAK_CELL))
-    };
-    let enemy_dist = if peak.0 != 0 {
-        isqrt(distance2(peak, yard_cell))
-    } else {
-        20
-    };
-    let enemy_eta = decision::eta_frames(enemy_dist, 100);
-    let reserve_eta = decision::eta_frames(reserve_dist, 100) + ld(&BOTTLENECK_WAIT).max(0) * 15;
     // Destination scoring is deferred until the verdict below
     // actually orders a relocation (ops throttle, destination-
     // ops round): crisis_dest costs eight find pages and used
@@ -644,21 +632,65 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64, proactive: bool) ->
     // structures only; if that cannot hold, relocate early with the
     // AA arm as escort instead of watching the yard burn.
     // AA arm near the yard only: AA riding with a distant wave
-    // does not defend the yard against Kirovs.
+    // does not defend the yard against Kirovs. Side-specific:
+    // Soviet Flak Track + Flak Trooper, Allied IFV + Guardian GI,
+    // Yuri Gatling Tank (Brutes are assault infantry, not AA).
+    let side = ld(&SIDE);
+    let anti_air_t = ty(ANTI_AIR).0;
+    let infantry2_t = ty(INFANTRY2).0;
+    let vehicle_t = ty(VEHICLE).0;
     let mut aa_near = 0i64;
     for &unit in &units[..len] {
         let unit_type = get(unit, Prop::Type).unwrap_or(0);
-        if (unit_type == ty(ANTI_AIR).0 || unit_type == ty(INFANTRY2).0)
-            && get(unit, Prop::Cell)
-                .map(Cell)
-                .is_ok_and(|c| distance2(c, yard_cell) <= 900)
+        if unit_type == 0 {
+            continue;
+        }
+        if !get(unit, Prop::Cell)
+            .map(Cell)
+            .is_ok_and(|c| distance2(c, yard_cell) <= 900)
         {
-            aa_near += if unit_type == ty(ANTI_AIR).0 { 6 } else { 2 };
+            continue;
+        }
+        let is_aa = if side == 2 {
+            vehicle_t != 0 && unit_type == vehicle_t
+        } else {
+            (anti_air_t != 0 && unit_type == anti_air_t)
+                || (infantry2_t != 0 && unit_type == infantry2_t)
+        };
+        if is_aa {
+            let weight = if side == 2 {
+                6
+            } else if unit_type == anti_air_t {
+                6
+            } else {
+                2
+            };
+            aa_near += weight;
         }
     }
-    let aa_defense = aa_near + count_standing(AA_DEFENSE) * 10 + count_standing(DEFENSE) * 4;
+    let aa_defense = aa_near
+        + count_near(AA_DEFENSE, yard_cell) * 10
+        + count_near(DEFENSE, yard_cell) * 4;
     let air_crisis =
         decision::air_crisis_relocate(air_near, air_power, aa_defense, frame, reloc_gate);
+    let ground_peak = if ld(&ENEMY_PEAK_FAR_CELL) != 0 {
+        Cell(ld(&ENEMY_PEAK_FAR_CELL))
+    } else {
+        Cell(ld(&ENEMY_PEAK_CELL))
+    };
+    let air_peak = Cell(ld(&ENEMY_AIR_PEAK_FAR_CELL));
+    let peak = if air_crisis && air_peak.0 != 0 {
+        air_peak
+    } else {
+        ground_peak
+    };
+    let enemy_dist = if peak.0 != 0 {
+        isqrt(distance2(peak, yard_cell))
+    } else {
+        20
+    };
+    let enemy_eta = decision::eta_frames(enemy_dist, 100);
+    let reserve_eta = decision::eta_frames(reserve_dist, 100) + ld(&BOTTLENECK_WAIT).max(0) * 15;
     // Army home and overwhelmed, either enemy on the yard (peak
     // within 25, yard taking fire) or two-plus enemy houses
     // converging within 55: recall cannot save the yard, so pack
@@ -760,7 +792,7 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64, proactive: bool) ->
     // yard at least keeps producing a defense (disadvantage loop:
     // pack, lose MCV, no economy at all). A doomed yard or one
     // under half HP still packs -- staying is certain death then.
-    if relocate && army < 8 && !doomed && yard_hp >= 50 {
+    if relocate && army < 8 && !doomed && !air_crisis && yard_hp >= 50 {
         st(&CRISIS_NOPACK, ld(&CRISIS_NOPACK) + 1);
         if frame % 3000 < 45 {
             Line::new()
@@ -787,6 +819,7 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64, proactive: bool) ->
         && !doomed
         && !damage_crisis
         && !forced_pack
+        && !air_crisis
         && yard_hp >= 50
     {
         st(&CRISIS_COOLDOWN_BLOCK, ld(&CRISIS_COOLDOWN_BLOCK) + 1);

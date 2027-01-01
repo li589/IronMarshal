@@ -14,19 +14,18 @@ use crate::{
     side_of, st, tier, ty,
 };
 use crate::adapter::observation::observe_home;
-use crate::economy::production::{kd_barracks_other, kd_build, kd_take_infantry, kd_train};
+use crate::economy::production::{kd_aa_infantry, kd_barracks_other, kd_build, kd_take_infantry, kd_train};
 use crate::operations::{expedition, recovery, squad};
 use crate::strategic::{self, Intent};
 use crate::tactical::{defense, strike};
 
 // Playtest-fix feature flags (bisect and rollout switches for the active
 // doctrine; all default on).
-const KD_CRISIS_ON: bool = false;
+const KD_CRISIS_ON: bool = true;
 const KD_OPENING_ON: bool = false;
 const KD_HARVEST_ON: bool = false;
 const KD_HARV_BRIDGE_ON: bool = true;
 const KD_IDLE_ON: bool = false;
-pub(crate) const KD_SCOUT_ALL: bool = false;
 
 pub(crate) fn tick() {
     let tick_count = ld(&TICK_COUNT);
@@ -86,21 +85,21 @@ pub(crate) fn tick() {
     }
 
     // Preserve the established sequence: logistics, factory queues, then forces.
+    // Every side runs one opening scout (Soviet/Allied dog, Yuri Brute).
     if ld(&SIDE) != 0 {
+        kd_take_infantry();
+        expedition::kd_scout_dogs(yard_cell, now);
+        kd_aa_infantry(now);
         kd_barracks_other(now);
         expedition::kd_oil_claims_only(yard_cell, now);
-        if KD_SCOUT_ALL {
-            expedition::kd_scout_dogs(yard_cell, now);
-        }
     } else {
         // Soviet barracks: nobody else pulls the finished product, so the
         // first ready dog/engineer wedged the factory for the whole match.
         if crate::plan::DOCTRINE.take_sov_inf {
             kd_take_infantry();
         }
-        if KD_SCOUT_ALL || crate::plan::DOCTRINE.scout_dogs > 0 {
-            expedition::kd_scout_dogs(yard_cell, now);
-        }
+        expedition::kd_scout_dogs(yard_cell, now);
+        kd_aa_infantry(now);
         expedition::kd_oil_raids(yard_cell, now);
     }
     if KD_OPENING_ON && now % 150 == 105 && now % 45 != 0 && budget_left() > 400_000 {

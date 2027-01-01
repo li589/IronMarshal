@@ -423,10 +423,10 @@ pub(crate) const OPENING_PLAN: [PlanStep; 5] = [
         id: StepId::ScoutDog,
         action: PlanAction::ScoutDog,
         triggers: [
-            Some(Trigger::Side(SIDE_SOVIET)),
             Some(Trigger::FrameWindow { from: 0, to: 6000 }),
             Some(Trigger::AtLeast(Metric::Barracks, 1)),
             Some(Trigger::Below(Metric::Dogs, 1)),
+            None,
         ],
         mode: TriggerMode::While,
     },
@@ -454,17 +454,17 @@ pub(crate) const OPENING_PLAN: [PlanStep; 5] = [
     },
 ];
 
-/// Doctrine-driven scout dog step: Soviet only, inside the configured frame
-/// window, once a barracks stands and while the dog count is below target.
+/// Doctrine-driven scout step: every side, inside the configured frame
+/// window, once a barracks stands and while the scout count is below target.
 pub(crate) fn opening_dog_step(d: &Doctrine) -> PlanStep {
     PlanStep {
         id: StepId::ScoutDog,
         action: PlanAction::ScoutDog,
         triggers: [
-            Some(Trigger::Side(SIDE_SOVIET)),
             Some(Trigger::FrameWindow { from: d.dog_from, to: d.dog_until }),
             Some(Trigger::AtLeast(Metric::Barracks, 1)),
             Some(Trigger::Below(Metric::Dogs, d.scout_dogs)),
+            None,
         ],
         mode: TriggerMode::While,
     }
@@ -676,12 +676,13 @@ mod tests {
     }
 
     #[test]
-    fn dog_step_fires_only_in_window_with_barracks_and_no_dog() {
+    fn dog_step_fires_for_every_side_in_window_with_barracks_and_no_dog() {
         let d = DOCTRINE;
         let step = opening_dog_step(&d);
         let state = PlanState { started: true, ..PlanState::default() };
         assert!(step.fired(&view_soviet(), &state));
-        assert!(!step.fired(&WorldView { side: SIDE_ALLIED, ..view_soviet() }, &state));
+        assert!(step.fired(&WorldView { side: SIDE_ALLIED, ..view_soviet() }, &state));
+        assert!(step.fired(&WorldView { side: SIDE_YURI, ..view_soviet() }, &state));
         assert!(!step.fired(&WorldView { barracks: 0, ..view_soviet() }, &state));
         assert!(!step.fired(&WorldView { dogs: 1, ..view_soviet() }, &state));
         assert!(!step.fired(&WorldView { frame: 6001, ..view_soviet() }, &state));

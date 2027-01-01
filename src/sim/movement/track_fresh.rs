@@ -919,6 +919,59 @@ impl Simulation {
         }
     }
 
+    fn track_candidate_entry_code(
+        &self,
+        id: u64,
+        direction: u8,
+        rules: &RuleSet,
+    ) -> Result<Option<u8>, String> {
+        if direction == TUBE_STEP_DIRECTION {
+            return Ok(None);
+        }
+        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
+            return Ok(None);
+        };
+        let Some((slot, actor)) = self.substrate.entities.get_in_hot_slot(id) else {
+            return Ok(None);
+        };
+        let status = self.substrate.entities.status_at(slot);
+        let location = ground_pose::position_world_coord(&actor.position);
+        let candidate = super::track_head::offset_head(location, direction);
+        let cell = coord_cell(candidate);
+        let loc_cell = coord_cell(location);
+        if loc_cell == cell {
+            return Ok(None);
+        }
+        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+        let height = ground_pose::query_object_cell_height(&cells, location, status.on_bridge());
+        let code = track_can_enter(
+            self.playfield_bounds(),
+            self.object_placement_scope_depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.substrate.slave_managers,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &*self.team_script_vm,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            id,
+            rules,
+            cell,
+            direction,
+            height,
+            self.bridge_lock.as_ref(),
+        )?;
+        Ok(Some(code))
+    }
+
     /// 0x4B3607..0x4B3A94: the first candidate's code-2 ladder.
     fn track_blocked_delay(
         &mut self,
@@ -1016,12 +1069,33 @@ impl Simulation {
             destination,
             urgency,
         )?;
+        let previous_queue = self
+            .substrate
+            .entities
+            .get(id)
+            .map(|actor| actor.navigation.path_replay().clone());
+        let previous_first = previous_queue
+            .as_ref()
+            .and_then(|queue| queue.first_direction());
         let found = self.foot_find_path(
             &request,
             rules,
             Some(call.rules.overlay_registry()),
             &mut call.frame_effects,
         )?;
+        if found != FindPathResult::Failed
+            && let (Some(previous_queue), Some(previous_first)) = (previous_queue, previous_first)
+            && let Some(new_first) = self
+                .substrate
+                .entities
+                .get(id)
+                .and_then(|actor| actor.navigation.path_replay().first_direction())
+            && new_first != previous_first
+            && self.track_candidate_entry_code(id, new_first, rules)? == Some(2)
+            && let Some(actor) = self.substrate.entities.get_mut(id)
+        {
+            *actor.navigation.path_replay_mut() = previous_queue;
+        }
         //4B3A13..4B3A2A: a vanished Foot sets the out byte.
         if self.substrate.entities.get(id).is_none() {
             return Ok(true);

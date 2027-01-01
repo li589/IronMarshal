@@ -12,9 +12,9 @@ const KD_ENEMY_MEMORY_FRAMES: i64 = 9000;
 /// waiting for a tank count the production policy never reaches.
 pub(crate) const KD_WAVE_MIN_ON: bool = true;
 /// Release attackers/attack-movers that stopped making progress.
-const KD_STUCK_RELEASE_ON: bool = false;
+const KD_STUCK_RELEASE_ON: bool = true;
 /// Skip tanks already attacking or attack-moving when picking a wave.
-const KD_READY_FILTER_ON: bool = false;
+const KD_READY_FILTER_ON: bool = true;
 /// Kirovs kept at home while the rest of the fleet strikes a visible
 /// building: with scout vision the fleet used to leave home empty and the
 /// 4v4 base fell to the next ground push.
@@ -203,7 +203,12 @@ fn kd_air_strikes_other(yard_cell: Cell, frame: i64) {
         }
     }
 
-    // Ground armor pushes: Prism (VEHICLE2) + Grizzly/YTNK toward key targets.
+    kd_ground_wave(yard_cell, frame, side);
+}
+
+/// Shared ground armor wave for every side: Prism (VEHICLE2) + main armor
+/// (Grizzly/Rhino/YTNK) toward a visible building, else an explore probe.
+fn kd_ground_wave(yard_cell: Cell, frame: i64, side: i64) {
     let mut tanks = [Techno(NO_HANDLE); 96];
     let mut tn = if ty(VEHICLE2).is_none() { 0 } else { collect(VEHICLE2, &mut tanks, 0) };
     tn = collect(VEHICLE, &mut tanks, tn.min(96));
@@ -259,6 +264,12 @@ pub(crate) fn kd_air_strikes(yard_cell: Cell, frame: i64) {
     if KD_STUCK_RELEASE_ON && budget_left() > 250_000 {
         release_stuck_orders(frame);
     }
+    kd_soviet_air(yard_cell, frame);
+    kd_ground_wave(yard_cell, frame, 0);
+}
+
+/// Soviet Kirov strike wing: visible building attack, else explore probe.
+fn kd_soviet_air(yard_cell: Cell, frame: i64) {
     if ty(AIRCRAFT).is_none() {
         return;
     }

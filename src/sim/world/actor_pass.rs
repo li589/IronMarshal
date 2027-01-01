@@ -752,16 +752,17 @@ impl Simulation {
                     crate::sim::intern::InternedId::from_index(a),
                 ))
         };
-        // Stage 6: an active human player's house is exempt
-        // from the interface batch hold (explicit move/patrol
-        // orders outrank traffic batching); computer houses
-        // and passive harness/civilian houses keep it.
-        let session = &self.session;
+        // Playtest: every active house (human player or computer
+        // commander) is exempt from the interface batch hold -- explicit
+        // move/patrol/attack-move orders outrank traffic batching. A
+        // computer column held map-wide stopped, twisted sideways and
+        // jammed even with no opposing column; passive harness and
+        // civilian houses keep the hold, so the bench matrix keeps its
+        // calibrated batching.
         let houses = &self.houses;
         let hold_exempt = |house: u32| {
             let id = crate::sim::intern::InternedId::from_index(house);
-            crate::sim::world::sim_house_ownership::owner_is_human(session, houses, id)
-                && houses.get(&id).is_some_and(|h| !h.multiplay_passive())
+            houses.get(&id).is_some_and(|h| !h.multiplay_passive())
         };
         state.rebuild(
             tick,
@@ -923,8 +924,17 @@ impl Simulation {
                     crate::sim::intern::InternedId::from_index(a),
                 ))
         };
+        // An active human player's explicit orders outrank convoy
+        // yielding; computer columns still yield to drain the deck.
+        let session = &self.session;
+        let houses = &self.houses;
+        let exempt = |house: u32| {
+            let id = crate::sim::intern::InternedId::from_index(house);
+            crate::sim::world::sim_house_ownership::owner_is_human(session, houses, id)
+                && houses.get(&id).is_some_and(|h| !h.multiplay_passive())
+        };
         let moves = match &mut self.bridge_lock {
-            Some(lock) => lock.convoy_moves(self.session.tick(), &units, &allied),
+            Some(lock) => lock.convoy_moves(self.session.tick(), &units, &allied, &exempt),
             None => Vec::new(),
         };
         if moves.is_empty() {

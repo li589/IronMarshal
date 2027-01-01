@@ -516,6 +516,7 @@ pub(crate) static DEPLOY_TRIES: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ENEMY_POWER_FAR: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ENEMY_AIR_POWER_FAR: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ENEMY_AIR_FAR: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ENEMY_AIR_PEAK_FAR_CELL: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ENEMY_PEAK_FAR_CELL: AtomicI64 = AtomicI64::new(0);
 pub(crate) static RELOCATE_ARRIVED_FRAME: AtomicI64 = AtomicI64::new(-100000);
 pub(crate) static CRISIS_SOLD: AtomicI64 = AtomicI64::new(0);
@@ -816,7 +817,7 @@ pub(crate) const SIDES: [Side; 3] = [
         support: "MGTK",
         infantry2: "GGI",
         naval2: "CARRIER",
-        aa_defense: "GAPILL",
+        aa_defense: "NASAM",
         depot: "GADEPT",
         super1: "GAWEAT",
         super1_sw: "LightningStormSpecial",

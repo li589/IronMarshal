@@ -72,14 +72,25 @@ pub(crate) fn kd_home_defense(yard_cell: Cell, frame: i64) {
     }
     let mut ready = [Techno(NO_HANDLE); 96];
     let mut rn = 0usize;
+    let same_rally = ld(&KD_HOME_RALLY) == rally.0;
+    let scout = ld(&KD_SCOUT_DOG_HANDLE);
     for &unit in &units[..n.min(96)] {
         let m = get(unit, Prop::Mission).unwrap_or(-1);
+        // Keep the designated opening scout on its fog-probe waypoints.
+        if scout != 0 && unit.0 == scout {
+            continue;
+        }
         // A unit already on an attack order is fighting; re-ordering it to
         // the rally point interrupts the fight (and makes the turret swing
         // as the move destination flips back and forth). A unit attack-moving
         // elsewhere (an explore push) is still recalled: the base is under
-        // attack inside the 28-cell ring.
+        // attack inside the 28-cell ring. Units already attack-moving to the
+        // same rally keep that order instead of resetting their path every
+        // cooldown.
         if KD_DEF_PROMPT && m == Mission::Attack as i64 {
+            continue;
+        }
+        if KD_DEF_PROMPT && m == Mission::AttackMove as i64 && same_rally {
             continue;
         }
         if !lease_can_claim(unit, OrderOwner::Defense, frame) {
@@ -92,6 +103,7 @@ pub(crate) fn kd_home_defense(yard_cell: Cell, frame: i64) {
     }
     if rn > 0 && order_attack_move(&ready[..rn], rally) {
         lease_claim(&ready[..rn], OrderOwner::Defense, frame, RECALL_COOLDOWN);
+        st(&KD_HOME_RALLY, rally.0);
     }
 }
 
@@ -118,10 +130,8 @@ fn collect_aa(units: &mut [Techno], mut n: usize) -> usize {
         return collect(VEHICLE, units, n);
     }
     n = collect(ANTI_AIR, units, n);
-    if side == 1 {
-        // Guardian GI carries the missile launcher.
-        n = collect(INFANTRY2, units, n);
-    }
+    // Soviet Flak Trooper and Allied Guardian GI both carry AA weapons.
+    n = collect(INFANTRY2, units, n);
     n
 }
 

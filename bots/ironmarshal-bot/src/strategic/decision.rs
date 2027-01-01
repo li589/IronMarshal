@@ -381,26 +381,22 @@ pub fn target_utility(dist2: i64, health_percent: i64, kind_bonus: i64) -> i64 {
 
 // ------------------------------------------------------------- Composition
 
-/// AA troop floor/cap (2026-12-28): once any air is expected
-/// (adapter passes eff_air >= 1 after radar) keep at least 2
-/// AA-capable vehicles standing+queued; remembered air scales
-/// 1 per 4 aircraft up to a hard cap of 4. (Floor 3 / cap 6
-/// ablated harmful on every key cell -- Allied Brutal
-/// 27653 -> 22232 -- and was reverted to this lite form; the
-/// pipeline accounting, hoard-cap bypass and AA-gun cap are
-/// the kept deltas. Yuri note: YTNK is the Gatling Tank and
-/// LTNK the Lasher; the side table had YTNK as main vehicle
-/// and a non-existent YGAT as anti-air, so Yuri queued zero
-/// AA all match.) AA guns are capped
-/// separately in the adapter -- troops move with the army, guns
-/// do not. The pipeline-blind queue overshot to 8 standing AA
-/// on amazon (want was 4) before pipeline accounting.
+/// AA troop floor/cap: once any air is expected (adapter passes
+/// eff_air >= 1 after radar) keep at least 2 AA-capable units
+/// standing+queued. Remembered/visible air scales two-thirds of a
+/// unit per aircraft up to a hard cap of 12, so a real Kirov group
+/// (8+ air) pulls a proportional AA arm instead of stopping at 4.
+/// (Yuri note: YTNK is the Gatling Tank and LTNK the Lasher; the
+/// side table had YTNK as main vehicle and a non-existent YGAT as
+/// anti-air, so Yuri queued zero AA all match.) AA guns are capped
+/// separately in the adapter -- troops move with the army, guns do
+/// not.
 pub fn aa_want(enemy_air: i64, side: i64) -> i64 {
     if enemy_air <= 0 {
         return 0;
     }
     let _ = side;
-    (enemy_air / 4 + 2).clamp(2, 4)
+    (enemy_air * 2 / 3 + 2).clamp(2, 12)
 }
 
 /// Defense safety grading (2026-12-28): static-defense target
@@ -1375,7 +1371,10 @@ pub fn prereqs_of(slot: usize, side: i64) -> &'static [usize] {
                 &[SLOT_BARRACKS, SLOT_RADAR]
             }
         }
-        SLOT_AA_DEFENSE => &[SLOT_RADAR],
+        // Patriot / Flak Cannon / Gatling Cannon need only a
+        // barracks (and the yard, checked by callers); radar is not
+        // a prerequisite in retail rules.
+        SLOT_AA_DEFENSE => &[SLOT_BARRACKS],
         SLOT_SUPER1 | SLOT_SUPER2 => &[SLOT_LAB],
         SLOT_HARVESTER => &[SLOT_REFINERY, SLOT_WAR_FACTORY],
         SLOT_INFANTRY | SLOT_INFANTRY2 | SLOT_ENGINEER | SLOT_SCOUT => &[SLOT_BARRACKS],

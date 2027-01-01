@@ -31,6 +31,44 @@ fn kd_pending_prod(house: House, kind: i64, type_ref: TypeRef) -> i64 {
     if (queued != 0 || ready != 0) && ty_now == type_ref.0 { 1 } else { 0 }
 }
 
+/// Effective enemy-air expectation for AA production: remembered visible air
+/// for a long window, else a standing floor once radar stands.
+pub(crate) fn kd_eff_air(radar: bool) -> i64 {
+    if i64::from(frame()) - ld(&AIR_INTEL_FRAME) < 9000 {
+        ld(&ENEMY_AIR).max(ld(&AIR_INTEL_COUNT))
+    } else if radar {
+        1
+    } else {
+        ld(&ENEMY_AIR)
+    }
+}
+
+/// Reactive AA infantry (Soviet Flak Trooper / Allied Guardian GI) while enemy
+/// air is visible or remembered. Yuri Brutes are assault infantry, not AA.
+pub(crate) fn kd_aa_infantry(frame: i64) {
+    let side = ld(&SIDE);
+    if side == 2 || ty(INFANTRY2).is_none() || count_standing(BARRACKS) == 0 {
+        return;
+    }
+    let eff_air = kd_eff_air(count_standing(RADAR) > 0);
+    if eff_air < 2 {
+        return;
+    }
+    let want = decision::aa_want(eff_air, side).min(8);
+    if count_standing(INFANTRY2) >= want {
+        return;
+    }
+    let house = me();
+    let iq = get(house, Prop::Factory_Infantry_Queued).unwrap_or(0);
+    let it = get(house, Prop::Factory_Infantry_Type).unwrap_or(0);
+    if iq != 0 || it != 0 || frame - ld(&KD_AA_INF_AT) < crate::policy::JIT_SETTLE_FRAMES {
+        return;
+    }
+    if send_order(house, &Order::queue_production(ty(INFANTRY2))).is_ok() {
+        st(&KD_AA_INF_AT, frame);
+    }
+}
+
 fn kd_resell_present() -> bool {
     let h = ld(&KD_RESELL_HANDLE);
     if h == 0 {
@@ -205,6 +243,10 @@ fn kd_train_other(frame: i64) {
         return;
     }
     let side = ld(&SIDE);
+    let radar_n = count_standing(RADAR);
+    let eff_air = kd_eff_air(radar_n > 0);
+    let aa_goal = decision::aa_want(eff_air, side);
+    let air_group = eff_air >= 4;
     let air_cat = if ty(AIRCRAFT).is_none() {
         2
     } else {
@@ -236,24 +278,36 @@ fn kd_train_other(frame: i64) {
         cur_harv < want_h && cur_harv < harv_cap && !ty(HARVESTER).is_none()
     };
     let main_t = count_standing(VEHICLE);
-    let target_tanks = if side == 1 { 8 } else if crate::tactical::strike::KD_WAVE_MIN_ON { 8 } else { 5 };
-    let cur_aa = if ty(ANTI_AIR).is_none() { 99 } else { count_standing(ANTI_AIR) };
+    let base_tanks = if side == 1 { 8 } else if crate::tactical::strike::KD_WAVE_MIN_ON { 8 } else { 5 };
+    // Yuri's Gatling Tank is both main armor and AA: grow the main line to
+    // cover a remembered air group instead of queueing a nonexistent AA slot.
+    let target_tanks = if side == 2 { base_tanks.max(aa_goal) } else { base_tanks };
+    let cur_aa = if side == 2 {
+        main_t
+    } else if ty(ANTI_AIR).is_none() {
+        99
+    } else {
+        count_standing(ANTI_AIR)
+    };
     let lab_on = count_standing(LAB) > 0;
     let zep_n = if air_cat == 1 && !ty(AIRCRAFT).is_none() { count_standing(AIRCRAFT) } else { 0 };
     let v2_n = if ty(VEHICLE2).is_none() { 99 } else { count_standing(VEHICLE2) };
 
     let chosen = if harv_need {
         HARVESTER
+    } else if side != 2 && air_group && cur_aa < aa_goal && !ty(ANTI_AIR).is_none() {
+        // A real Kirov/air group outranks armor and air: AA first.
+        ANTI_AIR
     } else if main_t < target_tanks {
         VEHICLE
+    } else if side != 2 && cur_aa < aa_goal && !ty(ANTI_AIR).is_none() {
+        ANTI_AIR
     } else if air_cat == 1 && zep_n < 22 && (side == 1 || lab_on) {
         // Yuri DISK requires YAWEAP + YATECH (lab), not radar.
         AIRCRAFT
     } else if side == 1 && lab_on && v2_n < 16 && !ty(VEHICLE2).is_none() {
         // Allied Prism tank SREF requires GAWEAP + GATECH.
         VEHICLE2
-    } else if cur_aa < 2 && !ty(ANTI_AIR).is_none() {
-        ANTI_AIR
     } else {
         VEHICLE
     };
@@ -441,6 +495,26 @@ pub(crate) fn kd_build(yard_cell: Cell, frame: i64) {
             }
         }
         return;
+    }
+
+    // Static AA (Patriot / Flak Cannon / Gatling Cannon) uses its own defense
+    // queue and only needs a barracks, not radar. Scale with remembered air.
+    let aa_air = kd_eff_air(count_standing(RADAR) > 0);
+    if aa_air >= 4
+        && !ty(AA_DEFENSE).is_none()
+        && count_standing(BARRACKS) > 0
+        && dq == 0
+        && frame - ld(&KD_AA_DEF_AT) >= 240
+        && get(house, Prop::Money).unwrap_or(0) >= 1000
+    {
+        let aa_goal = decision::aa_want(aa_air, ld(&SIDE));
+        let aa_gun_cap = (aa_goal / 2 + 1).clamp(2, 6);
+        if count_standing(AA_DEFENSE) < aa_gun_cap
+            && send_order(house, &Order::queue_production(ty(AA_DEFENSE))).is_ok()
+        {
+            st(&KD_AA_DEF_AT, frame);
+            return;
+        }
     }
 
     if bq != 0 || frame - ld(&KD_BQUEUE_AT) < 240 {
@@ -633,19 +707,26 @@ pub(crate) fn kd_train(frame: i64) {
     let cur_harv = count_standing(HARVESTER);
     let want_harv = plan::train_harvester_target(refineries);
     let harv_cap = plan::harv_cap(refineries, &plan::DOCTRINE);
-    let kirov_unlocked = count_standing(LAB) > 0 && count_standing(RADAR) > 0 && !ty(AIRCRAFT).is_none();
+    let radar_n = count_standing(RADAR);
+    let eff_air = kd_eff_air(radar_n > 0);
+    let aa_goal = decision::aa_want(eff_air, 0);
+    let air_group = eff_air >= 4;
+    let kirov_unlocked = count_standing(LAB) > 0 && radar_n > 0 && !ty(AIRCRAFT).is_none();
     let zep_n = if kirov_unlocked { count_standing(AIRCRAFT) } else { 0 };
-    let cur_aa = count_standing(ANTI_AIR);
+    let cur_aa = if ty(ANTI_AIR).is_none() { 99 } else { count_standing(ANTI_AIR) };
     let main_t = count_standing(VEHICLE);
 
     let chosen = if plan::DOCTRINE.sov_train_order {
         if refineries > 0 && cur_harv < want_harv && cur_harv < harv_cap && !ty(HARVESTER).is_none() {
             HARVESTER
+        } else if air_group && cur_aa < aa_goal && !ty(ANTI_AIR).is_none() {
+            // Enemy air group: mobile AA outranks armor and Kirovs.
+            ANTI_AIR
         } else if main_t < 8 {
             // Keep the home armor core alive (it used to stop being replaced
             // the moment Kirovs unlocked, leaving the ground army at zero).
             VEHICLE
-        } else if cur_aa < 2 && !ty(ANTI_AIR).is_none() {
+        } else if cur_aa < aa_goal && !ty(ANTI_AIR).is_none() {
             // Mobile AA before Kirovs: the old order made this branch unreachable.
             ANTI_AIR
         } else if kirov_unlocked && zep_n < 24 {
@@ -656,11 +737,13 @@ pub(crate) fn kd_train(frame: i64) {
         }
     } else if refineries > 0 && cur_harv < want_harv && cur_harv < harv_cap && !ty(HARVESTER).is_none() {
         HARVESTER
+    } else if air_group && cur_aa < aa_goal && !ty(ANTI_AIR).is_none() {
+        ANTI_AIR
     } else if kirov_unlocked && zep_n < 24 {
         AIRCRAFT
     } else if main_t < 8 {
         VEHICLE
-    } else if cur_aa < 2 && !ty(ANTI_AIR).is_none() {
+    } else if cur_aa < aa_goal && !ty(ANTI_AIR).is_none() {
         ANTI_AIR
     } else if kirov_unlocked {
         AIRCRAFT

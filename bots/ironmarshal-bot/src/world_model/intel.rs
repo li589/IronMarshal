@@ -178,6 +178,7 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
     let mut air_peak_power = 0i64;
     let (mut power_far, mut air_power_far, mut air_far) = (0i64, 0i64, 0i64);
     let (mut peak_far_cell, mut peak_far_power) = (0i64, 0i64);
+    let (mut air_peak_far_cell, mut air_peak_far_power) = (0i64, 0i64);
     let (mut ground_peak_handle, mut ground_peak_power) = (0i64, 0i64);
     let mut threat = 0i64;
     let (mut min_dist, mut near_count) = (-1i64, 0i64);
@@ -342,6 +343,10 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
             if flying && yard_d2 <= 4900 {
                 air_power_far += power;
                 air_far += 1;
+                if power > air_peak_far_power {
+                    air_peak_far_power = power;
+                    air_peak_far_cell = cell_raw;
+                }
             }
             if yard_d2 <= 2025 {
                 power_far += power;
@@ -431,6 +436,9 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
     st(&ENEMY_POWER_FAR, power_far);
     st(&ENEMY_AIR_POWER_FAR, air_power_far);
     st(&ENEMY_AIR_FAR, air_far);
+    if air_peak_far_cell != 0 {
+        st(&ENEMY_AIR_PEAK_FAR_CELL, air_peak_far_cell);
+    }
     if peak_far_cell != 0 {
         st(&ENEMY_PEAK_FAR_CELL, peak_far_cell);
     }

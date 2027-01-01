@@ -1472,16 +1472,18 @@ impl IronMarshalConfig {
     }
 
     /// Canonical serialization: fixed field order, integer values,
-    /// `ironmarshal-sim-v3` version prefix (v2: convoy owner-order
+    /// `ironmarshal-sim-v4` version prefix (v2: convoy owner-order
     /// cancellation, 2026-12-26; v3: active human player's house
-    /// exempt from the interface batch hold, 2026-12-28).
+    /// exempt from the interface batch hold, 2026-12-28; v4: every
+    /// active house exempt from the interface batch hold and the
+    /// human player's house exempt from convoy yielding, 2027-01-01).
     /// A semantics change to any mechanism bumps the version, never reuses it.
     pub fn canonical(&self) -> String {
         fn opt<T: std::fmt::Display>(value: Option<T>) -> String {
             value.map_or_else(|| "-".to_owned(), |value| value.to_string())
         }
         format!(
-            "ironmarshal-sim-v3;alpha={};yield={};clear_beta={};period={};gate={};lane={};budget={};hold={};hold_trip={};hold_move_only={};hold_density={};offset={};pricing_faction={};pricing_adaptive={};t_max={};hold_fire={};setback={};clear={};meter={};disperse={};bridge_faction={};convoy={};priority={};bridge_adaptive={}",
+            "ironmarshal-sim-v4;alpha={};yield={};clear_beta={};period={};gate={};lane={};budget={};hold={};hold_trip={};hold_move_only={};hold_density={};offset={};pricing_faction={};pricing_adaptive={};t_max={};hold_fire={};setback={};clear={};meter={};disperse={};bridge_faction={};convoy={};priority={};bridge_adaptive={}",
             self.congestion_alpha_quarters,
             opt(self.yield_beta_quarters),
             opt(self.clear_beta_quarters),
@@ -2069,6 +2071,7 @@ impl BridgeLockState {
         tick: u64,
         units: &[((u16, u16), Option<(u16, u16)>, u64, u32, u8, bool)],
         allied: &dyn Fn(u32, u32) -> bool,
+        exempt: &dyn Fn(u32) -> bool,
     ) -> Vec<(u64, (u16, u16))> {
         if !self.convoy || !self.faction {
             return Vec::new();
@@ -2077,10 +2080,18 @@ impl BridgeLockState {
         // Restore or drop existing yields.
         let mut kept = Vec::new();
         for mut yielded in std::mem::take(&mut self.yielded) {
-            let Some(&(_, dest, _, _, _, _)) = units.iter().find(|u| u.2 == yielded.stable_id)
+            let Some(&(_, dest, _, house, _, _)) =
+                units.iter().find(|u| u.2 == yielded.stable_id)
             else {
                 continue; // Dead or gone: nothing to restore.
             };
+            // Player intent outranks convoy batching: an active human
+            // house's unit gets its own destination back instead of
+            // being parked laterally by the lock.
+            if exempt(house) {
+                moves.push((yielded.stable_id, yielded.original_dest));
+                continue;
+            }
             // No re-order detection here: destination
             // publishing is asynchronous through the path
             // batch, so the tick after yielding the unit still
@@ -2170,6 +2181,9 @@ impl BridgeLockState {
         let mut ordered: Vec<_> = units.iter().collect();
         ordered.sort_by_key(|unit| unit.2);
         for &&(cell, dest, id, house, priority, vehicle) in &ordered {
+            if exempt(house) {
+                continue;
+            }
             let Some(dest) = dest else { continue };
             // M4g unit-type grade: infantry share sub-cell
             // positions and shuffle through an exit face

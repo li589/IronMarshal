@@ -200,8 +200,7 @@ pub(crate) fn kd_scout_dogs(yard_cell: Cell, frame: i64) {
     let iq = get(house, Prop::Factory_Infantry_Queued).unwrap_or(0);
     let side = ld(&SIDE);
     let d = &plan::DOCTRINE;
-    let need_barracks = side == plan::SIDE_SOVIET
-        && dogs_n < d.scout_dogs
+    let need_barracks = dogs_n < d.scout_dogs
         && frame >= d.dog_from
         && frame <= d.dog_until;
     let view = plan::WorldView {
@@ -247,10 +246,18 @@ pub(crate) fn kd_scout_dogs(yard_cell: Cell, frame: i64) {
     let mut idx = ld(&KD_SCOUT_IDX);
     let dog = scout;
     let m = get(dog, Prop::Mission).unwrap_or(-1);
+    let moving = get(dog, Prop::Moving).unwrap_or(0) != 0;
     let near_home = get(dog, Prop::Cell)
         .map(Cell)
         .is_ok_and(|c| distance2(c, yard_cell) <= 225);
-    if (m == Mission::Guard as i64 || m == Mission::Stop as i64 || m == Mission::AreaGuard as i64 || near_home)
+    let idle = m == Mission::Guard as i64
+        || m == Mission::Stop as i64
+        || m == Mission::AreaGuard as i64;
+    let can_route = idle
+        || (m == Mission::Move as i64 && !moving)
+        || (near_home && !moving)
+        || m == Mission::AttackMove as i64;
+    if can_route
         && frame - ld(&KD_HOME_ORDER_AT) >= 0
         && lease_can_claim(dog, OrderOwner::Scout, frame)
     {
