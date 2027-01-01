@@ -879,47 +879,10 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64, proactive: bool) ->
     if ally_dest {
         st(&ALLY_RELOC, ld(&ALLY_RELOC) + 1);
     }
-    // Sell stop-loss: economy/production buildings around the doomed
-    // yard are sold for rebuild funds (and so their standing counts
-    // stop satisfying the build order at the new site); AA/defense
-    // structures stay to cover the MCV's exit. Then pack the yard.
-    // Ground crisis keeps its buildings: they absorb fire and keep
-    // producing while the MCV leaves (1v3 expert: selling everything
-    // removed the buffer and the house died 54 frames later). Only
-    // an air group makes the old site unsalvageable on a timer.
-    let mut sell_list = [Techno(NO_HANDLE); 24];
-    let mut sell_len = 0usize;
-    // Ground crisis keeps its buildings as the fire buffer
-    // (selling the economy shell ablated bot-hardening2: defeated
-    // 10825 vs 11882, MCV still never unlimboed).
-    for slot in if air_crisis {
-        [POWER, BARRACKS, REFINERY, WAR_FACTORY, RADAR, LAB, DEPOT].as_slice()
-    } else {
-        [].as_slice()
-    } {
-        let slot = *slot;
-        let mut found = [Techno(NO_HANDLE); 8];
-        let n = collect(slot, &mut found, 0);
-        for &building in &found[..n] {
-            if sell_len < sell_list.len()
-                && get(building, Prop::Cell)
-                    .map(Cell)
-                    .is_ok_and(|c| distance2(c, yard_cell) <= 900)
-            {
-                sell_list[sell_len] = building;
-                sell_len += 1;
-            }
-        }
-    }
-    if sell_len > 0 && send_order(me(), &Order::sell(&sell_list[..sell_len])).is_ok() {
-        st(&CRISIS_SOLD, ld(&CRISIS_SOLD) + sell_len as i64);
-        Line::new()
-            .text("ironmarshal: crisis stop-loss sold buildings ")
-            .num(sell_len as i64)
-            .text(" total ")
-            .num(ld(&CRISIS_SOLD))
-            .log();
-    }
+    // Keep the old base's buildings standing as a fire buffer and
+    // decoy while the packed MCV escapes: selling the economy shell
+    // ablated bot-hardening2 (defeated 10825 vs 11882) and left the
+    // MCV without cover.
     // Two-phase pack: scatter the escort off the yard footprint
     // first, undeploy the yard 450 frames later (tick). Packing
     // with units standing on the repack cell (yard +1,+1) can

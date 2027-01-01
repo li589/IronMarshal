@@ -265,7 +265,10 @@ pub(crate) fn kd_scout_dogs(yard_cell: Cell, frame: i64) {
             let n = (idx.rem_euclid(8)) as u32;
             idx += 1;
             if let Ok(wp) = get(Waypoint::number(n), Prop::Cell).map(Cell) {
-                if distance2(wp, yard_cell) > 400 {
+                // Opening scout stays near home (40 cells): reaching an
+                // enemy base early lures Kirov groups before AA stands.
+                let d2 = distance2(wp, yard_cell);
+                if d2 > 400 && d2 <= 1600 {
                     if send_order(house, &Order::move_to(&[dog], wp)).is_ok() {
                         lease_claim(&[dog], OrderOwner::Scout, frame, 300);
                     }

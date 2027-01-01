@@ -87,7 +87,6 @@ pub(crate) fn tick() {
     // Preserve the established sequence: logistics, factory queues, then forces.
     // Every side runs one opening scout (Soviet/Allied dog, Yuri Brute).
     if ld(&SIDE) != 0 {
-        kd_take_infantry();
         expedition::kd_scout_dogs(yard_cell, now);
         kd_aa_infantry(now);
         kd_barracks_other(now);
@@ -115,6 +114,7 @@ pub(crate) fn tick() {
     kd_train(now);
     kd_build(yard_cell, now);
     defense::kd_home_defense(yard_cell, now);
+    defense::kd_deploy_ggi(yard_cell, now);
     squad::kd_ore_escort(yard_cell, now);
     if KD_IDLE_ON && now > 6000 && now % 450 == 15 && now % 45 != 0 && budget_left() > 400_000 {
         idle_regroup(yard_cell, now);

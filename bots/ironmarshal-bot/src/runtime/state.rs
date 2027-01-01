@@ -519,7 +519,6 @@ pub(crate) static ENEMY_AIR_FAR: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ENEMY_AIR_PEAK_FAR_CELL: AtomicI64 = AtomicI64::new(0);
 pub(crate) static ENEMY_PEAK_FAR_CELL: AtomicI64 = AtomicI64::new(0);
 pub(crate) static RELOCATE_ARRIVED_FRAME: AtomicI64 = AtomicI64::new(-100000);
-pub(crate) static CRISIS_SOLD: AtomicI64 = AtomicI64::new(0);
 /// Distinct enemy houses with combat units within 45 cells
 /// (bot-hardening2: multi-house convergence is the 1v3 signature
 /// that separates a doomed yard from one staging army).

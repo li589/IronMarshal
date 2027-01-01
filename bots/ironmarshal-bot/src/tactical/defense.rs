@@ -107,6 +107,40 @@ pub(crate) fn kd_home_defense(yard_cell: Cell, frame: i64) {
     }
 }
 
+/// Deploy Allied Guardian GIs near the yard when enemy aircraft are seen:
+/// their missile launcher is the deployed weapon and answers Kirov groups.
+pub(crate) fn kd_deploy_ggi(yard_cell: Cell, frame: i64) {
+    if ld(&SIDE) != 1 || frame % 300 >= 45 {
+        return;
+    }
+    let air = ld(&ENEMY_AIR_NEAR);
+    if air < 2 {
+        return;
+    }
+    let mut inf = [Techno(NO_HANDLE); 64];
+    let len = collect(INFANTRY2, &mut inf, 0).min(64);
+    if len == 0 {
+        return;
+    }
+    let mut toggle = [Techno(NO_HANDLE); 64];
+    let mut tlen = 0usize;
+    for &unit in &inf[..len] {
+        if get(unit, Prop::Deployed).unwrap_or(0) != 0 {
+            continue;
+        }
+        if get(unit, Prop::Cell)
+            .map(Cell)
+            .is_ok_and(|c| distance2(c, yard_cell) <= 400)
+        {
+            toggle[tlen] = unit;
+            tlen += 1;
+        }
+    }
+    if tlen > 0 {
+        let _ = send_order(me(), &Order::toggle_infantry_deploy(&toggle[..tlen]));
+    }
+}
+
 /// Meeting point for the home guard: the strongest visible enemy inside the
 /// 30-cell peak cell itself, so the attack-move walks onto the attacker and
 /// engages (a point short of it parked the army out of weapon range). Without

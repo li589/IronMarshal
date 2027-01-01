@@ -51,10 +51,10 @@ pub(crate) fn kd_aa_infantry(frame: i64) {
         return;
     }
     let eff_air = kd_eff_air(count_standing(RADAR) > 0);
-    if eff_air < 2 {
+    if eff_air < 3 {
         return;
     }
-    let want = decision::aa_want(eff_air, side).min(8);
+    let want = decision::aa_want(eff_air, side).min(4);
     if count_standing(INFANTRY2) >= want {
         return;
     }
@@ -246,7 +246,7 @@ fn kd_train_other(frame: i64) {
     let radar_n = count_standing(RADAR);
     let eff_air = kd_eff_air(radar_n > 0);
     let aa_goal = decision::aa_want(eff_air, side);
-    let air_group = eff_air >= 4;
+    let air_group = eff_air >= 3;
     let air_cat = if ty(AIRCRAFT).is_none() {
         2
     } else {
@@ -293,15 +293,15 @@ fn kd_train_other(frame: i64) {
     let zep_n = if air_cat == 1 && !ty(AIRCRAFT).is_none() { count_standing(AIRCRAFT) } else { 0 };
     let v2_n = if ty(VEHICLE2).is_none() { 99 } else { count_standing(VEHICLE2) };
 
-    let chosen = if harv_need {
+    let air_urgent = ld(&ENEMY_AIR_NEAR) >= 2 || ld(&ENEMY_AIR_POWER_NEAR) >= 30;
+    let chosen = if side != 2 && air_urgent && cur_aa < aa_goal && !ty(ANTI_AIR).is_none() {
+        ANTI_AIR
+    } else if harv_need {
         HARVESTER
     } else if side != 2 && air_group && cur_aa < aa_goal && !ty(ANTI_AIR).is_none() {
-        // A real Kirov/air group outranks armor and air: AA first.
         ANTI_AIR
     } else if main_t < target_tanks {
         VEHICLE
-    } else if side != 2 && cur_aa < aa_goal && !ty(ANTI_AIR).is_none() {
-        ANTI_AIR
     } else if air_cat == 1 && zep_n < 22 && (side == 1 || lab_on) {
         // Yuri DISK requires YAWEAP + YATECH (lab), not radar.
         AIRCRAFT
@@ -428,11 +428,17 @@ pub(crate) fn kd_build(yard_cell: Cell, frame: i64) {
         }
     }
 
+    let aa_air = kd_eff_air(count_standing(RADAR) > 0);
     if get(house, Prop::Factory_Defense_Ready).unwrap_or(0) != 0 {
         if ld(&KD_DREADY_SINCE) < 0 {
             st(&KD_DREADY_SINCE, frame);
         }
         let product = TypeRef(get(house, Prop::Factory_Defense_Type).unwrap_or(0));
+        if ld(&ENEMY_AIR_NEAR) >= 3 && product.0 != 0 && product.0 != ty(AA_DEFENSE).0 {
+            let _ = send_order(house, &Order::cancel_production(product));
+            st(&KD_DREADY_SINCE, -1);
+            return;
+        }
         if frame - ld(&KD_DREADY_SINCE) > 1500 {
             let _ = send_order(house, &Order::cancel_production(product));
             st(&KD_DREADY_SINCE, -1);
@@ -472,6 +478,7 @@ pub(crate) fn kd_build(yard_cell: Cell, frame: i64) {
 
     let bq = get(house, Prop::Factory_Building_Queued).unwrap_or(0);
     let dq = get(house, Prop::Factory_Defense_Queued).unwrap_or(0);
+    let dt = get(house, Prop::Factory_Defense_Type).unwrap_or(0);
     let bt = get(house, Prop::Factory_Building_Type).unwrap_or(0);
     let po = get(house, Prop::PowerOutput).unwrap_or(0);
     let pd = get(house, Prop::PowerDrain).unwrap_or(0);
@@ -499,7 +506,16 @@ pub(crate) fn kd_build(yard_cell: Cell, frame: i64) {
 
     // Static AA (Patriot / Flak Cannon / Gatling Cannon) uses its own defense
     // queue and only needs a barracks, not radar. Scale with remembered air.
-    let aa_air = kd_eff_air(count_standing(RADAR) > 0);
+    if ld(&ENEMY_AIR_NEAR) >= 3
+        && dq != 0
+        && dt != 0
+        && dt != ty(AA_DEFENSE).0
+        && frame - ld(&KD_AA_DEF_AT) >= 240
+    {
+        let _ = send_order(house, &Order::cancel_production(TypeRef(dt)));
+        st(&KD_AA_DEF_AT, frame);
+        return;
+    }
     if aa_air >= 4
         && !ty(AA_DEFENSE).is_none()
         && count_standing(BARRACKS) > 0
