@@ -721,28 +721,12 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64, proactive: bool) ->
         && enemy_dist <= 25
         && enemy_power >= 24
         && enemy_power > defense_power * 2;
-    let relocate = air_crisis
-        || damage_crisis
-        || forced_pack
-        || overwhelmed_home
-        || if proactive {
-            doomed
-                || decision::crisis_relocate(
-                    enemy_power,
-                    defense_power,
-                    enemy_eta,
-                    reserve_eta,
-                    expected_loss,
-                    30,
-                    true,
-                    frame,
-                    reloc_gate,
-                    overwhelmed_home,
-                    ld(&ENEMY_HOUSES_NEAR) >= 3 && enemy_dist <= 25,
-                )
-        } else {
-            yard_under_fire
-        };
+    // Playtest: keep crisis relocation for a real air group only.
+    // Ground/damage packing ablated harmful in 1v1 and 4v4 (amazon
+    // all-brutal and Death1 seats packed healthy yards, lost the MCV
+    // in transit, and collapsed); a large Kirov group still escapes
+    // when local AA is overmatched.
+    let relocate = air_crisis;
     if frame % 3000 < 45 {
         Line::new()
             .text("ironmarshal: crisis eval enemy_power ")
