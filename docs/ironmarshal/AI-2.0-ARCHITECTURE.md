@@ -1,6 +1,6 @@
 # IronMarshal AI 2.x — 运行时架构与迁移计划
 
-状态：第十一阶段（2027-01-02，`feature/ai2x-econ`）修复尤里矿场计数（总矿场含展开 YAREFN、移动 SMIN 上限 3，目标 20，停止无限补 SMIN 占满战车工厂）并加入空闲矿车/移动 SMIN 恢复（`economy/harvest.rs`，900 帧≈60 秒同格空闲后按开局矿格缓存重新采集或返回矿场，状态与 legacy 桥面恢复分离）。标准矩阵 11 格与 flat120 结果逐项复现第十阶段（1v1 胜局/平局、Death1 4/4、Death7 3/4、PowDrKeg LOSS 41,495、Roulette 4/4 对 1/4 均保持），ops 峰值 413,649（PowDrKeg，仍超 400,000 目标 13,649）；矿量门控与扩展基地代码保留但默认关闭（`ECO_ORE_GATE_ON=false`、`ECO_EXPANSION_ON=false`）。此前第一至第十阶段迁移记录见 [AI 2.x 验收记录](AI-2.0-VALIDATION.md)。不重写制胜策略，不改 SDK 版本或零售数据。
+状态：第十二阶段（2027-01-02，`feature/ai2x-kirov`）实现基洛夫二维编队与沿途轰炸：翼规模 ≥4 时把整翼按 2D 槽位分配到可见敌建筑（每建筑 1 格偏移，保持 Kirov 1.5 格轰炸射程）并逐机 `attack_move`，沿途自动轰炸、到达后按剩余建筑持续重分配；翼 <4 保留原直攻集火。标准矩阵 1v1 全部加快（sov 36,533→35,007、amz1 26,675→25,624、amz7 31,733→25,905、amz13 33,836→32,023、cut65 32,069→31,474），**Roulette 由 DRAW 60,000（4/4 对 1/4）变为 WIN 51,985（4/4 对 0/4）**；all/yuri、Death1 4/4、Death7 3/4、PowDrKeg LOSS 41,495 保持不变；ops 峰值 412,479（PowDrKeg，仍超 400,000 目标 12,479，Roulette 降至 372,496）。此前第一至第十一阶段迁移记录见 [AI 2.x 验收记录](AI-2.0-VALIDATION.md)。不重写制胜策略，不改 SDK 版本或零售数据。
 
 ## 设计选择
 
@@ -96,6 +96,7 @@ WorldView（每 visit 只读快照）
 | 矿田精炼厂上限 | `ref_cap_for_cells(cells, d)` | 每 25 个可见矿格 1 座，向上取整，1–5 |
 | 尤里矿场总数 | `yuri_mine_target(yuri_harv, refs)` | 尤里启用 `yuri_cap` 时总矿场（展开 YAREFN + 移动 SMIN + 在建）目标 20；移动 SMIN 上限 3 |
 | 矿量感知矿车/精炼厂上限（默认关闭） | `eco_harvester_target(_from)` / `eco_ref_cap_now` | 每 2 个可见矿格 1 辆矿车，不低于精炼厂数；由 `ECO_ORE_GATE_ON=false` 门控 |
+| 基洛夫编队槽位 | `kirov_formation_offsets(n, spacing, dx, dy)` | 2D cols×rows 网格偏移，整数确定性；可见敌建筑按翼索引轮转分配，1 格偏移保持轰炸射程；探雾用探测点网格 spacing 1–3 |
 | 矿田测量时机 | `ore_scan_due(frame, last)` / `ore_cells_for_max_cap(d)` | 2,400–15,000 帧，每 3,000 帧一次；每次访问推进一页（32 个矿格），达到上限所需矿格数（默认 101）即停 |
 | 矿车不足建卖兜底 | `resell_eligible(view, d)` | 非尤里、精炼厂达上限、有效矿车 < 战争工厂目标、矿车 < 硬上限、资金 ≥2,000、建造队列空闲 ≥240 帧、无在建/在卖临时厂 |
 | 守家召回半径 | `defend_recall_radius2(threat, near_units)` | 常规 30 格；威胁 ≥4 或（威胁 ≥2 且家边无防守单位）时全图召回 |
@@ -130,13 +131,14 @@ WorldView（每 visit 只读快照）
 6. 开局默认：苏军与尤里电厂 → 兵营 → 精炼厂 → 战争工厂（苏军并出单只侦察狗探雾）；盟军保持精炼厂优先；精炼厂数量受基地 28 格内可见矿格上限约束；每精炼厂最多 4 辆矿车，矿车不足且条件满足时用建卖精炼厂兜底；尤里矿场总数目标 20（展开 YAREFN 与移动 SMIN 统一计数），移动 SMIN 上限 3。
 7. 守家与波次：基地受威胁时守家按 `defend_recall_radius2` 决定 30 格或全图召回，地面波次按 `wave_send_count` 决定保留比例；单位命令通过 `orders.rs` 租约表记录 owner 与到期帧。
 8. 矿车后勤：`kd_harvester_logistics` 每 600 帧在 tick 末尾运行（`budget_left() > 250_000`），标准矿车与移动 SMIN 同格空闲 900 帧后使用开局调查缓存的矿格（最多 16 格）重新下达采集或返回最近矿场/基地；legacy `kd_harvester_bridge` 仍在原 150 帧相位独立处理桥面卡住，使用分离的 `HARV_IDLE_*` 状态。
+9. 基洛夫编队：`kd_soviet_air` 在翼规模 ≥4 时按可见敌建筑分配 2D 槽位并逐机 `attack_move`（沿途轰炸），首次编队强制整翼，之后只派未在 `Mission::Attack` 且无在途任务/已到达/超时的 Kirov；64 槽分配表记录句柄、目标与帧，建筑减少时自动重分配到剩余建筑；探雾时使用 `push_cell` 2D 网格；翼 <4 保留原直攻集火。
 
 ## 下一轮改什么
 
 | 顺序 | 新能力 | 推进条件 |
 |---|---|---|
 | 1 | 继续修 PowDrKeg（当前 LOSS 41,495）与 Death7 3/4 退步、Roulette 无基地恢复死循环：波次承诺/集火、早期防御取舍、备用 MCV/提前搬家；扩展基地（`ECO_EXPANSION_ON=false`，先解决 MCV 停在工厂 0,0/部署失败与收益验证） | 每项单独消融，标准矩阵不劣于当前基线（1v1 胜局、all/yuri 平局、Death1 4/4、Death7 至少 3/4、Roulette 4/4 对 ≤1/4） |
-| 2 | 基洛夫二维编队与沿途轰炸、进攻目标重评与持续攻击（当前波次只做一次目标选择/发送） | 先做可关闭开关与独立消融，标准矩阵不劣于当前基线；试玩可验证编队间距、路径轰炸与目标切换 |
+| 2 | 进攻目标重评与持续攻击（地面波次当前只做一次目标选择/发送；基洛夫已具备到达后按剩余建筑重分配） | 先做可关闭开关与独立消融，标准矩阵不劣于当前基线；试玩可验证目标切换与持续压制 |
 | 3 | 炸桥修桥（legacy `bridge_doctrine` 未接现役）、海军/飞碟/兵种战术与战术测试场景工具 | 复用现有租约/波次通道与 `sim-bench` 场景；每类战术单独开关与消融，保留试玩测试脚本 |
 | 4 | 寻路闪烁修复与按地图 profile（基地附近矿格、出生点距离、玩家数）选择开局/经济 Plan 变体 | 先定位闪烁根因并复现，用 `WorldView` 的 `ore_cells`/出生点等已有信息参数化；不读隐藏信息 |
 | 5 | 在已有可见情报上输出带年龄、样本数和可信度的兵力/经济估计；触发器增加冷却与超时字段；离线优化首批整数参数 | 先只读诊断，不重复扫敌，不拿记忆伪装成实时事实；复用 `sim-bench` 批量对比与 `--ai-report-dir` |
@@ -145,7 +147,7 @@ WorldView（每 visit 只读快照）
 ## 验收与兼容约定
 
 - 重构不追求不同 Wasm 的 `final_hash` 相同：引擎将模块身份与状态纳入哈希。比较结束帧、胜负、各席建筑/单位损失和开支；同一份 Wasm 重复运行或换线程时才要求哈希相同。
-- `bot_audit` 每席全零、`stopped=no`、`domains=0xf`；500,000 ops 是引擎硬上限，本分支沿用低于 400,000 的较严验证目标，不放宽到旧方案的 450,000。第十一阶段标准矩阵 ops 最高 413,649（PowDrKeg，仍超目标 13,649；Roulette 390,544、Death1 365,849、Death7 335,165）；无 Bot 的 `flat120` 仍要求 `ironmarshal_sim=0`、`final_hash=d1d94e344859438c`（合并上游 `3400e9e562` 后的引擎基线）。
-- 纯逻辑单测：`strategic/plan.rs` 10 项、`policy.rs` 3 项通过；构建 `cargo build --locked --release` 通过。
+- `bot_audit` 每席全零、`stopped=no`、`domains=0xf`；500,000 ops 是引擎硬上限，本分支沿用低于 400,000 的较严验证目标，不放宽到旧方案的 450,000。第十二阶段标准矩阵 ops 最高 412,479（PowDrKeg，仍超目标 12,479；Roulette 372,496、Death1 365,849、Death7 335,113）；无 Bot 的 `flat120` 仍要求 `ironmarshal_sim=0`、`final_hash=d1d94e344859438c`（合并上游 `3400e9e562` 后的引擎基线）。
+- 纯逻辑单测：`strategic/plan.rs` 11 项、`policy.rs` 3 项通过；构建 `cargo build --locked --release` 通过。
 - Bot 保存区布局由 Wasm 决定，不拿新 Wasm 替换运行中的旧 Wasm；多人参与者应使用同一份二进制。新旧 Wasm 不是可直接互换的存档状态格式。
 - 当前验收用例和结果见 [AI 2.x 验收记录](AI-2.0-VALIDATION.md)，旧设计、实验和规则表不再当作活动规范，归入 [Achieve](Achieve/)。

@@ -677,6 +677,62 @@ pub(crate) fn wave_send_count(ready: i64, threat_near: i64) -> i64 {
     (ready - keep).max(1)
 }
 
+/// Maximum Kirov slots in one 2D formation grid.
+pub(crate) const KIROV_FORMATION_MAX: usize = 64;
+
+fn isqrt_floor(v: i64) -> i64 {
+    if v <= 0 {
+        return 0;
+    }
+    let mut r = 0i64;
+    while (r + 1) * (r + 1) <= v {
+        r += 1;
+    }
+    r
+}
+
+fn round_div2(v: i64) -> i64 {
+    if v >= 0 { (v + 1) / 2 } else { -((-v + 1) / 2) }
+}
+
+/// 2D Kirov formation offsets (cells from the goal cell): a cols x rows grid
+/// centered on the goal, lateral axis perpendicular to the approach direction
+/// `(dx, dy)` and depth along it. Deterministic integer math; the caller
+/// maps offsets to map cells and validates bounds.
+pub(crate) fn kirov_formation_offsets(
+    n: usize,
+    spacing: i64,
+    dx: i64,
+    dy: i64,
+) -> (usize, usize, [(i64, i64); KIROV_FORMATION_MAX]) {
+    let n = n.min(KIROV_FORMATION_MAX);
+    let mut out = [(0i64, 0i64); KIROV_FORMATION_MAX];
+    if n == 0 {
+        return (0, 0, out);
+    }
+    let mut cols = 1usize;
+    while cols * cols < n {
+        cols += 1;
+    }
+    let rows = (n + cols - 1) / cols;
+    let (dx, dy) = if dx == 0 && dy == 0 { (1, 0) } else { (dx, dy) };
+    let len = isqrt_floor(dx * dx + dy * dy).max(1);
+    let fx = dx * 1024 / len;
+    let fy = dy * 1024 / len;
+    let lx = -fy;
+    let ly = fx;
+    for (i, slot) in out[..n].iter_mut().enumerate() {
+        let col = (i % cols) as i64;
+        let row = (i / cols) as i64;
+        let lat2 = 2 * col - (cols as i64 - 1);
+        let dep2 = 2 * row - (rows as i64 - 1);
+        let lat = round_div2(lat2 * spacing);
+        let dep = round_div2(dep2 * spacing);
+        *slot = ((lx * lat + fx * dep) / 1024, (ly * lat + fy * dep) / 1024);
+    }
+    (cols, rows, out)
+}
+
 /// Build-channel request resolved by the arbiter: power closed loop first,
 /// then the next build-order plan step, then the build-sell economy rule.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -896,4 +952,32 @@ mod tests {
         assert_eq!(choose_build(false, -1, true), BuildIntent::Resell);
         assert_eq!(choose_build(false, -1, false), BuildIntent::Idle);
     }
+    #[test]
+    fn kirov_formation_offsets_are_2d_and_oriented() {
+        let (cols, rows, o) = kirov_formation_offsets(8, 3, 100, 0);
+        assert_eq!((cols, rows), (3, 3));
+        assert_eq!(o[0], (-3, -3));
+        let mut unique = [(0i64, 0i64); 8];
+        unique.copy_from_slice(&o[..8]);
+        unique.sort();
+        for i in 1..8 {
+            assert_ne!(unique[i], unique[i - 1]);
+        }
+        let xs: Vec<i64> = o[..8].iter().map(|p| p.0).collect();
+        let ys: Vec<i64> = o[..8].iter().map(|p| p.1).collect();
+        assert!(xs.iter().any(|&v| v < 0) && xs.iter().any(|&v| v > 0));
+        assert!(ys.iter().any(|&v| v < 0) && ys.iter().any(|&v| v > 0));
+        let (_, _, rot) = kirov_formation_offsets(8, 3, 0, 100);
+        assert_eq!(rot[0], (3, -3));
+        let (_, _, diag) = kirov_formation_offsets(8, 3, 100, 100);
+        let mut d = [(0i64, 0i64); 8];
+        d.copy_from_slice(&diag[..8]);
+        d.sort();
+        for i in 1..8 {
+            assert_ne!(d[i], d[i - 1]);
+        }
+        assert_eq!(kirov_formation_offsets(1, 3, 10, 0).2[0], (0, 0));
+        assert_eq!(kirov_formation_offsets(0, 3, 10, 0).0, 0);
+    }
+
 }

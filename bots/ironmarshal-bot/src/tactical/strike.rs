@@ -268,7 +268,84 @@ pub(crate) fn kd_air_strikes(yard_cell: Cell, frame: i64) {
     kd_ground_wave(yard_cell, frame, 0);
 }
 
-/// Soviet Kirov strike wing: visible building attack, else explore probe.
+/// Kirov formation switch: spread the wing across visible enemy buildings in
+/// a 2D slot grid (or a 2D probe grid in fog) and send attack-moves so they
+/// bomb targets along the route instead of stacking on one building.
+const KD_KIROV_FORMATION_ON: bool = true;
+/// Small wings keep the direct focus attack; formation path bombing starts
+/// once the wing is large enough to clear defenses on the way in.
+const KD_KIROV_FORMATION_MIN: usize = 4;
+
+fn kirov_formation_cell(target: Cell, ox: i64, oy: i64) -> Cell {
+    let x = i64::from(target.x()) + ox;
+    let y = i64::from(target.y()) + oy;
+    if !(0..=u16::MAX as i64).contains(&x) || !(0..=u16::MAX as i64).contains(&y) {
+        return target;
+    }
+    let cell = Cell::at(x as u16, y as u16);
+    if cell.land_type().is_ok() { cell } else { target }
+}
+
+/// Probe/fallback grid spacing: wider when several structures are visible,
+/// one-cell spacing for a lone target so the wing stays in bomb range.
+fn kirov_formation_spacing() -> i64 {
+    let n = ld(&ENEMY_BLD_N).clamp(0, crate::world_model::targets::BUILDING_SLOTS as i64);
+    if n >= 4 { 3 } else if n >= 2 { 2 } else { 1 }
+}
+
+fn kirov_assign_find(unit: Techno) -> Option<usize> {
+    let mut empty = None;
+    for i in 0..KD_KIROV_ASSIGN_HANDLE.len() {
+        if ld(&KD_KIROV_ASSIGN_HANDLE[i]) == unit.0 {
+            return Some(i);
+        }
+        if ld(&KD_KIROV_ASSIGN_HANDLE[i]) == 0 && empty.is_none() {
+            empty = Some(i);
+        }
+    }
+    empty
+}
+
+fn kirov_assign_set(unit: Techno, dest: Cell, frame: i64) {
+    if let Some(i) = kirov_assign_find(unit) {
+        st(&KD_KIROV_ASSIGN_HANDLE[i], unit.0);
+        st(&KD_KIROV_ASSIGN_DEST[i], dest.0);
+        st(&KD_KIROV_ASSIGN_AT[i], frame);
+    }
+}
+
+fn kirov_assigned(unit: Techno) -> (Cell, i64) {
+    for i in 0..KD_KIROV_ASSIGN_HANDLE.len() {
+        if ld(&KD_KIROV_ASSIGN_HANDLE[i]) == unit.0 {
+            return (Cell(ld(&KD_KIROV_ASSIGN_DEST[i])), ld(&KD_KIROV_ASSIGN_AT[i]));
+        }
+    }
+    (Cell(0), 0)
+}
+
+fn kirov_available(unit: Techno, cell: Cell, frame: i64) -> bool {
+    let m = get(unit, Prop::Mission).unwrap_or(-1);
+    if m == Mission::Attack as i64 {
+        return false;
+    }
+    if m == Mission::Move as i64 || m == Mission::AttackMove as i64 {
+        let (dest, at) = kirov_assigned(unit);
+        if dest.0 == 0 {
+            return true;
+        }
+        if distance2(cell, dest) <= 4 {
+            return true;
+        }
+        if frame - at >= 9000 {
+            return true;
+        }
+        return false;
+    }
+    true
+}
+
+/// Soviet Kirov strike wing: 2D formation path bombing on the active path;
+/// the old single-target attack is kept behind the switch for ablation.
 fn kd_soviet_air(yard_cell: Cell, frame: i64) {
     if ty(AIRCRAFT).is_none() {
         return;
@@ -278,7 +355,7 @@ fn kd_soviet_air(yard_cell: Cell, frame: i64) {
     if zn == 0 {
         return;
     }
-    // Centroid of Kirovs for distance scoring.
+    // Centroid of Kirovs for distance scoring and formation orientation.
     let (mut cx, mut cy, mut cn) = (0i64, 0i64, 0i64);
     for &z in &zeps[..zn] {
         if let Ok(c) = get(z, Prop::Cell).map(Cell) {
@@ -292,8 +369,96 @@ fn kd_soviet_air(yard_cell: Cell, frame: i64) {
     } else {
         yard_cell
     };
+    let target = kd_pick_enemy_building(front);
+    if KD_KIROV_FORMATION_ON {
+        if zn >= KD_KIROV_FORMATION_MIN {
+            if let Some((_, tcell)) = target {
+                remember_enemy_building(tcell, frame);
+            }
+            let mut bld_cells = [Cell::at(0, 0); crate::world_model::targets::BUILDING_SLOTS];
+            let mut bld_n = 0usize;
+            let slot_n = ld(&ENEMY_BLD_N).clamp(0, crate::world_model::targets::BUILDING_SLOTS as i64) as usize;
+            for i in 0..slot_n {
+                let h = ld(&ENEMY_BLD_SLOTS[i * 3]);
+                let c = Cell(ld(&ENEMY_BLD_SLOTS[i * 3 + 1]));
+                if h != 0
+                    && c.0 != 0
+                    && get(Techno(h), on_map()).unwrap_or(0) != 0
+                    && bld_n < bld_cells.len()
+                {
+                    bld_cells[bld_n] = c;
+                    bld_n += 1;
+                }
+            }
+            let (probe_goal, probe) = if bld_n == 0 {
+                let go_cell = push_cell(yard_cell, frame, &zeps[..zn]);
+                if go_cell.0 == yard_cell.0 {
+                    return;
+                }
+                (go_cell, 1i64)
+            } else {
+                (bld_cells[0], 0i64)
+            };
+            let force = ld(&KD_KIROV_SENT_N) < KD_KIROV_FORMATION_MIN as i64;
+            let dx = i64::from(probe_goal.x()) - i64::from(front.x());
+            let dy = i64::from(probe_goal.y()) - i64::from(front.y());
+            let probe_spacing = kirov_formation_spacing();
+            let (_, _, probe_offsets) = plan::kirov_formation_offsets(zn, probe_spacing, dx, dy);
+            let mut sent = 0i64;
+            for i in 0..zn {
+                let unit = zeps[i];
+                let Ok(cell) = get(unit, Prop::Cell).map(Cell) else {
+                    continue;
+                };
+                if !force && !kirov_available(unit, cell, frame) {
+                    continue;
+                }
+                let dest = if bld_n > 0 {
+                    let b = i % bld_n;
+                    let g = i / bld_n;
+                    let gc = (zn - 1 - b) / bld_n + 1;
+                    let (_, _, offs) = plan::kirov_formation_offsets(gc, 1, 1, 0);
+                    let (ox, oy) = offs[g.min(gc - 1)];
+                    kirov_formation_cell(bld_cells[b], ox, oy)
+                } else {
+                    let (ox, oy) = probe_offsets[i];
+                    kirov_formation_cell(probe_goal, ox, oy)
+                };
+                if send_order(me(), &Order::attack_move(&[unit], dest)).is_ok() {
+                    kirov_assign_set(unit, dest, frame);
+                    sent += 1;
+                }
+            }
+            if force || sent > 0 {
+                st(&KD_KIROV_SENT_N, zn as i64);
+            }
+            if sent > 0 {
+                st(&KD_RAIDS, ld(&KD_RAIDS) + 1);
+                st(&KD_KIROV_FORMATIONS, ld(&KD_KIROV_FORMATIONS) + 1);
+                st(&KD_KIROV_ORDERS, ld(&KD_KIROV_ORDERS) + sent);
+                Line::new()
+                    .text("ironmarshal: kirov formation n ")
+                    .num(sent)
+                    .text(" wing ")
+                    .num(zn as i64)
+                    .text(" bld ")
+                    .num(bld_n as i64)
+                    .text(" goal ")
+                    .num(i64::from(probe_goal.x()))
+                    .text(",")
+                    .num(i64::from(probe_goal.y()))
+                    .text(" probe ")
+                    .num(probe)
+                    .text(" force ")
+                    .num(if force { 1 } else { 0 })
+                    .log();
+            }
+            return;
+        }
+        st(&KD_KIROV_SENT_N, 0);
+    }
 
-    if let Some((target_b, tcell)) = kd_pick_enemy_building(front) {
+    if let Some((target_b, tcell)) = target {
         remember_enemy_building(tcell, frame);
         // Only command Kirovs that are not already attacking, so in-flight
         // bombing runs never get their orders interrupted.

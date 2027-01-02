@@ -428,3 +428,46 @@
 - 1v1 与 4v4 结果与第十阶段完全一致，无胜负退步。
 - replay/部署：部署 Bot Wasm 已更新为 `c85515f9…`（`target/playtest/Bots/IronMarshal.wasm`，75,326 字节），引擎 `target/playtest/vera20k.exe` 未变（sha256 `a2eff88f…`，166,830,592 字节）；新回放 `target/playtest/replays/replay_all_brutal_v5.vrep`（sha256 `e346b97e889306349ec105fbad7f441d5f5d486f7d0d688052fab9aa1b63cd11`，3,607,597 字节，40,000 tick、40,000 个 hash 校验通过，final_state_hash `17535331470507611422` / `f35a0310f655951e`）已用部署后的 `vera20k.exe --replay-verify` 复核通过（exit 0）。旧第十阶段 Bot Wasm（`6ae760a1…`）与旧回放（`a51bb529…`）已归档到 `target/ai2x-lab/legacy/`（`IronMarshal_6ae760a1.wasm`、`replay_all_brutal_v5_stage10.vrep`）。
 
+## 第十二阶段验收（2027-01-02 基洛夫二维编队与沿途轰炸）
+
+**结论：** 为苏军基洛夫翼加入二维编队与沿途轰炸：翼规模 ≥4 时把整翼按 2D 槽位分配到可见敌建筑（每建筑最多 4 机、1 格偏移，全部落在 Kirov 1.5 格轰炸射程内），逐机 `attack_move` 沿途自动轰炸并在建筑减少后持续重分配到剩余建筑；翼 <4 保留原直攻集火。标准矩阵 1v1 全部加快（sov 36,533→35,007、amz1 26,675→25,624、amz7 31,733→25,905、amz13 33,836→32,023、cut65 32,069→31,474），**Roulette 由 DRAW 60,000（4/4 对 1/4）变为 WIN 51,985（4/4 对 0/4）**；all/yuri、Death1 4/4、Death7 3/4、PowDrKeg LOSS 41,495 保持不变；ops 峰值 412,479（PowDrKeg，仍超 400,000 目标 12,479，Roulette 由 390,544 降到 372,496）。
+
+- 代码：`feature/ai2x-kirov`（基于 `origin/main` `cd8053cd91`），仅改 Bot：`strategic/plan.rs`（`KIROV_FORMATION_MAX`、`kirov_formation_offsets` 纯几何函数与单测）、`runtime/doctrine_state.rs`（`KD_KIROV_FORMATIONS/ORDERS/SENT_N` 与 64 槽 `KD_KIROV_ASSIGN_*`）、`tactical/strike.rs`（`kd_soviet_air` 编队/沿途轰炸/到达重分配与日志）。引擎未改（仍为 canonical `ironmarshal-sim-v5`），不改 SDK 版本或零售数据。
+- Bot 构建：`cd bots/ironmarshal-bot && cargo build --locked --release` 通过；最终 Wasm sha256 `892e00145d55d8f097a52a6ae351d4280ad9dda0ce92cc8036ee65a254b53577`（77,841 字节）。纯逻辑单测：`rustc --edition=2024 --test bots/ironmarshal-bot/src/strategic/plan.rs` 11 项通过；`policy.rs` 3 项通过。
+- 标准矩阵日志：`target/ai2x-lab/stage12_final/`（零售数据 `WESTWOOD/RA2YR`，11 格 + flat120；与上一阶段相同的 1v1/4v4 参数）。
+
+| 验收项 | 第十一阶段基线 `stage11_final5` → 本阶段 `stage12_final` |
+|---|---|
+| sov-brutal | WIN 36,533 → **WIN 35,007**（-1,526 帧；编队日志 18 条） |
+| all-brutal | DRAW 40,000 → DRAW 40,000（盟军无基洛夫编队） |
+| yuri-brutal | DRAW 40,000 → DRAW 40,000（尤里无基洛夫编队） |
+| amz1 / amz7 / amz13 | WIN 26,675 / 31,733 / 33,836 → **WIN 25,624 / 25,905 / 32,023**（-1,051 / -5,828 / -1,813 帧；编队日志 10 / 22 / 24 条） |
+| cut65 | WIN 32,069 → **WIN 31,474**（-595 帧；编队日志 18 条） |
+| death1 (4v4) | DRAW 60,000 (4/4 对 4/4) → DRAW 60,000 (4/4 对 4/4)，逐项相同（无 ≥4 基洛夫翼） |
+| death7 (4v4) | DRAW 60,000 (3/4 对 4/4) → DRAW 60,000 (3/4 对 4/4)，逐项相同 |
+| powdrkeg (4v4) | LOSS 41,495 (0/4) → LOSS 41,495 (0/4)，逐项相同 |
+| roulette (4v4) | DRAW 60,000 (4/4 对 1/4) → **WIN 51,985 (4/4 对 0/4)**；四席存活剩 14/33/35/36 建筑，Computer5–8 全部被击败（编队日志 46 条） |
+| 算力与公平 | 全部 `stopped=no`、`bot_audit` 全零、`domains=0xf`、`domains_seen=0xf`、`ironmarshal_sim=0000000000000000`；ops 峰值 413,649 → **412,479**（powdrkeg，仍超 400,000 目标 12,479，低于 500,000 硬上限；roulette 390,544 → 372,496、death1 365,849 不变、death7 335,165 → 335,113；1v1 全部下降：sov 221,910→218,447、amz1 219,243→216,321、amz7 231,241→226,822、amz13 245,845→241,193、cut65 240,840→237,613、all 207,381→202,262、yuri 283,217→274,578） |
+| 无 Bot 基线 | `flat120 final_hash=d1d94e344859438c`，`ironmarshal_sim=0000000000000000`（引擎未改） |
+
+### 机制与消融
+
+- **二维编队与沿途轰炸**：`kirov_formation_offsets` 生成 cols×rows 的 2D 网格偏移（整数确定性，含朝向旋转）；`kd_soviet_air` 在 `zn >= KD_KIROV_FORMATION_MIN(4)` 时收集 `ENEMY_BLD_N` 槽中仍在图上的可见敌建筑，按翼索引轮转分配到各建筑（`i % bld_n`），同建筑内按组索引取 1 格间距的 2D 偏移（2×2 时四角距中心 1.4 格，3×3 时全在 1.4 格内，匹配 Kirov `Range=1.5` 的 CellRangefinding 判定），逐机发 `Order::attack_move`，飞行途中自动轰炸路线附近目标，到达后在建筑被毁/列表减少时自动重分配到剩余建筑。无可见建筑时用 `push_cell` 目标与动态间距（可见建筑 ≥4 时 3 格、2–3 时 2 格、否则 1 格）的 2D 探雾网格。每次编队输出 `ironmarshal: kirov formation n <sent> wing <zn> bld <n> goal <x>,<y> probe <0/1> force <0/1>`。
+- **到达重分配与不打断轰炸**：64 槽分配表 `KD_KIROV_ASSIGN_HANDLE/DEST/AT` 记录每机最近目标与发令帧；`kirov_available` 保留 `Mission::Attack` 中的轰炸，`Mission::Move/AttackMove` 仅在无分配、距目标 ≤2 格（已到达）或超过 9000 帧超时时才可重新分配；首次达到 4 机时 `KD_KIROV_SENT_N < 4` 触发一次整翼强制编队（把此前按旧逻辑直攻的 1–3 机也拉入 2D 槽位），此后只派可用/新机。翼规模 <4 时重置 `KD_KIROV_SENT_N` 并原样走旧直攻/探雾分支，避免单/双机路径轰炸被防空消耗。
+- **消融记录（均使用同一 v5 引擎）**：
+  - 基线第十一阶段（关闭编队）：sov WIN 36,533、amz1 26,675、amz7 31,733、amz13 33,836、cut65 32,069、roulette DRAW 4/4 对 1/4；其余格同本阶段。
+  - 单目标网格版（cand3，先前的 2D 网格围绕主目标格、未按敌建筑分配）：强制基洛夫场景（amazon seed1 normal,hard，50,000 tick）50,000 DRAW，AI 剩 2 建筑，24 架基洛夫停在空槽位 `Mission::Move`；改为按敌建筑分配后同一场景 **WIN 23,359**（旧直攻基线 24,984）；否决单目标网格版。
+  - 最小翼规模 1（单机即编队）：sov-brutal DRAW 40,000、roulette DRAW 60,000 4/4 对 4/4；否决。
+  - 最小翼规模 2：sov-brutal WIN 36,116、roulette DRAW 60,000 4/4 对 3/4；否决。
+  - 最小翼规模 4（采用）：sov-brutal WIN 35,007、roulette WIN 51,985 4/4 对 0/4。
+  - 槽位间距 0（同建筑基洛夫全叠在建筑格）对 2D 间距 1：sov-brutal WIN 35,066 对 WIN 35,007；2D 间距 1 略快且可见编队，保留。
+  - 强制基洛夫诊断（提前雷达/实验室建造顺序 + 强制基洛夫排产）：旧直攻 WIN 24,984 对完整编队 WIN 23,359；验证编队路径轰炸在无地面支援的纯基洛夫场景也更快结束。
+
+### 残留与下一轮
+
+- 基洛夫编队仅在翼规模 ≥4 时启用，1–3 机保留直攻集火；Death1/Death7/PowDrKeg/all/yuri 无 ≥4 基洛夫翼，结果与第十一阶段逐项相同。
+- 地面波次的进攻目标重评与持续攻击尚未实现（基洛夫已具备到达后重分配）；其余试玩反馈仍待下一轮：基地转移/选址/多基地（`ECO_EXPANSION_ON=false` 代码保留）、炸桥修桥（legacy `bridge_doctrine` 未接现役）、海军/飞碟/兵种战术与战术测试工具、寻路闪烁。
+- ops 峰值 412,479（powdrkeg）仍超 400,000 目标 12,479；Roulette 已降到 372,496，1v1 全部下降。下一步合并重复扫描压回目标内。
+- 1v1 全部加快、Roulette 由平转胜，无胜负退步；Death1/Death7/PowDrKeg 保持不变。
+- replay/部署：部署 Bot Wasm 已更新为 `892e0014…`（`target/playtest/Bots/IronMarshal.wasm`，77,841 字节），引擎 `target/playtest/vera20k.exe` 未变（sha256 `a2eff88f…`，166,830,592 字节）；新回放 `target/playtest/replays/replay_all_brutal_v5.vrep`（sha256 `4c8ee68ed989a65940aa16703af1bcac3c23832b7f1be4db977ad18a6a5d7c3b`，3,607,612 字节，40,000 tick、40,000 个 hash 校验通过，final_state_hash `17535331470507611422` / `f35a0310f655951e`）已用部署后的 `vera20k.exe --replay-verify` 复核通过（exit 0）。旧第十一阶段 Bot Wasm（`c85515f9…`）与旧回放（`e346b97e…`）已归档到 `target/ai2x-lab/legacy/`（`IronMarshal_c85515f9.wasm`、`replay_all_brutal_v5_stage11.vrep`）。
+
