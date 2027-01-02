@@ -107,6 +107,106 @@ fn kd_yuri_mines(house: House) -> i64 {
         + kd_pending_prod(house, 4, ty(REFINERY))
 }
 
+/// Clear a sustained blocked war-factory exit: a ready product whose
+/// Cell stays 0,0 (in factory limbo) means TakeProduct cannot place it.
+/// Scatter nearby own units first, otherwise sell the cheapest own
+/// building covering the stock RA2 exit cell (factory Location + 5,1).
+fn kd_vehicle_exit_watch(house: House, frame: i64, ready: bool) {
+    if !ready {
+        st(&KD_VEH_READY_SINCE, -1);
+        return;
+    }
+    if ld(&KD_VEH_READY_SINCE) < 0 {
+        st(&KD_VEH_READY_SINCE, frame);
+        return;
+    }
+    if frame - ld(&KD_VEH_READY_SINCE) < 600 || frame - ld(&KD_EXIT_CLEAR_AT) < 600 {
+        return;
+    }
+    st(&KD_EXIT_CLEAR_AT, frame);
+    let mut factories = [Techno(NO_HANDLE); 8];
+    let flen = collect(WAR_FACTORY, &mut factories, 0);
+    let mut best: Option<Techno> = None;
+    let mut best_cost = i64::MAX;
+    let mut exit_cell = Cell(0);
+    let mut factory_cell = Cell(0);
+    for &factory in &factories[..flen] {
+        let Ok(fc) = get(factory, Prop::Cell).map(Cell) else {
+            continue;
+        };
+        let ex = Cell::at((i64::from(fc.x()) + 5).clamp(2, 249) as u16, (i64::from(fc.y()) + 1).clamp(2, 249) as u16);
+        for slot in [POWER, DEFENSE, RADAR, LAB, BARRACKS, REFINERY, AA_DEFENSE, DEPOT] {
+            let mut buf = [Techno(NO_HANDLE); 16];
+            let n = collect(slot, &mut buf, 0);
+            for &b in &buf[..n] {
+                let Ok(bc) = get(b, Prop::Cell).map(Cell) else {
+                    continue;
+                };
+                let dx = i64::from(ex.x()) - i64::from(bc.x());
+                let dy = i64::from(ex.y()) - i64::from(bc.y());
+                if (0..=4).contains(&dx) && (0..=2).contains(&dy) {
+                    let cost = get(Techno(get(b, Prop::Type).unwrap_or(0)), Prop::Cost).unwrap_or(1000);
+                    if cost < best_cost {
+                        best_cost = cost;
+                        best = Some(b);
+                        exit_cell = ex;
+                        factory_cell = fc;
+                    }
+                }
+            }
+        }
+    }
+    if let Some(blocker) = best {
+        if send_order(house, &Order::sell(&[blocker])).is_ok() {
+            st(&KD_EXIT_SELLS, ld(&KD_EXIT_SELLS) + 1);
+            st(&KD_EXIT_CLEARS, ld(&KD_EXIT_CLEARS) + 1);
+            Line::new()
+                .text("ironmarshal: exit clear sold blocker cost ")
+                .num(best_cost)
+                .text(" exit ")
+                .num(i64::from(exit_cell.x()))
+                .text(",")
+                .num(i64::from(exit_cell.y()))
+                .text(" factory ")
+                .num(i64::from(factory_cell.x()))
+                .text(",")
+                .num(i64::from(factory_cell.y()))
+                .text(" held ")
+                .num(frame - ld(&KD_VEH_READY_SINCE))
+                .log();
+            return;
+        }
+    }
+    // No covering building: scatter own units standing on/near the exit.
+    let mut units = [Techno(NO_HANDLE); 96];
+    let mut n = collect_army(&mut units);
+    n = collect(HARVESTER, &mut units, n);
+    let mut moved = 0i64;
+    for &unit in &units[..n] {
+        let Ok(uc) = get(unit, Prop::Cell).map(Cell) else {
+            continue;
+        };
+        if exit_cell.0 != 0 && distance2(uc, exit_cell) <= 16 {
+            let dx = if uc.x() < exit_cell.x() { -8i64 } else { 8 };
+            let dy = if uc.y() < exit_cell.y() { -8i64 } else { 8 };
+            let ring = Cell::at(
+                (i64::from(exit_cell.x()) + dx).clamp(2, 249) as u16,
+                (i64::from(exit_cell.y()) + dy).clamp(2, 249) as u16,
+            );
+            if send_order(house, &Order::move_to(&[unit], ring)).is_ok() {
+                moved += 1;
+            }
+        }
+    }
+    if moved > 0 {
+        st(&KD_EXIT_CLEARS, ld(&KD_EXIT_CLEARS) + 1);
+        Line::new()
+            .text("ironmarshal: exit clear scattered units ")
+            .num(moved)
+            .log();
+    }
+}
+
 /// Expansion MCV due: second base near remote ore once the home economy
 /// and a small army are stable. Capped at two yards so expansion stays a
 /// strategic buffer rather than draining the army.
@@ -114,35 +214,52 @@ fn kd_expand_mcv_due(house: House, refineries: i64, frame: i64) -> bool {
     if !ECO_EXPANSION_ON || ty(MCV).is_none() || ld(&RELOCATE_CELL) != 0 || ld(&EXPAND_CELL) != 0 {
         return false;
     }
-    if frame < 30000 || refineries < 3 || mode() == Mode::Defend || ld(&THREAT_NEAR) >= 2 {
+    if frame < 18000 || refineries < 3 || mode() == Mode::Defend || ld(&THREAT_NEAR) >= 2 {
         return false;
     }
     let yards = count_standing(YARD);
-    if yards >= 2 || count_standing(MCV) > 0 || count_standing(WAR_FACTORY) == 0 {
+    if yards != 1 || count_standing(MCV) > 0 || count_standing(WAR_FACTORY) == 0 {
         return false;
     }
     let depot_ok = count_standing(DEPOT) > 0 || (ld(&SIDE) == 2 && count_standing(LAB) > 0);
-    if !depot_ok {
-        return false;
-    }
     let money = get(house, Prop::Money).unwrap_or(0);
-    if money < 4000 {
-        return false;
-    }
     let army = army_size();
-    if army < 20 {
-        return false;
+    let wanted = depot_ok
+        && frame - ld(&RELOCATE_ARRIVED_FRAME) >= 3000
+        && money >= 5000
+        && army >= 20
+        && decision::expansion_mcv_wanted(
+            frame,
+            money,
+            refineries,
+            army,
+            yards,
+            count_standing(MCV),
+            mode() == Mode::Defend,
+            depot_ok,
+        );
+    if !wanted && frame >= 18000 && frame - ld(&KD_EXPAND_LOG_AT) >= 3000 {
+        st(&KD_EXPAND_LOG_AT, frame);
+        Line::new()
+            .text("ironmarshal: expand gate refs ")
+            .num(refineries)
+            .text(" depot ")
+            .num(depot_ok as i64)
+            .text(" money ")
+            .num(money)
+            .text(" army ")
+            .num(army)
+            .text(" yards ")
+            .num(yards)
+            .text(" mode ")
+            .num(mode() as i64)
+            .text(" threat ")
+            .num(ld(&THREAT_NEAR))
+            .text(" reloc_age ")
+            .num(frame - ld(&RELOCATE_ARRIVED_FRAME))
+            .log();
     }
-    decision::expansion_mcv_wanted(
-        frame,
-        money,
-        refineries,
-        army,
-        yards,
-        count_standing(MCV),
-        false,
-        depot_ok,
-    )
+    wanted
 }
 
 fn kd_ore_survey_page(house: House, frame: i64) {
@@ -295,9 +412,11 @@ pub(crate) fn kd_barracks_other(frame: i64) {
 /// on the separate Aircraft queue in `kd_air_queue_other`.
 fn kd_train_other(frame: i64) {
     let house = me();
-    if get(house, Prop::Factory_Vehicle_Ready).unwrap_or(0) != 0 {
+    let vready = get(house, Prop::Factory_Vehicle_Ready).unwrap_or(0) != 0;
+    if vready {
         let _ = send_order(house, &Order::take_product(KIND_VEHICLE));
     }
+    kd_vehicle_exit_watch(house, frame, vready);
     if count_standing(WAR_FACTORY) == 0 || ty(VEHICLE).is_none() {
         return;
     }
@@ -681,12 +800,33 @@ pub(crate) fn kd_build(yard_cell: Cell, frame: i64) {
         }
     }
 
+    // Expansion prerequisite for Soviet: service depot unlocks MCV
+    // production (Yuri uses its lab, Allied already has depot in order).
+    let side = ld(&SIDE);
+    if ECO_EXPANSION_ON
+        && side == 0
+        && count_standing(DEPOT) == 0
+        && count_standing(LAB) > 0
+        && count_standing(WAR_FACTORY) >= 1
+        && kd_ref_count() >= 3
+        && frame >= 15000
+        && get(house, Prop::Money).unwrap_or(0) >= 1500
+        && ld(&THREAT_NEAR) < 2
+        && !ty(DEPOT).is_none()
+        && send_order(house, &Order::queue_production(ty(DEPOT))).is_ok()
+    {
+        st(&KD_BQUEUE_AT, frame);
+        Line::new()
+            .text("ironmarshal: expand depot queued")
+            .log();
+        return;
+    }
+
     // Build-order plan selected by side and doctrine (Soviet barracks-first
     // opening when configured). First unsatisfied step wins; the build
     // arbiter keeps the power closed loop ahead of it and the build-sell
     // refinery rule behind it.
     let radar_n = count_standing(RADAR);
-    let side = ld(&SIDE);
     let order = plan::build_order(side, &plan::DOCTRINE);
     let mut plan_slot = -1i64;
     for &(slot, target) in order {
@@ -829,9 +969,11 @@ pub(crate) fn kd_train(frame: i64) {
     let house = me();
     // Pull ready products from BOTH vehicle and aircraft factories (ZEP
     // uses the land vehicle queue in stock rules).
-    if get(house, Prop::Factory_Vehicle_Ready).unwrap_or(0) != 0 {
+    let vready = get(house, Prop::Factory_Vehicle_Ready).unwrap_or(0) != 0;
+    if vready {
         let _ = send_order(house, &Order::take_product(KIND_VEHICLE));
     }
+    kd_vehicle_exit_watch(house, frame, vready);
     if get(house, Prop::Factory_Aircraft_Ready).unwrap_or(0) != 0 {
         let _ = send_order(house, &Order::take_product(KIND_AIRCRAFT));
     }

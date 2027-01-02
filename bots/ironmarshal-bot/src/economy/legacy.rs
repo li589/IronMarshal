@@ -987,7 +987,8 @@ pub(crate) fn place_ex(building: TypeRef, yard_cell: Cell, resell: bool) -> Cell
     // a cramped start can still place, just not by preference).
     let mut own_cells = [0i64; 64];
     let mut own_prod = [0i64; 24];
-    let (mut own_len, mut prod_len) = (0usize, 0usize);
+    let mut wf_cells = [0i64; 8];
+    let (mut own_len, mut prod_len, mut wf_len) = (0usize, 0usize, 0usize);
     for slot in [
         POWER,
         BARRACKS,
@@ -1010,6 +1011,10 @@ pub(crate) fn place_ex(building: TypeRef, yard_cell: Cell, resell: bool) -> Cell
                 if matches!(slot, BARRACKS | REFINERY | WAR_FACTORY) && prod_len < own_prod.len() {
                     own_prod[prod_len] = cell.0;
                     prod_len += 1;
+                }
+                if slot == WAR_FACTORY && wf_len < wf_cells.len() {
+                    wf_cells[wf_len] = cell.0;
+                    wf_len += 1;
                 }
             }
         }
@@ -1097,6 +1102,21 @@ pub(crate) fn place_ex(building: TypeRef, yard_cell: Cell, resell: bool) -> Cell
                         i64::from(p.x()) - i64::from(cand.x()),
                         i64::from(p.y()) - i64::from(cand.y()),
                     );
+                }
+            }
+            // RA2 war-factory exit cell is Location + (5,1); keep the
+            // exit cell and the strip to its right clear so a produced
+            // MCV/tank can actually drive out.
+            let cx = i64::from(cand.x());
+            let cy = i64::from(cand.y());
+            for &wf in &wf_cells[..wf_len] {
+                let wfc = Cell(wf);
+                let ex = i64::from(wfc.x()) + 5;
+                let ey = i64::from(wfc.y()) + 1;
+                if (ex - 4..=ex).contains(&cx) && (ey - 4..=ey).contains(&cy) {
+                    score += 50000;
+                } else if (ex + 1..=ex + 6).contains(&cx) && (ey - 2..=ey + 2).contains(&cy) {
+                    score += 4000;
                 }
             }
             if score < best_score {
@@ -1394,18 +1414,15 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
             .log();
         return;
     }
-    let mcv = owned(me(), ty(MCV));
+    let mcv = owned_on_map(me(), ty(MCV));
     if mcv.is_none() {
         if ld(&EXPAND_CELL) != 0 {
             st(&EXPAND_CELL, 0);
+            Line::new()
+                .text("ironmarshal: expansion mcv lost, clear")
+                .log();
         }
         return;
-    }
-    if get(mcv, Prop::Cell)
-        .map(Cell)
-        .is_ok_and(|c| c.x() == 0 && c.y() == 0)
-    {
-        return; // still in the war factory
     }
     if ld(&EXPAND_CELL) == 0 {
         // Remote ore: seen, 24-50 cells from the home yard, prefer
@@ -1447,8 +1464,22 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
                     continue;
                 }
                 // Ore density is not readable per cell here; band
-                // distance to ~34 cells is the utility.
-                let utility = decision::expansion_utility(1, (d2 - 1156).abs(), 0);
+                // distance to ~34 cells is the utility. Penalize ground
+                // near remembered enemy intel/peak so the MCV does not
+                // walk into the enemy base.
+                let mut utility = decision::expansion_utility(1, (d2 - 1156).abs(), 0);
+                if ld(&INTEL_CELL) != 0 {
+                    let ed2 = distance2(cell, Cell(ld(&INTEL_CELL)));
+                    if ed2 < 400 {
+                        utility -= (400 - ed2) * 4;
+                    }
+                }
+                if ld(&ENEMY_PEAK_CELL) != 0 {
+                    let ed2 = distance2(cell, Cell(ld(&ENEMY_PEAK_CELL)));
+                    if ed2 < 400 {
+                        utility -= (400 - ed2) * 4;
+                    }
+                }
                 if utility > best_utility {
                     second = best;
                     second_utility = best_utility;
@@ -1561,12 +1592,36 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
                     .num(i64::from(cell.x()))
                     .text(",")
                     .num(i64::from(cell.y()))
+                    .text(" yard ")
+                    .num(i64::from(yard_cell.x()))
+                    .text(",")
+                    .num(i64::from(yard_cell.y()))
+                    .text(" d2 ")
+                    .num(distance2(cell, yard_cell))
                     .log();
             }
             None => return,
         }
     }
     let dest = Cell(ld(&EXPAND_CELL));
+    // A freshly produced MCV unlimbos at the factory ExitCoord inside the
+    // 5x3 war-factory footprint and is driven out by the producer Unload
+    // track. Issuing Move while it is still inside cancels that track and
+    // traps the MCV (sov-brutal: cell 47,62 = factory + 2,1 for the rest
+    // of the match). Wait until it has cleared the footprint.
+    if let Ok(mc) = get(mcv, Prop::Cell).map(Cell) {
+        let mut factories = [Techno(NO_HANDLE); 8];
+        let flen = collect(WAR_FACTORY, &mut factories, 0);
+        for &factory in &factories[..flen] {
+            if let Ok(fc) = get(factory, Prop::Cell).map(Cell) {
+                let dx = i64::from(mc.x()) - i64::from(fc.x());
+                let dy = i64::from(mc.y()) - i64::from(fc.y());
+                if (0..=4).contains(&dx) && (0..=2).contains(&dy) {
+                    return;
+                }
+            }
+        }
+    }
     if let Ok(mcv_cell) = get(mcv, Prop::Cell).map(Cell) {
         if mcv_cell.0 != 0 && distance2(mcv_cell, dest) > 64 {
             if ld(&EXPAND_MCV_CELL) != mcv_cell.0 {
@@ -1576,8 +1631,35 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
                 st(&EXPAND_FAIL_CELL, dest.0);
                 st(&EXPAND_CELL, 0);
                 st(&EXPAND_MCV_SINCE, frame);
+                let mut near = [0i64; 8];
+                let mut near_n = 0usize;
+                for slot in [POWER, BARRACKS, REFINERY, WAR_FACTORY, RADAR, LAB, DEFENSE, AA_DEFENSE, DEPOT] {
+                    let mut buf = [Techno(NO_HANDLE); 8];
+                    let n = collect(slot, &mut buf, 0);
+                    for &b in &buf[..n] {
+                        if let Ok(bc) = get(b, Prop::Cell).map(Cell) {
+                            if distance2(bc, mcv_cell) <= 100 && near_n < near.len() {
+                                near[near_n] = ((slot as i64) << 16) | i64::from(bc.0);
+                                near_n += 1;
+                            }
+                        }
+                    }
+                }
                 Line::new()
-                    .text("ironmarshal: expansion mcv stuck, new field")
+                    .text("ironmarshal: expansion mcv stuck, new field cell ")
+                    .num(i64::from(mcv_cell.x()))
+                    .text(",")
+                    .num(i64::from(mcv_cell.y()))
+                    .text(" near ")
+                    .num(near_n as i64)
+                    .text(" slots ")
+                    .num(near[0] >> 16)
+                    .text("/")
+                    .num(near[1] >> 16)
+                    .text("/")
+                    .num(near[2] >> 16)
+                    .text("/")
+                    .num(near[3] >> 16)
                     .log();
                 return;
             }
@@ -1627,23 +1709,62 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
     }
     let arrived = get(mcv, Prop::Cell)
         .map(Cell)
-        .is_ok_and(|cell| distance2(cell, dest) <= 64);
+        .is_ok_and(|cell| distance2(cell, dest) <= 4);
     if arrived || frame - ld(&EXPAND_SINCE) > 6000 {
         // Deploy can refuse at the destination (escort/ore/trees in
-        // the footprint): alternate deploy with a ring-offset move
-        // around the destination, with time to actually move.
+        // the footprint): scatter guards off the footprint, then
+        // alternate deploy with a widening ring-offset move.
         if frame - ld(&EXPAND_DEPLOY_FRAME) < 300 {
             return;
         }
         st(&EXPAND_DEPLOY_FRAME, frame);
         let tries = ld(&EXPAND_DEPLOY_TRIES) + 1;
         st(&EXPAND_DEPLOY_TRIES, tries);
+        if let Ok(mcell) = get(mcv, Prop::Cell).map(Cell) {
+            let mut units = [Techno(NO_HANDLE); 96];
+            let len = collect_army(&mut units);
+            let mut moved = 0i64;
+            let offsets = [
+                (12i64, 0i64),
+                (-12, 0),
+                (0, 12),
+                (0, -12),
+                (12, 12),
+                (-12, -12),
+                (12, -12),
+                (-12, 12),
+            ];
+            for (i, &unit) in units[..len].iter().enumerate() {
+                if get(unit, Prop::Cell)
+                    .map(Cell)
+                    .is_ok_and(|c| distance2(c, mcell) <= 64)
+                {
+                    let (dx, dy) = offsets[i % 8];
+                    let ring = Cell::at(
+                        (i64::from(mcell.x()) + dx).clamp(2, 249) as u16,
+                        (i64::from(mcell.y()) + dy).clamp(2, 249) as u16,
+                    );
+                    if send_order(me(), &Order::move_to(&[unit], ring)).is_ok() {
+                        moved += 1;
+                    }
+                }
+            }
+            if moved > 0 && tries <= 3 {
+                Line::new()
+                    .text("ironmarshal: expansion escort scatter units ")
+                    .num(moved)
+                    .log();
+            }
+        }
         if tries % 3 == 0 {
             let offsets = [(6i64, 0i64), (0, 6), (-6, 0), (0, -6), (8, 8), (-8, -8)];
             let (dx, dy) = offsets[(tries / 3 % 6) as usize];
+            let radius_extra = ((tries / 9) * 6).min(24);
+            let sx = if dx > 0 { dx + radius_extra } else if dx < 0 { dx - radius_extra } else { 0 };
+            let sy = if dy > 0 { dy + radius_extra } else if dy < 0 { dy - radius_extra } else { 0 };
             let cell = Cell::at(
-                (i64::from(dest.x()) + dx).clamp(2, 249) as u16,
-                (i64::from(dest.y()) + dy).clamp(2, 249) as u16,
+                (i64::from(dest.x()) + sx).clamp(2, 249) as u16,
+                (i64::from(dest.y()) + sy).clamp(2, 249) as u16,
             );
             // Deploy-retry ring must not drift into an existing
             // yard's region either; deploy in place that try.
@@ -1660,6 +1781,18 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
                 .log();
         } else {
             let _ = send_order(me(), &Order::deploy_mcv(&[mcv]));
+            if tries <= 6 || tries % 3 == 0 {
+                if let Ok(cell) = get(mcv, Prop::Cell).map(Cell) {
+                    Line::new()
+                        .text("ironmarshal: expansion deploy try ")
+                        .num(tries)
+                        .text(" mcv ")
+                        .num(i64::from(cell.x()))
+                        .text(",")
+                        .num(i64::from(cell.y()))
+                        .log();
+                }
+            }
         }
         if frame - ld(&EXPAND_SINCE) > 9000 {
             // Deploy kept failing (blocked cell): pick a new field

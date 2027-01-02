@@ -170,7 +170,7 @@ pub(crate) const KIROV_DOC_ON: bool = true;
 pub(crate) const ECO_LOGISTICS_ON: bool = true;
 pub(crate) const ECO_ORE_GATE_ON: bool = false;
 pub(crate) const ECO_YURI_MINES_ON: bool = true;
-pub(crate) const ECO_EXPANSION_ON: bool = false;
+pub(crate) const ECO_EXPANSION_ON: bool = true;
 /// Refresh the visible ore survey at this cadence.
 pub(crate) const ECO_ORE_SCAN_FRAMES: i64 = 6000;
 /// A scouted start counts as reached within this many cells.
@@ -535,6 +535,11 @@ pub(crate) static EXPAND_ESCORT_FRAME: AtomicI64 = AtomicI64::new(-100000);
 pub(crate) static EXPAND_FAIL_CELL: AtomicI64 = AtomicI64::new(0);
 pub(crate) static EXPAND_MCV_CELL: AtomicI64 = AtomicI64::new(0);
 pub(crate) static EXPAND_MCV_SINCE: AtomicI64 = AtomicI64::new(0);
+pub(crate) static KD_VEH_READY_SINCE: AtomicI64 = AtomicI64::new(-1);
+pub(crate) static KD_EXIT_CLEAR_AT: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static KD_EXIT_CLEARS: AtomicI64 = AtomicI64::new(0);
+pub(crate) static KD_EXIT_SELLS: AtomicI64 = AtomicI64::new(0);
+pub(crate) static KD_EXPAND_LOG_AT: AtomicI64 = AtomicI64::new(-100000);
 pub(crate) static DEPLOY_TRIES: AtomicI64 = AtomicI64::new(0);
 /// Crisis-survival state: far-radius threat (early warning before the
 /// group enters the 30/45-cell near rings), relocation arrival stamp

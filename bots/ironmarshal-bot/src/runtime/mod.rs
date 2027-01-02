@@ -8,7 +8,7 @@ pub(crate) mod state;
 pub(crate) use init::start;
 
 use crate::{
-    ECO_EXPANSION_ON, ECO_LOGISTICS_ON, ECO_ORE_GATE_ON, KD_YARD_POS, KIROV_DOC_ON, Line, Mode, Prop, RELOCATE_CELL, SIDE, TICK_COUNT,
+    ECO_EXPANSION_ON, ECO_LOGISTICS_ON, ECO_ORE_GATE_ON, EXPAND_CELL, EXPAND_QUEUED_FRAME, KD_YARD_POS, KIROV_DOC_ON, Line, Mode, Prop, RELOCATE_CELL, SIDE, TICK_COUNT,
     YARD, army_size, budget_left, crisis, frame, get, harvester_care, idle_regroup,
     kd_harvester_bridge, ld, me, opening, owned, side_of, st, tier, ty,
 };
@@ -76,7 +76,11 @@ pub(crate) fn tick() {
     if legacy::relocation_step(house, yard, yard_cell) {
         return;
     }
-    if ECO_EXPANSION_ON && now % 150 == 15 && budget_left() > 300_000 {
+    if ECO_EXPANSION_ON
+        && now % 150 == 15
+        && budget_left() > 300_000
+        && (ld(&EXPAND_CELL) != 0 || now - ld(&EXPAND_QUEUED_FRAME) < 20000)
+    {
         crate::economy::legacy::expansion_move(yard_cell, now);
     }
     // Crisis trigger on its own phase (15 mod 150), never on the scan visit.

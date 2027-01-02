@@ -18,7 +18,9 @@ pub(crate) use adapter::commands::{order_attack_move, send_order};
 pub(crate) use adapter::feedback::ON_REFUSED;
 pub(crate) use adapter::observation::visible_enemies;
 pub(crate) use adapter::telemetry::Line;
-pub(crate) use adapter::units::{army_size, collect, count_standing, distance2, owned, side_of};
+pub(crate) use adapter::units::{
+    army_size, collect, count_standing, distance2, owned, owned_on_map, side_of,
+};
 pub(crate) use economy::legacy::*;
 pub(crate) use operations::{deploy, orders::*, recovery::*};
 pub(crate) use runtime::{doctrine_state::*, state::*};

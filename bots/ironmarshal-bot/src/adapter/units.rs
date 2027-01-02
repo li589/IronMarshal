@@ -9,6 +9,21 @@ pub(crate) fn owned(house: House, ty: TypeRef) -> Techno {
     Techno(Find::objects().owned_by(house).of_type(ty).first())
 }
 
+/// Owned object that is actually on the map (excludes factory-held
+/// limbo products whose Cell reads 0,0).
+pub(crate) fn owned_on_map(house: House, ty: TypeRef) -> Techno {
+    if ty.is_none() {
+        return Techno(NO_HANDLE);
+    }
+    Techno(
+        Find::objects()
+            .owned_by(house)
+            .of_type(ty)
+            .where_prop(on_map(), Op::Eq, 1)
+            .first(),
+    )
+}
+
 pub(crate) fn side_of(house: House) -> Option<usize> {
     (0..SIDES.len()).find(|&side| {
         [MCV, YARD, INFANTRY, VEHICLE]
