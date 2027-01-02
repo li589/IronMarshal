@@ -390,6 +390,7 @@ pub(crate) fn kd_barracks_other(frame: i64) {
 /// on the separate Aircraft queue in `kd_air_queue_other`.
 fn kd_train_other(frame: i64) {
     let house = me();
+    crate::tactical::navy::kd_navy_train(house, frame);
     let vready = get(house, Prop::Factory_Vehicle_Ready).unwrap_or(0) != 0;
     if vready {
         let _ = send_order(house, &Order::take_product(KIND_VEHICLE));
@@ -459,6 +460,10 @@ fn kd_train_other(frame: i64) {
     let lab_on = count_standing(LAB) > 0;
     let zep_n = if air_cat == 1 && !ty(AIRCRAFT).is_none() { count_standing(AIRCRAFT) } else { 0 };
     let v2_n = if ty(VEHICLE2).is_none() { 99 } else { count_standing(VEHICLE2) };
+    let support_n = if ty(SUPPORT).is_none() { 99 } else { count_standing(SUPPORT) };
+    let support_due = KD_SUPPORT_ON
+        && !ty(SUPPORT).is_none()
+        && decision::support_wanted(side, main_t, support_n, radar_n > 0, lab_on);
 
     let air_urgent = ld(&ENEMY_AIR_NEAR) >= 2 || ld(&ENEMY_AIR_POWER_NEAR) >= 30;
     let expand_mcv = kd_expand_mcv_due(house, refineries, frame);
@@ -472,7 +477,9 @@ fn kd_train_other(frame: i64) {
         ANTI_AIR
     } else if main_t < target_tanks {
         VEHICLE
-    } else if air_cat == 1 && zep_n < 22 && (side == 1 || lab_on) {
+    } else if support_due {
+        SUPPORT
+    } else if air_cat == 1 && zep_n < decision::disk_wing_cap(side) && (side == 1 || lab_on) {
         // Yuri DISK requires YAWEAP + YATECH (lab), not radar.
         AIRCRAFT
     } else if side == 1 && lab_on && v2_n < 16 && !ty(VEHICLE2).is_none() {
@@ -934,7 +941,7 @@ pub(crate) fn kd_build(yard_cell: Cell, frame: i64) {
         }
         plan::BuildIntent::Power | plan::BuildIntent::Idle => {}
     }
-
+    let _ = crate::tactical::navy::kd_navy_build(house, yard_cell, frame);
 }
 
 pub(crate) fn kd_train(frame: i64) {
@@ -944,6 +951,7 @@ pub(crate) fn kd_train(frame: i64) {
         return;
     }
     let house = me();
+    crate::tactical::navy::kd_navy_train(house, frame);
     // Pull ready products from BOTH vehicle and aircraft factories (ZEP
     // uses the land vehicle queue in stock rules).
     let vready = get(house, Prop::Factory_Vehicle_Ready).unwrap_or(0) != 0;
@@ -981,6 +989,10 @@ pub(crate) fn kd_train(frame: i64) {
     let zep_n = if kirov_unlocked { count_standing(AIRCRAFT) } else { 0 };
     let cur_aa = if ty(ANTI_AIR).is_none() { 99 } else { count_standing(ANTI_AIR) };
     let main_t = count_standing(VEHICLE);
+    let support_n = if ty(SUPPORT).is_none() { 99 } else { count_standing(SUPPORT) };
+    let support_due = KD_SUPPORT_ON
+        && !ty(SUPPORT).is_none()
+        && decision::support_wanted(0, main_t, support_n, radar_n > 0, count_standing(LAB) > 0);
 
     // Keep the armor core ahead of the full AA goal: a small early AA cap
     // covers air raids without starving wave rebuilds (the old full-priority
@@ -1011,6 +1023,8 @@ pub(crate) fn kd_train(frame: i64) {
         } else if cur_aa < aa_goal && !ty(ANTI_AIR).is_none() {
             // Mobile AA before Kirovs: the old order made this branch unreachable.
             ANTI_AIR
+        } else if support_due {
+            SUPPORT
         } else if kirov_unlocked && zep_n < 24 {
             // Kirov doctrine: once unlocked, war factories mass Kirovs.
             AIRCRAFT
@@ -1027,6 +1041,8 @@ pub(crate) fn kd_train(frame: i64) {
         VEHICLE
     } else if cur_aa < aa_goal && !ty(ANTI_AIR).is_none() {
         ANTI_AIR
+    } else if support_due {
+        SUPPORT
     } else if kirov_unlocked {
         AIRCRAFT
     } else {

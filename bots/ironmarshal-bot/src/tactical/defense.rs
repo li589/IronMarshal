@@ -90,8 +90,14 @@ pub(crate) fn kd_home_defense(yard_cell: Cell, frame: i64) {
         if KD_DEF_PROMPT && m == Mission::Attack as i64 {
             continue;
         }
-        if KD_DEF_PROMPT && m == Mission::AttackMove as i64 && same_rally {
-            continue;
+        if KD_DEF_PROMPT && m == Mission::AttackMove as i64 {
+            if same_rally {
+                continue;
+            }
+            let dest = get(unit, Prop::Destination).map(Cell).unwrap_or(Cell(0));
+            if dest.0 != 0 && distance2(dest, rally) <= 16 {
+                continue;
+            }
         }
         if !lease_can_claim(unit, OrderOwner::Defense, frame) {
             continue;
@@ -114,7 +120,17 @@ pub(crate) fn kd_deploy_ggi(yard_cell: Cell, frame: i64) {
         return;
     }
     let air = ld(&ENEMY_AIR_NEAR);
-    if air < 2 {
+    let threat = ld(&THREAT_NEAR);
+    if air > 0 {
+        st(&KD_GI_LAST_AIR, frame);
+    }
+    let deploy = decision::ggi_deploy_wanted(air, threat);
+    let undeploy = KD_GGI_HYSTERESIS_ON
+        && decision::ggi_undeploy_wanted(air, threat, frame - ld(&KD_GI_LAST_AIR));
+    if !deploy && !undeploy {
+        return;
+    }
+    if frame - ld(&S5_GI_FRAME) < 900 {
         return;
     }
     let mut inf = [Techno(NO_HANDLE); 64];
@@ -124,20 +140,41 @@ pub(crate) fn kd_deploy_ggi(yard_cell: Cell, frame: i64) {
     }
     let mut toggle = [Techno(NO_HANDLE); 64];
     let mut tlen = 0usize;
+    let mut deployed = 0i64;
     for &unit in &inf[..len] {
-        if get(unit, Prop::Deployed).unwrap_or(0) != 0 {
-            continue;
+        let is_dep = get(unit, Prop::Deployed).unwrap_or(0) != 0;
+        if is_dep {
+            deployed += 1;
         }
-        if get(unit, Prop::Cell)
+        let near = get(unit, Prop::Cell)
             .map(Cell)
-            .is_ok_and(|c| distance2(c, yard_cell) <= 400)
-        {
+            .is_ok_and(|c| distance2(c, yard_cell) <= 400);
+        let want = if deploy { !is_dep && near } else { undeploy && is_dep && near };
+        if want && tlen < toggle.len() {
             toggle[tlen] = unit;
             tlen += 1;
         }
     }
-    if tlen > 0 {
-        let _ = send_order(me(), &Order::toggle_infantry_deploy(&toggle[..tlen]));
+    if deployed > ld(&S5_GI_DEPLOYED_MAX) {
+        st(&S5_GI_DEPLOYED_MAX, deployed);
+    }
+    if tlen > 0
+        && send_order(me(), &Order::toggle_infantry_deploy(&toggle[..tlen])).is_ok()
+    {
+        st(&S5_GI_FRAME, frame);
+        if deploy {
+            st(&S5_GI_DEPLOY, ld(&S5_GI_DEPLOY) + tlen as i64);
+        } else {
+            st(&S5_GI_UNDEPLOY, ld(&S5_GI_UNDEPLOY) + tlen as i64);
+        }
+        Line::new()
+            .text("ironmarshal: ggi deploy toggle n ")
+            .num(tlen as i64)
+            .text(" deployed ")
+            .num(deployed)
+            .text(" air ")
+            .num(air)
+            .log();
     }
 }
 

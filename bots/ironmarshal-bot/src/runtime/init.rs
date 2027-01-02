@@ -81,6 +81,10 @@ pub(crate) fn start() {
         }
     }
     st(&ON_MAP, Prop::named("OnMap").map_or(-1, |p| i64::from(p.0)));
+    st(
+        &VISIBLE_BRIDGE_NEEDS_REPAIR,
+        Prop::named("VisibleBridgeNeedsRepair").map_or(0, |p| i64::from(p.0)),
+    );
     let seat = Prop::named("SeatHouse").and_then(|prop| get(Global, prop));
     let Ok(house) = seat.map(House) else {
         log("ironmarshal: no seat");

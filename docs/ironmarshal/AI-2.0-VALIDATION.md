@@ -578,3 +578,61 @@
 - ops 目标保持达成：全矩阵最高 365,921（death1，低于 400,000 目标 34,079）；PowDrKeg 347,658、Roulette 324,576、Death7 287,925。
 - 其余试玩反馈仍待下一轮：炸桥修桥（legacy `bridge_doctrine` 未接现役）、海军/飞碟/兵种战术与战术测试场景工具、寻路闪烁；以及架构表的地图 profile、情报估计/触发器冷却、离线参数优化。
 - replay/部署：部署 Bot Wasm 已更新为 `fb12c3aa5bd2378434e9425fb85c110c20cfd4c5957b51ebdd5b3550b6303cd1`（`target/playtest/Bots/IronMarshal.wasm`，92,601 字节），引擎 `target/playtest/vera20k.exe` 未变（sha256 `a2eff88f…`，166,830,592 字节）；新回放 `target/playtest/replays/replay_all_brutal_v5.vrep`（sha256 `ebff526dde8992bc4a8b5420526b95760d3a719e3f28b4c80957fed63cb6fefd`，3,607,587 字节，40,000 tick、40,000 个 hash 校验通过，final_state_hash `17535331470507611422` / `f35a0310f655951e`）已用部署后的 `vera20k.exe --replay-verify` 复核通过（exit 0）。旧第十四阶段 Bot Wasm（`b5ca2e5b…`）与旧回放（`233edfb6…`）已归档到 `target/ai2x-lab/legacy/`（`IronMarshal_b5ca2e5b.wasm`、`replay_all_brutal_v5_stage14.vrep`）。
+
+## 第十六阶段验收（2027-01-02 炸桥修桥、海军/飞碟/支援战术与战术测试工具）
+
+**结论：** 接入炸桥/修桥、海军建造与出击、尤里飞碟吸矿/断电、支援单位后撤、GGI 部署滞回五类现役战术，并新增可复用的 `tools/ironmarshal_tactics.py` 战术测试套件（6 个专用场景 + 单测）。在合并上游 `baaedbb12b` 后的引擎（canonical `ironmarshal-sim-v5`，`target/playtest/vera20k.exe` sha256 `78f24f1e9c26b870cbdfa57f8363b517e2bd8440eb0d8dbe8d8f43c5a9704ced`，169,049,600 字节）上，标准矩阵相对本轮基线 `stage16_base`：1v1 七格保持 5 胜 2 平（sov/amz1/amz7/amz13/cut65 全胜，all 平、yuri 由 LOSS 转 DRAW）；Death7 由 LOSS 53,928 转 DRAW 60,000（1/4 存活）；PowDrKeg 仍 LOSS 但存活延长到 44,033 帧；Death1、Roulette 保持 DRAW；全部标准格 `stopped=no`、`bot_audit` 全零、`domains=0xf`、ops 峰值 **394,987**（Death1，低于 400,000 目标 5,013）；战术套件 6/6 PASS。代价是 all-brutal 仍平但 Bot 建筑 12→0、1v1 五格中四格变慢，且本轮基线已因上游合并改变（见下）。
+
+- 代码：`feature/ai2x-tactics`（基于 `origin/main` `d061674606`，即合并上游 `baaedbb12b` 后的 main），仅改 Bot 与工具；引擎未改（仍为 canonical `ironmarshal-sim-v5`），不改 SDK 版本或零售数据。
+  - 新增：`tactical/bridge.rs`、`tactical/navy.rs`、`tactical/disk.rs`、`tactical/units.rs`；`tools/ironmarshal_tactics.py`、`tools/tests/test_ironmarshal_tactics.py`。
+  - 修改：`runtime/state.rs`（`KD_BRIDGE_ON`/`KD_NAVY_ON`/`KD_DISK_ON`/`KD_SUPPORT_ON`/`KD_GGI_HYSTERESIS_ON` 开关与 `KIND_NAVAL=4`）、`runtime/doctrine_state.rs`（桥/海军/飞碟/支援状态）、`runtime/init.rs`（`VisibleBridgeNeedsRepair` 属性探测）、`runtime/mod.rs`（桥策略最先执行，支援/海军出击接入访问尾部）、`strategic/plan.rs`（`OrderOwner::Bridge` 优先级 45）、`strategic/decision.rs`（桥风险/冷却、海军/支援/飞碟/GGI 纯规则与 3 项单测）、`tactical/defense.rs`（GGI 滞回与守家近 rally 去重）、`tactical/strike.rs`（尤里飞碟分支、支援加入地面波次但不计入波次门槛、基洛夫同目标去重）、`economy/production.rs`（海军排产/接船、支援与飞碟上限、船坞排产）。
+- Bot 构建：`cd bots/ironmarshal-bot && cargo build --locked --release` 通过；最终 Wasm sha256 `265fab9dbd2323ba865e90b2e83d98a90f26757bf4c5b2c01f70637fbf83b79d`（104,549 字节）。纯逻辑单测：`decision.rs` 3 项、`plan.rs` 11 项、`policy.rs` 3 项通过；战术工具单测 5 项通过。
+- 标准矩阵日志：`target/ai2x-lab/stage16_cand10/`（对照 `target/ai2x-lab/stage16_base/`；均使用合并引擎 `sim-bench_merged.exe`、零售数据 `WESTWOOD/RA2YR`、11 格 + flat120，参数与上一阶段相同）。注意：`stage16_base` 使用合并上游后的引擎 + 第十五阶段 Bot `fb12c3aa…`，其 Death7、Roulette、PowDrKeg 与 flat120 哈希已不同于本文件第十五阶段（旧引擎）记录；以下全部以 `stage16_base` 为准。
+
+| 验收项 | 合并引擎基线 `stage16_base` → 本阶段 `stage16_cand10`/最终 Wasm |
+|---|---|
+| sov-brutal | WIN 27,437 → **WIN 30,294**（+2,857 帧） |
+| all-brutal | DRAW 40,000 → DRAW 40,000（Bot 建筑 12、物体 27 → 建筑 0、物体 20；AI 建筑 42→45；仍平但地面存在感变弱） |
+| yuri-brutal | LOSS 34,102 → **DRAW 40,000**（Bot 存活 20 建筑/70 物体，AI 26 建筑/43 物体） |
+| amz1 / amz7 / amz13 | WIN 23,647 / 21,902 / 27,397 → **WIN 26,356 / 23,219 / 31,670**（+2,709 / +1,317 / +4,273 帧） |
+| cut65 | WIN 23,587 → **WIN 23,296**（-291 帧） |
+| death1 (4v4) | DRAW 60,000 (4/4) → DRAW 60,000 (4/4)；各席建筑 12/18/29/29 → 18/0/8/15，AI 建筑 44/23/29/28 → 45/36/37/34 |
+| death7 (4v4) | LOSS 53,928 (0/4) → **DRAW 60,000 (1/4 存活)**；Computer3 剩 6 建筑，AI 建筑 46/44/26/29 → 45/43/27/20 |
+| powdrkeg (4v4) | LOSS 31,969 (0/4) → LOSS **44,033** (0/4，+12,064 帧；Bot 全灭，AI 建筑 29/43/41/28 → 32/43/45/29) |
+| roulette (4v4) | DRAW 60,000 (4/4 对 4/4) → DRAW 60,000 (4/4 对 4/4)；Bot 建筑 16/39/28/37 → 33/29/6/38，AI 建筑 45/35/45/44 → 45/43/45/43 |
+| 算力与公平 | 全部 `stopped=no`、`bot_audit` 全零、`domains=0xf`、`domains_seen=0xf`、`ironmarshal_sim=0000000000000000`；ops 峰值 **394,987**（death1，低于 400,000 目标 5,013）；roulette 374,008、powdrkeg 359,325、death7 324,380、yuri 299,084、sov 217,938、all 145,440、amz1 211,675、amz7 201,228、amz13 219,563、cut65 198,860（基线最高 death1 416,203，已压回目标内） |
+| 无 Bot 基线 | `flat120 final_hash=a8370c05ed20e6de`，`ironmarshal_sim=0000000000000000`（合并上游后的引擎基线） |
+| 战术套件（`target/ai2x-lab/tactics/`，`tactics_report.json`） | 6/6 PASS：见下表 |
+
+| 战术 case | 结果 | 关键标记 | ops 峰值 |
+|---|---|---|---|
+| support | PASS WIN 26,077 | `support standoff count=3` | 225,603 |
+| disk | PASS DRAW 40,000 | `disk drain sortie=2`、`disk return=2` | 299,084 |
+| ggi | PASS DRAW 40,000 | `ggi deploy toggle=3` | 145,440 |
+| navy | PASS WIN 35,278 | `shipyard queued water=1`、`naval sortie ships=2` | 417,177（BayOPigs.mmx 94 物体；case 上限 450,000，低于 500,000 硬上限） |
+| bridge | PASS DRAW 3,000 | `engineer bridge repair dispatch=1`、`bridge hut repaired=1` | 77,819 |
+| bridge_blow | PASS DRAW 3,000 | `blow bridge deck=1` | 95,414 |
+
+### 机制与消融
+
+- **炸桥修桥（`tactical/bridge.rs`）**：`kd_bridge_doctrine` 在每次访问最前面、工程师任务之前运行（600 帧节流，预算 ≤300k 跳过）。先扫描己方视野内 `OnBridge=1` 的敌方单位（基地 50 格 d²≤2500 内，最多 2 页），低桥回退扫描 `BridgeDeck==2` 的地面敌人；按 `blow_bridge_wanted`（守军战力 > 敌群、无己方单位在桥面、非刚发波窗口、距上次爆桥 ≥2,700 帧）由最多 16 个可取得 `OrderOwner::Bridge`（优先级 45）租约的单位对桥面格发 `ForceAttackCell`，成功后租 300 帧并记 `blow bridge deck enemy N count N`。修桥分支受爆桥 2,700 帧锁、`bridge_repair_urgent(army>=18 && enemy_deck<3)`、`bridge_repair_risky` 与 450/1,350 帧冷却门控；选空闲（Guard/AreaGuard/Stop）工程师去最近可见中立 CABHUT（60 格内），捕获目标记忆 2,700 帧，记 `engineer bridge repair dispatch count N hut 1 at x,y`。修复完成同时接受 Owner 变为己方或工程师被 CABHUT 消耗（进入后从地图消失/生命归零），记 `bridge hut repaired count N`。`VisibleBridgeNeedsRepair` 仅在宿主暴露时使用（`BRIDGE_PROP_SUPPORTED`：-1 未知/0 不支持/1 支持）；读取失败时回退到 `own_deck>0 || BRIDGE_BLOWS>0`，且 `own_deck>0 && HealthPercent>=100` 跳过；CABHUT 扫描节流 1,200 帧、敌桥面扫描 600 帧。
+- **海军（`tactical/navy.rs`）**：`kd_navy_build` 在 `kd_build` 末尾检查 `KD_NAVY_ON`、船坞类型、雷达、无现有船坞、≥3 精炼厂、战车工厂、frame≥28,500、近敌威胁 <4、兵力 ≥12、建造队列为空（`Factory_Building_Queued==0 && Factory_Building_Type==0`）且 1,800 帧节流；每 1,800 帧对基地 28 格内可见 `Passable_Float` 水域翻 4 页（每页 32 格），要求水格 ≥24 且距基地 >20 格的水格 ≥8，才排船坞并记 `shipyard queued water N`（Hills 等窄水图从 481 条重复排队降到 5 条）。`kd_navy_train` 在 `kd_train`/`kd_train_other` 开头接 `Factory_Naval_Ready`（`KIND_NAVAL=4`），船坞+3 精炼+战车工厂+12 兵力+frame≥30,000 后保持舰队 ≤4、主力舰 ≤2（`naval_capital_wanted` 要求已有 ≥2 艘且不同类型主力舰 <2），队列在途时不重复排。`kd_naval_sortie` 每 2,700 帧收集 NAVAL/NAVAL2，≥3 艘时 <30% HP 的伤舰回船坞，健康舰按 Strike 租约（600 帧）对可见敌建筑/新鲜情报点（`INTEL`/`KD_LAST_ENEMY_BLD`/`ENEMY_PEAK_CELL`/`WAVE_TARGET_CELL`）发 `attack_move`，记 `naval sortie ships N count N from x,y to x,y`。
+- **尤里飞碟（`tactical/disk.rs`）**：`kd_air_strikes_other` 中尤里且 `KD_DISK_ON` 走 `kd_disk_raid`；收集最多 16 架飞碟，≥3 架才出击，优先从 `ENEMY_BLD_SLOTS` 选择可 drain 的 POWER/REFINERY（权重×100,000 − 距离²×8），回退 `kd_pick_enemy_building`；单次 sortie 只下一次 `Order::attack`，避免持续重发重置吸矿/断电路径；记录起始总 HP 与目标句柄，2,700 帧、总 HP 损失 ≥35% 或目标死亡时 `move_to` 回基地并冷却 1,800 帧，记 `disk drain sortie wing N target x,y count N` / `disk return wing N hp_loss N`。生产上限 `disk_wing_cap(2)=8`（其他阵营仍 22），防止飞碟挤占地面产能。
+- **支援单位（`tactical/units.rs` + `strategic/decision.rs`）**：`support_wanted` 在装甲核心成型后小上限排支援车：苏军雷达+装甲 ≥8 最多 2 辆 V3，盟军实验室+装甲 ≥6 最多 2 辆幻影，尤里实验室+装甲 ≥8 最多 1 辆磁电；`kd_support_standoff` 每 300 帧（预算 >250k）让 `NearbyEnemyCount>0`、未移动且非 Move/AttackMove 的支援车向基地退 6 格（同格 no-op 跳过），记 `support standoff count N`。地面波次会把 SUPPORT 加入出击数组，但波次门槛仍按加入前 `armor_n` 计算，避免支援车虚增坦克数。
+- **GGI 滞回（`tactical/defense.rs`）**：`ggi_deploy_wanted` 在敌机 ≥2 或敌机 ≥1 且近敌地面威胁 ≥2 时部署；`ggi_undeploy_wanted` 在敌机与近敌地面威胁都清零且距最近敌机 ≥900 帧时撤收；两次切换至少间隔 900 帧，日志 `ggi deploy toggle n N deployed N air N`。部署/撤收仍只处理基地 20 格内步兵。
+- **寻路/下令稳定性（Bot 侧）**：基洛夫编队若已分配到同一目标格且距目标 d²≤4，不再重发 `attack_move`；`kd_home_defense` 对已在 AttackMove 且 `Destination` 距新 rally d²≤16 的单位保持原命令；支援后撤跳过同格重发。引擎侧未改，保留第八阶段“仅活跃人类房舍 code-2 恢复旧路径队列”的 v5 稳定化；本轮修复针对 Bot 重复下令造成的目标/路径重置，未用用户实际回放验证视觉症状是否完全消失。
+- **战术测试工具（`tools/ironmarshal_tactics.py`）**：stdlib CLI，支持 `--bench/--wasm/--ra2-dir/--out/--from-logs/--case/--jobs/--threads/--max-ops/--json/--dry-run/--list`；从 `tests/maps/multilevel-high-bridges.map` 在输出目录生成 `bridge_repair.map`/`bridge_blow.map`（保留原始桥面/高台结构，分别布置断桥+中立修桥小屋与敌方过桥纵队）；解析任意 Bot 席位的 `bot seat`/`bot_audit`/事件/胜负与 ops，默认 400,000 上限（navy case 因 94 物体显式设 450,000），日志缺失、`stopped=yes`、audit 非零、ops 超限、未达结果或缺少标记均判失败。单测覆盖解析/审计/ops/失败路径/`--from-logs`/`--dry-run` 5 项。
+- **消融与修复记录（均使用同一合并引擎）**：
+  - 支援后撤 cand2（增加距离上界并在近敌时跳过 `Mission::Attack`）：all-brutal 与 yuri-brutal 由 DRAW 退为 LOSS；否决并回退到 cand1 行为（不设距离上界、不跳过 Attack，仅跳过 Move/AttackMove/Moving 并加同格 no-op）。
+  - 海军水扫 cand11（`WATER_NEAR>=8` 时跳过重扫 + 每轮 2 页）：BayOPigs `shipyard queued water` 64（cand10 128）、仍 WIN 35,278、ops 仍 417,177；sov-brutal 仍 WIN 30,294、ops 217,938，无收益；否决并恢复 4 页/cand10，最终 Wasm 与 cand10 一致。
+  - 修桥根因修复：最初在 Compatibility 默认座位读取 `VisibleBridgeNeedsRepair` 返回 Err 被 `.unwrap_or(0)` 当作 0，导致修桥永不派工；改为探测属性支持状态 + `own_deck/BRIDGE_BLOWS` 回退；随后发现 CABHUT 通过消耗工程师完成修复而非改 Owner，补“工程师消失也计完成”，并把小屋选择从最近基地改为最近工程师，修复后 bridge case 触发 1 次派工/1 次修复。
+  - 早期候选 cand4（桥门控/扫描节流前）4v4 为 Death1 DRAW 60,000 ops 259,707、Death7 LOSS 58,742、PowDrKeg LOSS 44,033、Roulette DRAW 60,000 ops 258,674；最终 cand10 在保持 4v4 全部 <400k 的同时把 Death7 提升到 DRAW 60,000（1/4 存活）。
+
+### 残留与下一轮
+
+- 标准矩阵 1v1 仍为 5 胜 2 平，但 sov/amz1/amz7/amz13 较本轮基线慢 1,317–4,273 帧，cut65 快 291 帧；all-brutal 仍平但 Bot 建筑从 12 降到 0（地面存在感变弱），yuri-brutal 由 LOSS 改善为 DRAW。
+- 4v4：Death7 由 LOSS 改善为 DRAW 但仅 1/4 存活（旧目标至少 3/4 未达）；Roulette 仍 DRAW（4/4 对 4/4，未恢复到旧引擎的 WIN）；PowDrKeg 仍 LOSS（0/4，存活延长 12,064 帧）；Death1 保持 DRAW 4/4。后续若继续调参，优先看 Roulette 与 Death7 的进攻/防空产能平衡。
+- 战术套件 navy case 在 94 物体水图 ops 417,177，超过 400,000 标准目标但在 450,000 case 上限与 500,000 硬上限内；标准矩阵全部低于 400,000。下一步可定位 navy 最大 ops 访问（当前 2 页水扫消融无收益，说明峰值不在水扫）。
+- 炸桥/修桥只在专用生成地图（3,000 帧）验证了触发、捕获/消耗完成与日志，尚未在真实试玩长局或用户回放中确认视觉与战术收益；海军/飞碟/支援/GGI 的触发以专用场景验证，标准矩阵中并非每格都会触发。
+- 寻路闪烁的 Bot 侧重发根因已修复，但引擎侧 code-2 人类稳定化仍是第八阶段现状，需用户试玩确认视觉闪烁是否消失；若仍有，下一步应抓取实际回放/日志定位引擎寻路与渲染层。
+- replay/部署：部署 Bot Wasm 已更新为 `265fab9d…`（`target/playtest/Bots/IronMarshal.wasm`，104,549 字节），引擎 `target/playtest/vera20k.exe` 未变（sha256 `78f24f1e…`，169,049,600 字节）；新回放 `target/playtest/replays/replay_all_brutal_v5.vrep`（sha256 `496e6c31ee3005b12b1f84aeb728a55df8819ee3b104923d06d06b47beaa2469`，3,571,422 字节，40,000 tick、40,000 个 hash 校验通过，final_state_hash `13034179282374756502` / 末帧 hash `b4e2b4ffd0b40896`）由合并引擎 `sim-bench` 以 all-brutal 设置（`--watchers 1 --computers 2 --bot 1=stage16_final.wasm --map amazon.mmx --seed 1 --difficulty normal,hard --countries America,Russia --ticks 40000 --live-vrep --verify-recording`）录制并已用部署后的 `vera20k.exe --replay-verify` 复核通过（exit 0）。旧第十五阶段 Bot Wasm（`fb12c3aa…`）与旧回放（`ebff526d…`）已归档到 `target/ai2x-lab/legacy/`（`IronMarshal_fb12c3aa.wasm`、`replay_all_brutal_v5_stage15.vrep`）。

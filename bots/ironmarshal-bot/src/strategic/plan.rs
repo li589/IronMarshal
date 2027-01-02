@@ -579,6 +579,7 @@ pub(crate) enum OrderOwner {
     Strike,
     Defense,
     Recovery,
+    Bridge,
 }
 
 impl OrderOwner {
@@ -590,6 +591,7 @@ impl OrderOwner {
             OrderOwner::Strike => 3,
             OrderOwner::Defense => 4,
             OrderOwner::Recovery => 5,
+            OrderOwner::Bridge => 6,
         }
     }
 
@@ -600,6 +602,7 @@ impl OrderOwner {
             3 => OrderOwner::Strike,
             4 => OrderOwner::Defense,
             5 => OrderOwner::Recovery,
+            6 => OrderOwner::Bridge,
             _ => OrderOwner::None,
         }
     }
@@ -612,6 +615,7 @@ impl OrderOwner {
             OrderOwner::Defense => 40,
             OrderOwner::Strike => 40,
             OrderOwner::Recovery => 50,
+            OrderOwner::Bridge => 45,
         }
     }
 }
@@ -923,15 +927,24 @@ mod tests {
         assert!(lease.can_claim(OrderOwner::Strike, 200));
         assert!(lease.can_claim(OrderOwner::Defense, 200));
         assert!(lease.can_claim(OrderOwner::Recovery, 200));
+        assert!(lease.can_claim(OrderOwner::Bridge, 200));
         assert!(lease.can_claim(OrderOwner::Scout, 400));
         lease.release(OrderOwner::Defense);
         assert!(lease.active(200));
         lease.release(OrderOwner::Strike);
         assert!(!lease.active(200));
         assert_eq!(OrderOwner::from_code(OrderOwner::Defense.code()), OrderOwner::Defense);
+        assert_eq!(OrderOwner::from_code(OrderOwner::Bridge.code()), OrderOwner::Bridge);
         assert!(OrderOwner::Defense.priority() >= OrderOwner::Strike.priority());
+        assert!(OrderOwner::Bridge.priority() > OrderOwner::Defense.priority());
+        assert!(OrderOwner::Recovery.priority() > OrderOwner::Bridge.priority());
         assert!(OrderOwner::Strike.priority() > OrderOwner::Escort.priority());
         assert!(OrderOwner::Escort.priority() > OrderOwner::Scout.priority());
+        let mut bridge = OrderLease::default();
+        bridge.claim(7, OrderOwner::Bridge, 100, 300);
+        assert!(!bridge.can_claim(OrderOwner::Defense, 200));
+        assert!(!bridge.can_claim(OrderOwner::Strike, 200));
+        assert!(bridge.can_claim(OrderOwner::Recovery, 200));
     }
 
     #[test]

@@ -11,95 +11,126 @@ assigning workers and report ongoing operations. Never kill a compile or another
 task's process. Describe incomplete work honestly; do not rerun checks to beautify
 the handoff. Small completed tasks need only their final result.
 
-## Active checkpoint (2027-01-02, AI 2.x stage 15)
+## Active checkpoint (2027-01-03, AI 2.x stage 16)
 
-- Branch `feature/ai2x-base` merged `main` `a58d09643e` (stage 14 ops cache),
-  then stage 15 base relocation/siting/multi-base changes were validated and
-  fast-forwarded into `main`; worktree/branch removed after push.
-- Change (no engine change, still canonical `ironmarshal-sim-v5`):
-  - `adapter/units.rs` + `lib.rs`: `owned_on_map` filters `OnMap=1` so an MCV
-    still held in factory limbo (`Cell=0,0`) is not treated as on-map.
-  - `economy/production.rs`: `kd_vehicle_exit_watch` clears a sustained
-    blocked war-factory exit (ready product held >=600f): sells cheapest own
-    building covering the stock exit cell (factory Location +5,+1) or scatters
-    own army/harvesters within 4 cells of the exit; `kd_expand_strong` +
-    `kd_expand_mcv_due` safe multi-base gate (`ECO_EXPANSION_ON=true`, frame
-    >=35000, single yard, no MCV, war factory, >=3 refineries, army >=16, not
-    Defend, THREAT_NEAR <2, no relocation/expansion, cooldowns, depot_ok for
-    Allied/Yuri, Money >=3000 at idle factory window); Soviet service depot
-    queued only after plan_slot<0 with lab+radar+war, strong gate and Money
-    >=1500.
-  - `economy/legacy.rs`: `expansion_move` uses `owned_on_map`, waits while the
-    MCV is inside a war-factory 5x3 footprint before issuing Move, penalizes
-    targets within 400 d2 of remembered `INTEL_CELL`/`ENEMY_PEAK_CELL`,
-    tightens arrival to d2<=4, scatters escort units (within 8 cells to a
-    12-cell ring) before deploy, widens retry rings, clears lost-MCV state.
-  - `operations/recovery.rs`: `relocate_move` collects all own MCVs and picks
-    the one nearest `PREV_YARD_CELL` when multiple exist.
-  - `runtime/mod.rs`: `expansion_move` only runs when `EXPAND_CELL !=0` or
-    within 20,000 frames of `EXPAND_QUEUED_FRAME` (and budget >300k).
-  - `runtime/state.rs`: `ECO_EXPANSION_ON=true`, exit-watch statics.
-  - Docs: `AI-2.0-VALIDATION.md` / `AI-2.0-ARCHITECTURE.md` stage 15 section,
-    mechanisms, ablations, matrix and deployment hashes.
+- Branch `feature/ai2x-tactics` based on `origin/main` `d061674606` (merged
+  upstream `baaedbb12b`); stage 16 changes validated and fast-forwarded into
+  `main`; worktree/branch removed after push.
+- Change (no engine change, still canonical `ironmarshal-sim-v5`, SDK pin and
+  retail data unchanged):
+  - New `tactical/bridge.rs`: active bridge demolition (`ForceAttackCell` on
+    visible `OnBridge` enemy groups near home, low-bridge fallback
+    `BridgeDeck==2`, `blow_bridge_wanted` mutex/risk gate, 2,700f blow lockout,
+    `OrderOwner::Bridge` priority 45 lease 300f) and repair (free engineer
+    captures nearest visible neutral CABHUT within 60 cells, 450/1350f
+    cooldown, 2,700f target memory; completion counts owner change or engineer
+    consumed by hut). `VisibleBridgeNeedsRepair` compatibility fallback:
+    `BRIDGE_PROP_SUPPORTED` -1/0/1 plus `own_deck>0 || BRIDGE_BLOWS>0`; skip
+    when `own_deck>0 && hut HP>=100`. Logs `blow bridge deck enemy N count N`,
+    `engineer bridge repair dispatch count N hut 1 at x,y`,
+    `bridge hut repaired count N`; hut scan 1,200f, deck scan 600f.
+  - New `tactical/navy.rs`: shipyard queued at end of `kd_build` after radar,
+    >=3 refineries, war factory, frame>=28500, threat<4, army>=12, empty
+    building queue (`Factory_Building_Queued==0 && Factory_Building_Type==0`),
+    1,800f throttle, 4-page 28-cell visible `Passable_Float` scan requiring
+    water>=24 and far-water>20 cells >=8; `kd_navy_train` takes
+    `KIND_NAVAL=4`, cap 4 ships / 2 capital ships, frame>=30000; sortie every
+    2,700f sends healthy ships (>=30% HP) attack-move to visible building or
+    fresh intel, hurt ships return to shipyard, Strike lease 600f. Logs
+    `shipyard queued water N`, `naval sortie ships N count N from x,y to x,y`.
+  - New `tactical/disk.rs`: Yuri discs run drain sorties from
+    `kd_air_strikes_other`: >=3 discs, target visible drainable POWER/REFINERY
+    from `ENEMY_BLD_SLOTS` (score weight*100000 - d2*8, fallback
+    `kd_pick_enemy_building`), one attack order per sortie, return on 2,700f /
+    >=35% HP loss / target death, 1,800f cooldown; wing cap 8
+    (`disk_wing_cap(2)=8`), logs `disk drain sortie` / `disk return`.
+  - New `tactical/units.rs` + `decision::support_wanted`: Soviet V3 (radar,
+    armor>=8, cap 2), Allied Mirage (lab, armor>=6, cap 2), Yuri Magnetron (lab,
+    armor>=8, cap 1); `kd_support_standoff` every 300f (budget >250k) steps
+    stationary support units with nearby enemies 6 cells toward home, skipping
+    Move/AttackMove/Moving and same-cell no-op; ground wave carries SUPPORT but
+    gate uses pre-support `armor_n`.
+  - `tactical/defense.rs`: GGI deploy hysteresis (`air>=2 || air>=1&&threat>=2`,
+    undeploy when air=0/threat=0 for >=900f, >=900f between toggles); home
+    defense keeps AttackMove units whose `Destination` is d2<=16 from the new
+    rally.
+  - `tactical/strike.rs`: Kirov formation skips re-issuing attack-move when
+    already assigned to the same dest with d2<=4 (Bot-side path reset fix).
+  - `strategic/decision.rs` 3 tests, `plan.rs` 11 tests, `policy.rs` 3 tests;
+    new `tools/ironmarshal_tactics.py` + `tools/tests/test_ironmarshal_tactics.py`
+    (5 tests) with 6 tactical cases.
+  - Docs: `AI-2.0-VALIDATION.md` / `AI-2.0-ARCHITECTURE.md` stage 16 section,
+    mechanisms, ablations, matrix, deployment hashes.
 - Validation (literal):
   - `cd bots/ironmarshal-bot && cargo build --locked --release` OK; final Wasm
-    sha256 `fb12c3aa5bd2378434e9425fb85c110c20cfd4c5957b51ebdd5b3550b6303cd1`
-    (92,601 bytes).
-  - Final standard matrix logs `target/ai2x-lab/stage15_final/` (11 matches +
-    flat120, retail `WESTWOOD/RA2YR`), compared with stage 14
-    `stage14_final`: all match ticks, winners, per-seat buildings/units/spent,
-    `bot_audit` all zero, `domains=0xf`, `domains_seen=0xf`,
-    `ironmarshal_sim=0000000000000000` are identical; all `stopped=no`;
-    flat120 `final_hash=d1d94e344859438c`, sim=0.
-  - Ops peaks (stage 14 -> stage 15): max **365,921** (death1, +72, 34,079
-    under 400k target); powdrkeg 347,590 -> 347,658; roulette 324,496 ->
-    324,576; death7 287,829 -> 287,925; sov 218,445 -> 218,524; all 202,260 ->
-    202,299; yuri 274,576 -> 274,601; amz1 216,319 -> 216,340; amz7 226,820 ->
-    226,841; amz13 241,191 -> 241,270; cut65 237,611 -> 237,632.
-  - Expansion validation (shipping Wasm): `target/ai2x-lab/stage15_expand_test/death_yuri_2v2.log`
-    (2v2 Death.mmx, teams 1,1,2,2, normal x4, seed 1, countries
-    Yuri,Russia,Russia,Russia, bot 1=final Wasm): `expansion mcv queued`
-    tick 35416, `moving to ore 108,111 yard 95,79 d2 1193` tick 36316,
-    `escort scatter units 2` + `deploy try 1 mcv 108,111` tick 37216,
-    `expansion yard deployed count 1` tick 37366; match WIN tick 40269,
-    stopped=no, bot_audit zero, domains=0xf, ironmarshal_sim=0, ops_max=298296.
-  - Ablations: WIP early expansion candidate 4 (18k, refs>=3, money>=5000,
-    army>=20, Soviet depot 15k, broad exit corridor placement penalty)
-    regressed roulette WIN->DRAW 60000, death1 4/4->2/4 defeated, sov
-    WIN 34947->DRAW 40000; rejected (removed corridor penalty, keep active exit
-    watcher). Strict gate (refs>=4/money>=8000/army>=24) never fired because
-    4v4 idle-window money stays 0-517 after 35k. Late saving gate (>=52k)
-    changed death1/death7 per-seat stats without deploying MCV; rejected.
-    Team early depot insurance (`DEPOT_TEAM_EARLY_ON` + active team detection)
-    regressed roulette WIN->DRAW 60000 with ops 418194 and death7 DRAW->LOSS
-    41996; rejected, flag stays false.
+    sha256 `265fab9dbd2323ba865e90b2e83d98a90f26757bf4c5b2c01f70637fbf83b79d`
+    (104,549 bytes).
+  - Standard matrix logs `target/ai2x-lab/stage16_cand10/` vs merged-engine
+    baseline `stage16_base/` (11 matches + flat120, retail `WESTWOOD/RA2YR`,
+    `sim-bench_merged.exe`): all `stopped=no`, `bot_audit` zero,
+    `domains=0xf`, `domains_seen=0xf`, `ironmarshal_sim=0000000000000000`.
+    Results base -> candidate: sov WIN 27437 -> WIN 30294; all DRAW 40000 ->
+    DRAW 40000 (Bot buildings 12 -> 0, objects 27 -> 20); yuri LOSS 34102 ->
+    DRAW 40000; amz1 WIN 23647 -> WIN 26356; amz7 WIN 21902 -> WIN 23219;
+    amz13 WIN 27397 -> WIN 31670; cut65 WIN 23587 -> WIN 23296; death1 DRAW
+    60000 4/4 -> DRAW 60000 4/4; death7 LOSS 53928 (0/4) -> DRAW 60000 (1/4,
+    Computer3 6 buildings); powdrkeg LOSS 31969 -> LOSS 44033; roulette DRAW
+    60000 4/4 -> DRAW 60000 4/4.
+  - Ops peaks (candidate): death1 **394,987** (max, 5,013 under 400k target),
+    roulette 374,008, powdrkeg 359,325, death7 324,380, yuri 299,084, sov
+    217,938, all 145,440, amz1 211,675, amz7 201,228, amz13 219,563, cut65
+    198,860. Baseline death1 was 416,203.
+  - flat120 `final_hash=a8370c05ed20e6de`, sim=0 (merged upstream engine
+    baseline; old `d1d94e344859438c` was pre-merge).
+  - Tactical suite 6/6 PASS (`target/ai2x-lab/tactics/`,
+    `target/ai2x-lab/tactics_report.json`): support WIN 26077 ops 225603
+    (`support standoff count=3`); disk DRAW 40000 ops 299084
+    (`disk drain sortie=2`, `disk return=2`); ggi DRAW 40000 ops 145440
+    (`ggi deploy toggle=3`); navy WIN 35278 ops 417177 on BayOPigs.mmx
+    (94 objects; case cap 450,000, below 500k hard limit; `shipyard queued
+    water=1`, `naval sortie ships=2`); bridge DRAW 3000 ops 77819
+    (`engineer bridge repair dispatch=1`, `bridge hut repaired=1`);
+    bridge_blow DRAW 3000 ops 95414 (`blow bridge deck=1`). Unit tests:
+    decision 3, plan 11, policy 3, tactics 5 passed.
+  - Ablations/fixes: support cand2 (distance cap + skip Attack) regressed
+    all/yuri DRAW->LOSS, reverted to cand1 behavior; navy water-scan cand11
+    (skip when WATER_NEAR>=8 + 2 pages) same BayOPigs result/ops 417177 and sov
+    ops 217938, no gain, reverted to 4 pages/cand10; bridge `VisibleBridgeNeedsRepair`
+    Compatibility Err -> fallback fixed, CABHUT engineer-consumption completion
+    and nearest-engineer hut selection fixed.
 - Deployed playtest build:
   - Engine `target/playtest/vera20k.exe` unchanged sha256
-    `a2eff88f9d11dfbac448520420ab97adba077f3d2b7206d76b70ec72db4bfd31`
-    (166,830,592 bytes).
+    `78f24f1e9c26b870cbdfa57f8363b517e2bd8440eb0d8dbe8d8f43c5a9704ced`
+    (169,049,600 bytes).
   - Bot `target/playtest/Bots/IronMarshal.wasm` updated to sha256
-    `fb12c3aa5bd2378434e9425fb85c110c20cfd4c5957b51ebdd5b3550b6303cd1`
-    (92,601 bytes). Game must be restarted to load the new Wasm.
+    `265fab9dbd2323ba865e90b2e83d98a90f26757bf4c5b2c01f70637fbf83b79d`
+    (104,549 bytes). Game must be restarted to load the new Wasm.
   - Replay `target/playtest/replays/replay_all_brutal_v5.vrep` updated to
-    sha256 `ebff526dde8992bc4a8b5420526b95760d3a719e3f28b4c80957fed63cb6fefd`
-    (3,607,587 bytes, 40,000 ticks, 40,000 hashes checked, final_state_hash
-    17535331470507611422 / `f35a0310f655951e`); verified with deployed
+    sha256 `496e6c31ee3005b12b1f84aeb728a55df8819ee3b104923d06d06b47beaa2469`
+    (3,571,422 bytes, 40,000 ticks, 40,000 hashes checked, final_state_hash
+    13034179282374756502 / final frame hash `b4e2b4ffd0b40896`); recorded and
+    verified with merged `sim-bench`, then verified with deployed
     `vera20k.exe --replay-verify` exit 0.
-  - Old stage 14 bot Wasm `b5ca2e5b…` and old replay `233edfb6…` archived in
-    `target/ai2x-lab/legacy/` (`IronMarshal_b5ca2e5b.wasm`,
-    `replay_all_brutal_v5_stage14.vrep`).
+  - Old stage 15 bot Wasm `fb12c3aa…` and old replay `ebff526d…` archived in
+    `target/ai2x-lab/legacy/` (`IronMarshal_fb12c3aa.wasm`,
+    `replay_all_brutal_v5_stage15.vrep`).
 - Residuals / next:
-  - Expansion only fires on true surplus; standard 4v4 keeps credits pinned
-    near zero so matrix is unchanged. Yuri 2v2 rich game validated end to end;
-    Soviet service-depot path not yet observed in standard/rich tested cells
-    (Soviet rich games tended to lose their yard first) — worth a dedicated
-    long/rich Soviet validation later.
-  - Ops target met (max 365,921 < 400,000).
-  - Remaining feedback: bridge destroy/repair (legacy `bridge_doctrine` not
-    wired), navy/UFO/unit tactics and tactical test tooling, pathfinding
-    flicker; map profile, estimator/trigger cooldown, offline tuning.
-  - `.workbuddy/` left untouched. Retained evidence: `target/ai2x-lab/stage15_final/`,
-    `stage14_final/`, `stage13_final/`, `stage15_expand_test/`,
-    `stage15_final.wasm`, `stage15_strong2.wasm`, `ops_cand*`, `stage14_cand*`,
-    `legacy/`, `bin/`, scripts, `target/playtest/`, `target/brutal-lab/`,
-    `target/scale/`.
+  - Death7 DRAW only 1/4 survives (old >=3/4 bar not met); Roulette DRAW 4/4
+    (not old WIN); PowDrKeg LOSS 44033 (0/4); Death1 DRAW 4/4; all-brutal DRAW
+    but Bot buildings 0 vs baseline 12; 1v1 all win/draw but sov/amz1/amz7/amz13
+    slower by 1,317-4,273 frames, cut65 291 faster.
+  - Navy tactical case ops 417,177 >400k standard target but under 450k case
+    cap/500k hard limit; standard matrix all <400k. Water-scan ablation no
+    gain, peak is elsewhere.
+  - Bridge/navy/disk/support/GGI verified in targeted scenarios (bridge maps
+    3,000 ticks synthetic), not yet visually confirmed in long user playtest;
+    Bot-side pathfinding flicker re-issue fixes need user confirmation (engine
+    code-2 human stabilization unchanged from stage 8).
+  - Remaining: pathfinding flicker visual confirmation, map profile, estimator
+    / trigger cooldown, offline tuning.
+  - `.workbuddy/` left untouched. Retained evidence: `target/ai2x-lab/stage16_base/`,
+    `stage16_cand10/`, `stage16_final.wasm`, `tactics/`, `tactics_report.json`,
+    `bridge_maps/`, `replay_stage16.vrep`, `replay_stage16.log`,
+    `replay_stage16_verify.log`, `stage15_final/`, `stage14_final/`,
+    `stage13_final/`, `stage15_expand_test/`, `legacy/`, `bin/`, scripts,
+    `target/playtest/`, `target/brutal-lab/`, `target/scale/`.

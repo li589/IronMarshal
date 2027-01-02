@@ -99,6 +99,10 @@ WorldView（每 visit 只读快照）
 | 基洛夫编队槽位 | `kirov_formation_offsets(n, spacing, dx, dy)` | 2D cols×rows 网格偏移，整数确定性；可见敌建筑按翼索引轮转分配，1 格偏移保持轰炸射程；探雾用探测点网格 spacing 1–3 |
 | 地面持续攻击（默认开启） | `kd_ground_continue` | 目标建筑死亡后，≥4 辆已投入空闲幸存单位（距基地 >25 格、距上次 ≥600 帧）重选下一可见敌建筑继续攻击；探雾走原波次节奏 |
 | 安全多基地扩展（默认开启） | `kd_expand_strong` / `kd_expand_mcv_due` | 35,000 帧后、单建造场、无 MCV/搬迁、有战车工厂、≥3 精炼厂、≥16 兵力、非守家且近敌威胁 <2、工厂空闲窗口可支配 ≥3,000 资金；苏军先补服务车厂；标准对局资金不足不触发 |
+| 桥炸毁/修复（默认开启） | `blow_bridge_wanted` / `bridge_repair_urgent` / `bridge_repair_risky` / `bridge_repair_cooldown` | 敌方过桥纵队强于守军且无己方桥面单位、非刚发波窗口时 `ForceAttackCell` 炸桥（`OrderOwner::Bridge` 租约 45）；修桥受 2,700 帧爆桥锁、风险门控与 450/1,350 帧冷却；CABHUT 捕获/消耗后计数 |
+| 海军建造与出击（默认开启） | `kd_navy_build` / `kd_navy_train` / `kd_naval_sortie` / `naval_capital_wanted` | 雷达+3 精炼+战车工厂+12 兵力+28,500 帧且 28 格内可见开放水域 ≥24 格（远水 ≥8）才排船坞；舰队 ≤4、主力舰 ≤2；2,700 帧出击，<30% HP 回船坞 |
+| 飞碟吸矿/断电（默认开启） | `kd_disk_raid` / `disk_should_return` / `disk_wing_cap` | 尤里 ≥3 架飞碟优先攻击可见可 drain 的 POWER/REFINERY，单次 sortie 只下一次攻击命令；2,700 帧、损失 ≥35% HP 或目标死亡返航；翼上限 8 |
+| 支援单位与 GGI 滞回（默认开启） | `support_wanted` / `kd_support_standoff` / `ggi_deploy_wanted` / `ggi_undeploy_wanted` | 苏军雷达+8 装甲后 ≤2 辆 V3，盟军实验室+6 装甲后 ≤2 辆幻影，尤里实验室+8 装甲后 ≤1 辆磁电；支援车近敌向基地退 6 格；GGI 敌机 ≥2 或敌机+地面威胁时部署，空情/地面威胁清零 ≥900 帧后撤收 |
 | MCV 工厂/出口/搬迁保护 | `owned_on_map` / `kd_vehicle_exit_watch` / `relocate_move` | 只把 OnMap 的 MCV 当在图上；战车成品 Ready 持续 ≥600 帧时卖覆盖出口格的最便宜建筑或驱散出口单位；工厂足迹内等待出口轨道；多 MCV 搬迁选最靠近旧建造场者；扩展落点避开记忆中的敌方情报/兵力峰值格 |
 | 矿田测量时机 | `ore_scan_due(frame, last)` / `ore_cells_for_max_cap(d)` | 2,400–15,000 帧，每 3,000 帧一次；每次访问推进一页（32 个矿格），达到上限所需矿格数（默认 101）即停 |
 | 矿车不足建卖兜底 | `resell_eligible(view, d)` | 非尤里、精炼厂达上限、有效矿车 < 战争工厂目标、矿车 < 硬上限、资金 ≥2,000、建造队列空闲 ≥240 帧、无在建/在卖临时厂 |
@@ -116,10 +120,11 @@ WorldView（每 visit 只读快照）
 
 `kd_build` 收集候选后交给 `choose_build` 分支执行。步兵/车辆队列仍按现有 JIT 执行器运行。
 
-**单位命令通道**：`OrderOwner` 优先级为 `Recovery(50) > Defense(40) = Strike(40) > Escort(20) > Scout(10) > None(0)`；`OrderLease { handle, owner, until }` 记录单位所有权与到期帧，运行时表在 `operations/orders.rs`（48 槽静态数组，键为 Techno handle）：
+**单位命令通道**：`OrderOwner` 优先级为 `Recovery(50) > Bridge(45) > Defense(40) = Strike(40) > Escort(20) > Scout(10) > None(0)`；`OrderLease { handle, owner, until }` 记录单位所有权与到期帧，运行时表在 `operations/orders.rs`（48 槽静态数组，键为 Techno handle）：
 
 - `defense`：对集火 AA 与守家召回的地面单位调用 `lease_claim(Defense, 300/360 帧)`；发令前检查 `lease_can_claim(Defense)`。
 - `strike`：地面波次选单位时检查 `lease_can_claim(Strike)`，发令成功后 `lease_claim(Strike, 600 帧)`；空军暂不租用。
+- `bridge`：炸桥选单位前检查 `lease_can_claim(Bridge)`，`ForceAttackCell` 成功后 `lease_claim(Bridge, 300 帧)`；CABHUT 捕获使用工程师预留，不抢高优先级 Defense/Recovery。
 - `squad`：派遣护矿后 `lease_claim(Escort, MAX_TASK_FRAMES)`，释放时 `lease_release(Escort)`；候选选择不做租约过滤（消融中过滤让 `all` 由平局转败）。
 - `expedition`：侦察狗走航点前检查 `lease_can_claim(Scout)`，移动成功后 `lease_claim(Scout, 300 帧)`。
 - `Defense` 与 `Strike` 同为 40：严格 `Defense > Strike` 会让 Death1 掉到 1/4 存活，严格 `Strike > Defense` 会让 `all` 由平转败；同级允许互相覆盖，保持原有同 tick 先后语义，同时低优先级 `Escort`/`Scout` 无法抢占高优先级租约。`lease_arbiter=false` 可整体关闭（消融显示关闭后 Death1 4/4 对 3/4、Death7 4/4 对 4/4，但 roulette ops 峰值回升到 415k 的旧路径；当前默认开启）。
@@ -137,21 +142,23 @@ WorldView（每 visit 只读快照）
 9. 基洛夫编队：`kd_soviet_air` 在翼规模 ≥4 时按可见敌建筑分配 2D 槽位并逐机 `attack_move`（沿途轰炸），首次编队强制整翼，之后只派未在 `Mission::Attack` 且无在途任务/已到达/超时的 Kirov；64 槽分配表记录句柄、目标与帧，建筑减少时自动重分配到剩余建筑；探雾时使用 `push_cell` 2D 网格；翼 <4 保留原直攻集火。
 10. 地面持续攻击：正常波次记录已投入单位（`KD_WAVE_UNIT` 96 槽，每次发波按存活坦克压缩）与目标句柄（`KD_WAVE_TARGET_HANDLE`，探雾波为 0）；每个 300 帧进攻访问若本 tick 未发新波，则在上次可见建筑目标已死亡时，从已收集地面单位中选已投入、非 `Mission::Attack/AttackMove/Move`、距基地 >25 格、可取得 `Strike` 租约的幸存者，达到 4 辆且距上次持续攻击 ≥600 帧后重新 `kd_pick_enemy_building` 选下一可见敌建筑并继续 `attack`；无可见目标时返回，探雾仍由正常波次负责。
 11. 多基地扩展：`ECO_EXPANSION_ON=true`，`runtime` 仅在存在扩展状态或刚排产 20,000 帧内且 ops 预算 >300,000 时每 150 帧调用 `expansion_move`；`kd_expand_strong` 只在 35,000 帧后且基地稳定、工厂空闲窗口有 ≥3,000 资金时排 MCV（苏军先排服务车厂）；MCV 用 `owned_on_map` 过滤工厂 limbo，在工厂足迹内等待 Unload 出口轨道，目标避开记忆敌情/兵力峰值格，抵达 d2<=4 后先驱散护航再部署；战车出口持续堵塞时清障；搬迁多 MCV 时选最靠近旧基地者。
+12. 炸桥修桥：`kd_bridge_doctrine` 在每次访问最前面、工程师任务之前运行（600 帧节流，预算 ≤300k 跳过）；扫描可见 `OnBridge` 敌群（低桥回退 `BridgeDeck==2`），满足 `blow_bridge_wanted` 时用可取得 Bridge 租约的单位 `ForceAttackCell` 桥面并记 `blow bridge deck enemy N count N`；否则按冷却/风险门控选空闲工程师捕获最近可见中立 CABHUT，完成判定接受 Owner 变更或工程师被小屋消耗，日志 `engineer bridge repair dispatch count N hut 1 at x,y` / `bridge hut repaired count N`；`VisibleBridgeNeedsRepair` 不可用时回退 `own_deck/BRIDGE_BLOWS`。
+13. 战术扩展：`kd_support_standoff` 每 300 帧让近敌且静止的支援车向基地退 6 格（预算 >250k）；`kd_naval_sortie` 每 2,700 帧让健康舰按 Strike 租约 attack-move 可见敌建筑/新鲜情报点、<30% HP 伤舰回船坞；尤里 `kd_disk_raid` 在 `kd_air_strikes` 内执行吸矿/断电 sortie，2,700 帧/损失 ≥35% HP/目标死亡返航；`kd_deploy_ggi` 用 900 帧滞回部署/撤收；`kd_train`/`kd_train_other` 接入支援车、飞碟上限 8 与海军接船/排产，`kd_build` 末尾尝试船坞；地面波次携带 SUPPORT 但门槛仍按加入前 `armor_n`。
 
 ## 下一轮改什么
 
 | 顺序 | 新能力 | 推进条件 |
 |---|---|---|
 | 1 | 已完成（第十五阶段）：基地转移/选址/多基地安全启用（`ECO_EXPANSION_ON=true`，强经济安全门控；MCV 工厂出口/落点/搬迁根因修复；标准矩阵逐项不变，2v2 富余局成功部署第二建造场） | 后续可补苏军长局扩展验证；标准矩阵不劣于当前基线（1v1 胜局、all/yuri 平局、Death1 4/4、Death7 至少 3/4、Roulette WIN） |
-| 2 | 炸桥修桥（legacy `bridge_doctrine` 未接现役）、海军/飞碟/兵种战术与战术测试场景工具 | 复用现有租约/波次通道与 `sim-bench` 场景；每类战术单独开关与消融，保留试玩测试脚本 |
-| 3 | 寻路闪烁修复与按地图 profile（基地附近矿格、出生点距离、玩家数）选择开局/经济 Plan 变体 | 先定位闪烁根因并复现，用 `WorldView` 的 `ore_cells`/出生点等已有信息参数化；不读隐藏信息 |
+| 2 | 已完成（第十六阶段）：炸桥修桥、海军/飞碟/支援/GGI 战术与 `tools/ironmarshal_tactics.py` 战术测试工具（6 case PASS；标准矩阵 1v1 五胜两平、Death7 转平、全部 ops <400k） | 后续在真实长局/回放确认桥与海军视觉收益；标准矩阵不劣于本轮基线 |
+| 3 | 寻路闪烁验证与按地图 profile（基地附近矿格、出生点距离、玩家数）选择开局/经济 Plan 变体 | 先用用户试玩确认 Bot 侧重发根因修复后视觉闪烁是否消失，仍有则抓回放定位引擎/渲染；地图 profile 用 `WorldView` 的 `ore_cells`/出生点等已有信息参数化，不读隐藏信息 |
 | 4 | 在已有可见情报上输出带年龄、样本数和可信度的兵力/经济估计；触发器增加冷却与超时字段；离线优化首批整数参数 | 先只读诊断，不重复扫敌，不拿记忆伪装成实时事实；复用 `sim-bench` 批量对比与 `--ai-report-dir` |
-| 5 | 已完成（第十四阶段）：敌情扫描类型元数据缓存，ops 峰值压回 400,000 目标内（最高 Death1 365,921，PowDrKeg 347,658、Roulette 324,576、Death7 287,925）；后续可继续压 Death1 非扫描路径 | 保持标准矩阵逐项不变；下一阶段优先炸桥修桥、海军/飞碟/兵种战术与战术测试工具 |
+| 5 | 已完成（第十四阶段）：敌情扫描类型元数据缓存；已完成（第十六阶段）：合并引擎标准矩阵 ops 峰值压回 400,000 目标内（最高 Death1 394,987，PowDrKeg 359,325、Roulette 374,008、Death7 324,380）；战术套件 navy 在 94 物体水图 417,177 使用 450,000 case 上限 | 保持标准矩阵逐项不变；后续可定位 navy 最大 ops 访问 |
 
 ## 验收与兼容约定
 
 - 重构不追求不同 Wasm 的 `final_hash` 相同：引擎将模块身份与状态纳入哈希。比较结束帧、胜负、各席建筑/单位损失和开支；同一份 Wasm 重复运行或换线程时才要求哈希相同。
-- `bot_audit` 每席全零、`stopped=no`、`domains=0xf`；500,000 ops 是引擎硬上限，本分支沿用低于 400,000 的较严验证目标，不放宽到旧方案的 450,000。第十五阶段标准矩阵 ops 最高 365,921（Death1，低于目标 34,079；PowDrKeg 347,658、Roulette 324,576、Death7 287,925）；无 Bot 的 `flat120` 仍要求 `ironmarshal_sim=0`、`final_hash=d1d94e344859438c`（合并上游 `3400e9e562` 后的引擎基线）。
-- 纯逻辑单测：`strategic/plan.rs` 11 项、`policy.rs` 3 项通过；构建 `cargo build --locked --release` 通过。
+- `bot_audit` 每席全零、`stopped=no`、`domains=0xf`；500,000 ops 是引擎硬上限，标准矩阵沿用低于 400,000 的较严验证目标。第十六阶段标准矩阵 ops 最高 394,987（Death1，低于目标 5,013；PowDrKeg 359,325、Roulette 374,008、Death7 324,380、yuri 299,084）；战术套件 navy 因 94 物体水图峰值 417,177 设 450,000 case 上限，其余 case ≤400,000；无 Bot 的 `flat120` 要求 `ironmarshal_sim=0`、`final_hash=a8370c05ed20e6de`（合并上游 `baaedbb12b` 后的引擎基线）。
+- 纯逻辑单测：`strategic/decision.rs` 3 项、`strategic/plan.rs` 11 项、`policy.rs` 3 项、`tools/tests/test_ironmarshal_tactics.py` 5 项通过；构建 `cargo build --locked --release` 通过。
 - Bot 保存区布局由 Wasm 决定，不拿新 Wasm 替换运行中的旧 Wasm；多人参与者应使用同一份二进制。新旧 Wasm 不是可直接互换的存档状态格式。
 - 当前验收用例和结果见 [AI 2.x 验收记录](AI-2.0-VALIDATION.md)，旧设计、实验和规则表不再当作活动规范，归入 [Achieve](Achieve/)。

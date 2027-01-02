@@ -12,6 +12,7 @@ pub(crate) const REASON_CANNOT_PLACE: i64 = 7;
 pub(crate) const KIND_INFANTRY: i64 = 2;
 pub(crate) const KIND_VEHICLE: i64 = 3;
 pub(crate) const KIND_AIRCRAFT: i64 = 5;
+pub(crate) const KIND_NAVAL: i64 = 4;
 /// M5e-1 ablation switches (bench variants flip these).
 pub(crate) const HARASS_ON: bool = true;
 pub(crate) const AIR_ON: bool = true;
@@ -171,6 +172,12 @@ pub(crate) const ECO_LOGISTICS_ON: bool = true;
 pub(crate) const ECO_ORE_GATE_ON: bool = false;
 pub(crate) const ECO_YURI_MINES_ON: bool = true;
 pub(crate) const ECO_EXPANSION_ON: bool = true;
+/// Stage-16 active tactics switches (one per mechanism for ablation).
+pub(crate) const KD_BRIDGE_ON: bool = true;
+pub(crate) const KD_NAVY_ON: bool = true;
+pub(crate) const KD_DISK_ON: bool = true;
+pub(crate) const KD_SUPPORT_ON: bool = true;
+pub(crate) const KD_GGI_HYSTERESIS_ON: bool = true;
 /// Refresh the visible ore survey at this cadence.
 pub(crate) const ECO_ORE_SCAN_FRAMES: i64 = 6000;
 /// A scouted start counts as reached within this many cells.
@@ -196,6 +203,9 @@ pub(crate) static TIER: AtomicI64 = AtomicI64::new(-1);
 pub(crate) static TICK_COUNT: AtomicI64 = AtomicI64::new(0);
 pub(crate) static SIDE: AtomicI64 = AtomicI64::new(-1);
 pub(crate) static ON_MAP: AtomicI64 = AtomicI64::new(-1);
+/// Property id for VisibleBridgeNeedsRepair when the host exposes it
+/// (StandardPlayer seats); 0 falls back to the CABHUT/OnBridge heuristic.
+pub(crate) static VISIBLE_BRIDGE_NEEDS_REPAIR: AtomicI64 = AtomicI64::new(0);
 pub(crate) static VISITS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static DEPLOY_FRAME: AtomicI64 = AtomicI64::new(0);
 pub(crate) static PLACE_FAILS: AtomicI64 = AtomicI64::new(0);

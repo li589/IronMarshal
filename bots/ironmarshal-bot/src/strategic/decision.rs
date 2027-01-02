@@ -1237,6 +1237,81 @@ pub fn repair_bridge_wanted(defending: bool, frames_since_blow: i64) -> bool {
     !defending && frames_since_blow >= BRIDGE_REPAIR_LOCKOUT
 }
 
+/// Urgent bridge repair: a formed army is waiting while no strong enemy
+/// group is on the deck.
+pub fn bridge_repair_urgent(army: i64, enemy_on_deck: i64) -> bool {
+    army >= 18 && enemy_on_deck < 3
+}
+
+/// Risk gate for bridge repair: enemies on the deck, heavy threat while
+/// defending, or the post-blow lockout.
+pub fn bridge_repair_risky(
+    urgent: bool,
+    defending: bool,
+    enemy_on_deck: i64,
+    threat_near: i64,
+    frames_since_blow: i64,
+) -> bool {
+    enemy_on_deck >= 3
+        || (!urgent && defending && threat_near >= 6)
+        || frames_since_blow < BRIDGE_REPAIR_LOCKOUT
+}
+
+/// Minimum frames between bridge repair dispatches.
+pub fn bridge_repair_cooldown(urgent: bool) -> i64 {
+    if urgent { 450 } else { 1350 }
+}
+
+/// Naval fleet target (ships + capital ships in production). Kept small so
+/// shipyard spending never starves the land army.
+pub const NAVAL_FLEET_CAP: i64 = 4;
+pub const NAVAL_CAPITAL_CAP: i64 = 2;
+
+pub fn naval_capital_wanted(naval: i64, capital: i64, same_type: bool) -> bool {
+    !same_type && naval >= 2 && capital < NAVAL_CAPITAL_CAP
+}
+
+/// Support arm (V3 / Mirage / Magnetron) target: one or two long-range
+/// support vehicles once the main armor core stands and its prerequisite
+/// building exists.
+pub fn support_wanted(side: i64, main: i64, support: i64, radar: bool, lab: bool) -> bool {
+    match side {
+        0 => radar && main >= 8 && support < 2,
+        1 => lab && main >= 6 && support < 2,
+        2 => lab && main >= 8 && support < 1,
+        _ => false,
+    }
+}
+
+/// Yuri Floating Disc wing cap: enough to drain power/refineries without
+/// replacing the land army.
+pub const DISK_WING_CAP: i64 = 8;
+
+pub fn disk_wing_cap(side: i64) -> i64 {
+    if side == 2 { DISK_WING_CAP } else { 22 }
+}
+
+/// Floating Disc drain sortie: hover long enough to drain, break off on HP
+/// loss or when the target dies.
+pub const DISK_SORTIE_FRAMES: i64 = 2700;
+pub const DISK_ABORT_HP_LOSS_PERCENT: i64 = 35;
+
+pub fn disk_should_return(elapsed: i64, hp_loss_percent: i64, target_alive: bool) -> bool {
+    elapsed >= DISK_SORTIE_FRAMES
+        || hp_loss_percent >= DISK_ABORT_HP_LOSS_PERCENT
+        || !target_alive
+}
+
+/// GGI deployment hysteresis: deploy near home when enemy air is seen;
+/// undeploy after air has been clear for a while unless ground threat is near.
+pub fn ggi_deploy_wanted(air_near: i64, threat_near: i64) -> bool {
+    air_near >= 2 || (air_near >= 1 && threat_near >= 2)
+}
+
+pub fn ggi_undeploy_wanted(air_near: i64, threat_near: i64, frames_since_air: i64) -> bool {
+    air_near == 0 && threat_near == 0 && frames_since_air >= 900
+}
+
 /// Ally aid gate: ally under visible attack, we are not defending
 /// ourselves, and we keep the reserve home after sending aid.
 pub fn ally_aid_wanted(
@@ -1482,4 +1557,61 @@ pub fn depot_insurance_wanted(
         && ((frame >= 18000 && money >= 1000) || (labs >= 1 && money >= 400))
         && army >= 10
         && !defending
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bridge_doctrine_holds_blow_and_repair_mutex() {
+        assert!(blow_bridge_wanted(true, 4000, 3000, 0, 3, false));
+        assert!(!blow_bridge_wanted(true, 4000, 3000, 1, 3, false));
+        assert!(!blow_bridge_wanted(true, 4000, 3000, 0, 2, false));
+        assert!(!blow_bridge_wanted(true, 4000, 3000, 0, 3, true));
+        assert!(!blow_bridge_wanted(false, 4000, 3000, 0, 3, false));
+        assert!(repair_bridge_wanted(false, BRIDGE_REPAIR_LOCKOUT));
+        assert!(!repair_bridge_wanted(false, BRIDGE_REPAIR_LOCKOUT - 1));
+        assert!(!repair_bridge_wanted(true, BRIDGE_REPAIR_LOCKOUT));
+        assert!(bridge_repair_urgent(18, 2));
+        assert!(!bridge_repair_urgent(17, 0));
+        assert!(!bridge_repair_urgent(20, 3));
+        assert!(bridge_repair_risky(false, false, 0, 0, BRIDGE_REPAIR_LOCKOUT - 1));
+        assert!(!bridge_repair_risky(false, false, 0, 0, BRIDGE_REPAIR_LOCKOUT));
+        assert!(bridge_repair_risky(false, true, 0, 6, BRIDGE_REPAIR_LOCKOUT));
+        assert!(!bridge_repair_risky(true, true, 0, 6, BRIDGE_REPAIR_LOCKOUT));
+        assert!(bridge_repair_risky(true, true, 3, 0, BRIDGE_REPAIR_LOCKOUT));
+        assert_eq!(bridge_repair_cooldown(true), 450);
+        assert_eq!(bridge_repair_cooldown(false), 1350);
+    }
+
+    #[test]
+    fn navy_capital_and_support_composition_stay_bounded() {
+        assert!(naval_capital_wanted(2, 0, false));
+        assert!(!naval_capital_wanted(1, 0, false));
+        assert!(!naval_capital_wanted(2, 2, false));
+        assert!(!naval_capital_wanted(2, 0, true));
+        assert!(support_wanted(0, 8, 0, true, false));
+        assert!(!support_wanted(0, 8, 0, false, true));
+        assert!(support_wanted(1, 6, 1, false, true));
+        assert!(!support_wanted(1, 6, 2, true, true));
+        assert!(support_wanted(2, 8, 0, true, true));
+        assert!(!support_wanted(2, 8, 1, true, true));
+        assert_eq!(disk_wing_cap(2), DISK_WING_CAP);
+        assert_eq!(disk_wing_cap(0), 22);
+    }
+
+    #[test]
+    fn disk_and_ggi_hysteresis_hold() {
+        assert!(!disk_should_return(0, 0, true));
+        assert!(disk_should_return(DISK_SORTIE_FRAMES, 0, true));
+        assert!(disk_should_return(0, DISK_ABORT_HP_LOSS_PERCENT, true));
+        assert!(disk_should_return(0, 0, false));
+        assert!(ggi_deploy_wanted(2, 0));
+        assert!(ggi_deploy_wanted(1, 2));
+        assert!(!ggi_deploy_wanted(1, 1));
+        assert!(ggi_undeploy_wanted(0, 0, 900));
+        assert!(!ggi_undeploy_wanted(0, 0, 899));
+        assert!(!ggi_undeploy_wanted(0, 2, 900));
+    }
 }

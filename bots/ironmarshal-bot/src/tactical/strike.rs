@@ -141,8 +141,12 @@ fn kd_air_strikes_other(yard_cell: Cell, frame: i64) {
     }
     let side = ld(&SIDE);
 
-    // Air wing (ORCA jets or DISK discs) strike visible high-value buildings.
+    // Air wing: Yuri discs run their own drain sortie (power/refineries),
+    // Allied ORCA jets strike visible high-value buildings.
     if !ty(AIRCRAFT).is_none() {
+        if side == 2 && KD_DISK_ON {
+            crate::tactical::disk::kd_disk_raid(yard_cell, frame);
+        } else {
         let mut zeps = [Techno(NO_HANDLE); 64];
         let zn = collect(AIRCRAFT, &mut zeps, 0).min(64);
         if zn > 0 {
@@ -200,6 +204,7 @@ fn kd_air_strikes_other(yard_cell: Cell, frame: i64) {
                     }
                 }
             }
+        }
         }
     }
 
@@ -322,15 +327,17 @@ fn kd_ground_wave(yard_cell: Cell, frame: i64, side: i64) {
     let mut tanks = [Techno(NO_HANDLE); 96];
     let mut tn = if ty(VEHICLE2).is_none() { 0 } else { collect(VEHICLE2, &mut tanks, 0) };
     tn = collect(VEHICLE, &mut tanks, tn.min(96));
+    let armor_n = tn;
+    tn = collect(SUPPORT, &mut tanks, tn.min(96));
     let v2_n = if ty(VEHICLE2).is_none() { 0 } else { count_standing(VEHICLE2) };
     let enough = if side == 1 {
         // Allied waves keep the Prism wing gate; the 12-tank gate fed the
         // "all" cell into the enemy defenses (DRAW 40000 -> LOSS 33255).
-        v2_n >= 6 || tn >= 14
+        v2_n >= 6 || armor_n >= 14
     } else if KD_WAVE_MIN_ON {
-        tn >= 8
+        armor_n >= 8
     } else {
-        tn >= 14
+        armor_n >= 14
     };
     let ground_delay = crate::policy::ground_wave_cooldown(side);
     let mut launched = false;
@@ -564,6 +571,13 @@ fn kd_soviet_air(yard_cell: Cell, frame: i64) {
                     let (ox, oy) = probe_offsets[i];
                     kirov_formation_cell(probe_goal, ox, oy)
                 };
+                let (assigned, _) = kirov_assigned(unit);
+                if !force
+                    && assigned.0 == dest.0
+                    && distance2(cell, dest) <= 4
+                {
+                    continue;
+                }
                 if send_order(me(), &Order::attack_move(&[unit], dest)).is_ok() {
                     kirov_assign_set(unit, dest, frame);
                     sent += 1;

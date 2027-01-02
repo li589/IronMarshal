@@ -16,7 +16,7 @@ use crate::adapter::observation::observe_home;
 use crate::economy::production::{kd_aa_infantry, kd_barracks_other, kd_build, kd_take_infantry, kd_train};
 use crate::operations::{expedition, recovery, squad};
 use crate::strategic::{self, Intent};
-use crate::tactical::{defense, strike};
+use crate::tactical::{bridge, defense, navy, strike, units};
 
 // Playtest-fix feature flags (bisect and rollout switches for the active
 // doctrine; all default on).
@@ -93,6 +93,11 @@ pub(crate) fn tick() {
         return;
     }
 
+    // Bridge doctrine runs before engineer claims so a bridge repair
+    // outranks oil-well capture; its bridge lease keeps the deck
+    // force-attack from being overwritten by the later home-defense recall.
+    bridge::kd_bridge_doctrine(yard_cell, now);
+
     // Preserve the established sequence: logistics, factory queues, then forces.
     // Every side runs one opening scout (Soviet/Allied dog, Yuri Brute).
     if ld(&SIDE) != 0 {
@@ -125,6 +130,8 @@ pub(crate) fn tick() {
         idle_regroup(yard_cell, now);
     }
     strike::kd_air_strikes(yard_cell, now);
+    units::kd_support_standoff(yard_cell, now);
+    navy::kd_naval_sortie(yard_cell, now);
     if now % 600 == 75 && budget_left() > 250_000 {
         if ECO_LOGISTICS_ON {
             crate::economy::harvest::kd_harvester_logistics(yard_cell, now);
