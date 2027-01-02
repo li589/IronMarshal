@@ -513,3 +513,32 @@
 - 1v1 全部保持胜利/加快，Roulette 保持 WIN 且更快，Death1 4/4 与 Death7 3/4 不变，无胜负退步。
 - replay/部署：部署 Bot Wasm 已更新为 `3719cc11…`（`target/playtest/Bots/IronMarshal.wasm`，79,930 字节），引擎 `target/playtest/vera20k.exe` 未变（sha256 `a2eff88f…`，166,830,592 字节）；新回放 `target/playtest/replays/replay_all_brutal_v5.vrep`（sha256 `6ce1c99046da9c51e9e0c66cd98bc5d56c3f52ccbe0a2a85a24e19b37f4a6e73`，3,607,604 字节，40,000 tick、40,000 个 hash 校验通过，final_state_hash `17535331470507611422` / `f35a0310f655951e`）已用部署后的 `vera20k.exe --replay-verify` 复核通过（exit 0）。旧第十二阶段 Bot Wasm（`892e0014…`）与旧回放（`4c8ee68e…`）已归档到 `target/ai2x-lab/legacy/`（`IronMarshal_892e0014.wasm`、`replay_all_brutal_v5_stage12.vrep`）。
 
+## 第十四阶段验收（2027-01-02 敌情扫描类型元数据缓存与 ops 峰值压缩）
+
+**结论：** 把可见敌情扫描中按对象重复读取的类型事实（`Category`、单位 `Cost`、建筑权重）改为跨扫描的 128 槽开放寻址缓存，`get_many` 每对象属性由 6 项降为 5 项（保留 `Layer` 按对象读取以保证飞行/地面判定完全一致）；缓存满时回退到直接读取，场景开始重置。标准矩阵 11 格 + flat120 的结束帧、胜负、各席建筑/单位/开支、`bot_audit`、`domains`、`ironmarshal_sim` 与 flat120 `final_hash` 均与第十三阶段逐项一致；ops 峰值回到 400,000 目标以内：最高为 Death1 365,849（未变），PowDrKeg 412,477→**347,590**（-64,887）、Roulette 372,494→**324,496**（-47,998）、Death7 335,111→**287,829**（-47,282），其余格不变。
+
+- 代码：`feature/ai2x-ops`（基于 `origin/main` `5be0191316`），仅改 Bot：`world_model/intel.rs`（`SCAN_PROPS` 6→5、`SCAN_TYPE_KEY/CAT/COST/WEIGHT` 缓存、`reset_scan_type_cache`、缓存满回退）、`runtime/init.rs`（场景开始重置缓存）。引擎未改（仍为 canonical `ironmarshal-sim-v5`），不改 SDK 版本或零售数据。
+- Bot 构建：`cd bots/ironmarshal-bot && cargo build --locked --release` 通过；最终 Wasm sha256 `b5ca2e5bfeb3e825328e80d9f300120f61a68a01857e6b9cc99a17bd7926d8ed`（80,032 字节）。
+- 标准矩阵日志：`target/ai2x-lab/stage14_final/`（零售数据 `WESTWOOD/RA2YR`，与上一阶段相同的 1v1/4v4 参数；对照 `target/ai2x-lab/stage13_final/`）。
+
+| 验收项 | 第十三阶段基线 `stage13_final` → 本阶段 `stage14_final` |
+|---|---|
+| 1v1 七格 | sov-brutal WIN 34,947、all-brutal DRAW 40,000、yuri-brutal DRAW 40,000、amz1 25,590、amz7 25,905、amz13 31,809、cut65 31,192 全部逐项相同 |
+| death1 / death7 / powdrkeg / roulette | DRAW 60,000 (4/4 对 4/4)、DRAW 60,000 (3/4 对 4/4)、LOSS 41,495 (0/4)、WIN 51,428 (4/4 对 0/4) 全部逐项相同；各席建筑/单位/开支逐项一致 |
+| 算力与公平 | 全部 `stopped=no`、`bot_audit` 全零、`domains=0xf`、`domains_seen=0xf`、`ironmarshal_sim=0000000000000000`；ops 峰值最高 **365,849**（death1，未变，低于 400,000 目标 34,151）；powdrkeg 412,477→**347,590**、roulette 372,494→**324,496**、death7 335,111→**287,829**；sov 218,445、amz1 216,319、amz7 226,820、amz13 241,191、cut65 237,611、all 202,260、yuri 274,576 不变 |
+| 无 Bot 基线 | `flat120 final_hash=d1d94e344859438c`，`ironmarshal_sim=0000000000000000`（引擎未改） |
+
+### 机制与消融
+
+- **类型元数据缓存**：`SCAN_TYPE_*` 四张 128 槽静态表以类型引用 ID 哈希（乘法散列 + 线性探测）；首次遇到某类型时通过 `TypeRef(unit_type)` 读取 `Category`、`Cost` 并计算 `building_weight`，之后扫描直接命中缓存，不再对每个对象读取 `Category`，也不在每轮扫描重建 `cost_types`/`w_types` 线性表。`Layer` 仍保留在每对象 `get_many` 中，避免把同一类型在不同层（地面/空中）误判；表满时直接按类型读取并跳过缓存写入。`runtime::start` 调用 `reset_scan_type_cache` 清空键表，避免跨场景陈旧键。
+- **消融记录（均使用同一 v5 引擎）**：
+  - 候选上限 160→128（`ops_cand1`）：powdrkeg ops 412,477→375,667，但 Roulette 由 WIN 51,428 退为 DRAW 60,000（4/4 对 4/4）；否决，保持 160。
+  - 错误缓存（`ops_cand2`：用对象 `Techno(raw)` 读取 `Category`、并把 `Layer` 从每对象读取移除）：sov 34,947→38,046、powdrkeg 41,495→37,543、roulette 由 WIN 退为 DRAW；否决。
+  - 正确缓存（`ops_cand3` / 最终 `stage14_final`：`TypeRef` 读取 `Category`/`Cost`，保留每对象 `Layer`，加缓存满回退）：全矩阵逐项一致，最高 ops 365,849。
+
+### 残留与下一轮
+
+- ops 目标已达成：全矩阵最高 365,849（death1），PowDrKeg 与 Roulette 分别降到 347,590 / 324,496，均低于 400,000 目标；Death1 峰值未变，后续如继续压缩可优先看其非扫描路径。
+- 基地转移/选址/多基地的 WIP 保存在未合并分支 `feature/ai2x-base`（commit `0bf8dca441`）：已定位并修复 MCV 在工厂内 `OnMap=0`/0,0 被 `owned()` 误认、战车工厂出口持续被堵无清障、落点到达阈值过宽、护航单位堵部署足迹、建筑封堵工厂出口走廊等根因；但提前启用扩展（`ECO_EXPANSION_ON=true`，含苏军服务车厂前置）在标准矩阵下使苏军 1v1 由胜转平、Roulette 由胜转平、Death1 退化，故未合并，`ECO_EXPANSION_ON` 仍保持 `false`。下一轮需在“安全门控（矿田枯竭/经济富余/后期）+ 部署成功率与收益验证”后再启用。
+- 其余试玩反馈仍待下一轮：炸桥修桥（legacy `bridge_doctrine` 未接现役）、海军/飞碟/兵种战术与战术测试场景工具、寻路闪烁；以及架构表的地图 profile、情报估计/触发器冷却、离线参数优化。
+- replay/部署：部署 Bot Wasm 已更新为 `b5ca2e5b…`（`target/playtest/Bots/IronMarshal.wasm`，80,032 字节），引擎 `target/playtest/vera20k.exe` 未变（sha256 `a2eff88f…`，166,830,592 字节）；新回放 `target/playtest/replays/replay_all_brutal_v5.vrep`（sha256 `233edfb61eb36abda22b8ad10621bafb0cf5e1247b84bebfc63bfad763c11f0f`，3,607,615 字节，40,000 tick、40,000 个 hash 校验通过，final_state_hash `17535331470507611422` / `f35a0310f655951e`）已用部署后的 `vera20k.exe --replay-verify` 复核通过（exit 0）。旧第十三阶段 Bot Wasm（`3719cc11…`）与旧回放（`6ce1c990…`）已归档到 `target/ai2x-lab/legacy/`（`IronMarshal_3719cc11.wasm`、`replay_all_brutal_v5_stage13.vrep`）。

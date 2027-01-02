@@ -3,6 +3,7 @@
 use crate::*;
 
 pub(crate) fn start() {
+    crate::world_model::intel::reset_scan_type_cache();
     for (side, names) in SIDES.iter().enumerate() {
         let all = [
             names.mcv,
