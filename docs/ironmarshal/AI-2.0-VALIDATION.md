@@ -542,3 +542,39 @@
 - 基地转移/选址/多基地的 WIP 保存在未合并分支 `feature/ai2x-base`（commit `0bf8dca441`）：已定位并修复 MCV 在工厂内 `OnMap=0`/0,0 被 `owned()` 误认、战车工厂出口持续被堵无清障、落点到达阈值过宽、护航单位堵部署足迹、建筑封堵工厂出口走廊等根因；但提前启用扩展（`ECO_EXPANSION_ON=true`，含苏军服务车厂前置）在标准矩阵下使苏军 1v1 由胜转平、Roulette 由胜转平、Death1 退化，故未合并，`ECO_EXPANSION_ON` 仍保持 `false`。下一轮需在“安全门控（矿田枯竭/经济富余/后期）+ 部署成功率与收益验证”后再启用。
 - 其余试玩反馈仍待下一轮：炸桥修桥（legacy `bridge_doctrine` 未接现役）、海军/飞碟/兵种战术与战术测试场景工具、寻路闪烁；以及架构表的地图 profile、情报估计/触发器冷却、离线参数优化。
 - replay/部署：部署 Bot Wasm 已更新为 `b5ca2e5b…`（`target/playtest/Bots/IronMarshal.wasm`，80,032 字节），引擎 `target/playtest/vera20k.exe` 未变（sha256 `a2eff88f…`，166,830,592 字节）；新回放 `target/playtest/replays/replay_all_brutal_v5.vrep`（sha256 `233edfb61eb36abda22b8ad10621bafb0cf5e1247b84bebfc63bfad763c11f0f`，3,607,615 字节，40,000 tick、40,000 个 hash 校验通过，final_state_hash `17535331470507611422` / `f35a0310f655951e`）已用部署后的 `vera20k.exe --replay-verify` 复核通过（exit 0）。旧第十三阶段 Bot Wasm（`3719cc11…`）与旧回放（`6ce1c990…`）已归档到 `target/ai2x-lab/legacy/`（`IronMarshal_3719cc11.wasm`、`replay_all_brutal_v5_stage13.vrep`）。
+
+## 第十五阶段验收（2027-01-02 基地转移/选址/多基地安全启用）
+
+**结论：** 在合并第十四阶段的基础上，修复基地转移/扩展/落点链路根因，并在安全门控下启用 `ECO_EXPANSION_ON=true`：只有第 35,000 帧后、基地稳定（单建造场、无 MCV/搬迁、战车工厂、≥3 精炼厂、≥16 兵力、非守家、近敌威胁 <2）且战车工厂空闲窗口可支配 ≥3,000 资金时才排扩展 MCV（苏军先补服务车厂），标准对局资金不足时不触发，因此标准矩阵 11 格 + flat120 的结束帧、胜负、各席建筑/单位/开支、`bot_audit`、`domains`、`ironmarshal_sim` 与 flat120 `final_hash` 均与第十四阶段逐项一致；ops 峰值全部低于 400,000（最高 Death1 365,921，较上阶段 +72）。新增 2v2 Death.mmx 富余局（Yuri bot）验证：35,416 帧排 MCV、36,316 帧出发、37,216 帧驱散护航并部署、37,366 帧第二建造场落成，40,269 帧 WIN，ops 峰值 298,296，`bot_audit` 全零。
+
+- 代码：`feature/ai2x-base`（基于 `origin/main` `a58d09643e`，合并 WIP `0bf8dca441` 并收敛门控），仅改 Bot：`adapter/units.rs` + `lib.rs`（`owned_on_map` OnMap 过滤）、`economy/production.rs`（`kd_vehicle_exit_watch` 战车出口持续堵塞清障、`kd_expand_strong`/`kd_expand_mcv_due` 安全扩展门控、苏军服务车厂前置、`kd_train`/`kd_train_other` 接入出口监视）、`economy/legacy.rs`（`expansion_move` 改用 `owned_on_map`、落点避开记忆中的 `INTEL_CELL`/`ENEMY_PEAK_CELL`、工厂足迹内等待出口轨道、抵达阈值 d2<=4、部署前驱散护航、失败重试环扩大、MCV 丢失清理）、`operations/recovery.rs`（`relocate_move` 多 MCV 时选最靠近 `PREV_YARD_CELL` 的 MCV）、`runtime/mod.rs`（仅扩展状态/排产后 20,000 帧内调用 `expansion_move`）、`runtime/state.rs`（`ECO_EXPANSION_ON=true` 与出口清障状态）。引擎未改（仍为 canonical `ironmarshal-sim-v5`），不改 SDK 版本或零售数据。
+- Bot 构建：`cd bots/ironmarshal-bot && cargo build --locked --release` 通过；最终 Wasm sha256 `fb12c3aa5bd2378434e9425fb85c110c20cfd4c5957b51ebdd5b3550b6303cd1`（92,601 字节）。
+- 标准矩阵日志：`target/ai2x-lab/stage15_final/`（零售数据 `WESTWOOD/RA2YR`，11 格 + flat120；对照 `target/ai2x-lab/stage14_final/`）；扩展验证日志：`target/ai2x-lab/stage15_expand_test/death_yuri_2v2.log`。
+
+| 验收项 | 第十四阶段基线 `stage14_final` → 本阶段 `stage15_final` |
+|---|---|
+| 1v1 七格 | sov-brutal WIN 34,947、all-brutal DRAW 40,000、yuri-brutal DRAW 40,000、amz1 25,590、amz7 25,905、amz13 31,809、cut65 31,192 全部逐项相同 |
+| death1 / death7 / powdrkeg / roulette | DRAW 60,000 (4/4 对 4/4)、DRAW 60,000 (3/4 对 4/4)、LOSS 41,495 (0/4)、WIN 51,428 (4/4 对 0/4) 全部逐项相同；各席建筑/单位/开支逐项一致 |
+| 算力与公平 | 全部 `stopped=no`、`bot_audit` 全零、`domains=0xf`、`domains_seen=0xf`、`ironmarshal_sim=0000000000000000`；ops 峰值最高 **365,921**（death1，低于 400,000 目标 34,079）；powdrkeg 347,658、roulette 324,576、death7 287,925、sov 218,524、all 202,299、yuri 274,601、amz1 216,340、amz7 226,841、amz13 241,270、cut65 237,632（较上阶段 +21~+96） |
+| 无 Bot 基线 | `flat120 final_hash=d1d94e344859438c`，`ironmarshal_sim=0000000000000000`（引擎未改） |
+| 扩展验证（2v2 Death.mmx，Yuri bot） | `death_yuri_2v2`：35,416 `expansion mcv queued` → 36,316 `moving to ore 108,111 yard 95,79 d2 1193` → 37,216 `escort scatter units 2` / `deploy try 1` → 37,366 `expansion yard deployed count 1`；40,269 WIN，`stopped=no`、`bot_audit` 全零、`domains=0xf`、`ironmarshal_sim=0`，ops 峰值 298,296 |
+
+### 机制与消融
+
+- **MCV 在途/落点根因修复**：`owned_on_map` 过滤 `OnMap=1`，不再把战车工厂 limbo 中 `Cell=0,0` 的 MCV 当成在地图上；`expansion_move` 在 MCV 仍位于己方战车工厂 5x3 足迹内时不发 Move，等待生产者 Unload 出口轨道完成（曾见苏军 MCV 卡在 47,62）；抵达阈值由 d2<=64 收紧为 d2<=4；部署前每 300 帧驱散部署点 8 格内己方护航到 12 格环，重试环每 3 次外扩 6 格（最多 24 格），并在 MCV 丢失时清理扩展状态；候选落点对记忆中的 `INTEL_CELL`/`ENEMY_PEAK_CELL` 400 d2 内按距离扣分，避免把第二基地选进敌方兵力区。
+- **战车工厂出口清障**：`kd_vehicle_exit_watch` 在 `Factory_Vehicle_Ready` 持续 ≥600 帧时检查所有己方战车工厂出口格（Location +5,+1）；若最便宜的己方建筑（电厂/防御/雷达/实验室/兵营/矿场/防空/服务车厂）覆盖出口格则卖掉，否则把出口 4 格内的己方军队/矿车驱散到 8 格外，日志 `exit clear sold blocker` / `exit clear scattered units`。
+- **搬迁多 MCV 选择**：`relocate_move` 收集全部己方 MCV 并选择离 `PREV_YARD_CELL` 最近的一辆开往危机目的地，避免与扩展 MCV 并存时误把扩展 MCV 调走；`runtime` 只在 `EXPAND_CELL !=0` 或排产后 20,000 帧内且 `budget_left() > 300,000` 时调用 `expansion_move`，减少空闲期 ops。
+- **安全扩展门控**：`kd_expand_strong` 要求 `ECO_EXPANSION_ON`、35,000 帧后、无搬迁/扩展状态、搬迁到达 ≥3,000 帧、排产冷却 ≥2,700 帧、单建造场、无 MCV、有战车工厂、≥3 精炼厂、≥16 兵力、非守家、`THREAT_NEAR < 2`；`kd_expand_mcv_due` 还要求 MCV 前置已满足（盟军服务车厂 / 尤里实验室）且 `Money >= 3000`（工厂空闲窗口可支配资金）。苏军服务车厂仅在 `plan_slot < 0`、有实验室+雷达+战车工厂且强门控成立、资金 ≥1,500 时补排。
+- **消融记录（均使用同一 v5 引擎）**：
+  - WIP 提前扩展（candidate4：18,000 帧、refs>=3、money>=5000、army>=20、苏军 15,000 帧补车厂 + 宽泛出口走廊放置惩罚）：Roulette 由 WIN 51,428 退为 DRAW 60,000，Death1 由 4/4 退为 2/4 被击败，sov 由 WIN 34,947 退为 DRAW 40,000；否决，并移除宽泛走廊放置惩罚，改用活跃出口清障。
+  - 严门控无存款（35,000 帧、refs>=4、money>=8000、army>=24）：sov/amz1/roulette/death1 结果与基线相同，但 4v4 空闲窗口诊断显示 35,000 帧后资金仅 0–517，扩展完全不触发；最终放宽为 refs>=3、army>=16、money>=3000（标准矩阵仍不触发，富余 2v2 可触发）。
+  - 52,000 帧存款门控（暂停可选生产队列攒 3,000 资金）：Death1/Death7 仍为平局，但各席统计发生变化（如 Death1 Computer4 资金 8,461→8,049、建筑 17→18、units_lost 197→176）且未成功排出 MCV；否决，避免标准矩阵无收益漂移。
+  - 团队早期服务车厂保险（活跃队内可见检测 + `DEPOT_TEAM_EARLY_ON`）：Roulette 由 WIN 51,428 退为 DRAW 60,000 且 ops 峰值 418,194 超 400,000；Death7 由 DRAW 退为 LOSS 41,996；否决，开关保持 `false`。
+  - 最终强富余门控：标准矩阵逐项不变；2v2 Death.mmx（Yuri bot，`--teams 1,1,2,2`，normal×4，seed 1）成功扩展并部署第二建造场（见上表），`bot_audit` 全零。
+
+### 残留与下一轮
+
+- 扩展只在真实富余（工厂空闲窗口资金 ≥3,000 且基地稳定）时触发；标准 4v4 对局各席资金长期贴近 0，因此标准矩阵不触发扩展、结果逐项不变；2v2 富余局已验证尤里扩展链路（排产→出发→驱散→部署第二建造场）。苏军服务车厂前置在标准矩阵与已测富余 2v2 中未触发（苏军富余局多因基地被毁无建造场），后续可用专门长局/富矿场景补一次苏军扩展验证。
+- ops 目标保持达成：全矩阵最高 365,921（death1，低于 400,000 目标 34,079）；PowDrKeg 347,658、Roulette 324,576、Death7 287,925。
+- 其余试玩反馈仍待下一轮：炸桥修桥（legacy `bridge_doctrine` 未接现役）、海军/飞碟/兵种战术与战术测试场景工具、寻路闪烁；以及架构表的地图 profile、情报估计/触发器冷却、离线参数优化。
+- replay/部署：部署 Bot Wasm 已更新为 `fb12c3aa5bd2378434e9425fb85c110c20cfd4c5957b51ebdd5b3550b6303cd1`（`target/playtest/Bots/IronMarshal.wasm`，92,601 字节），引擎 `target/playtest/vera20k.exe` 未变（sha256 `a2eff88f…`，166,830,592 字节）；新回放 `target/playtest/replays/replay_all_brutal_v5.vrep`（sha256 `ebff526dde8992bc4a8b5420526b95760d3a719e3f28b4c80957fed63cb6fefd`，3,607,587 字节，40,000 tick、40,000 个 hash 校验通过，final_state_hash `17535331470507611422` / `f35a0310f655951e`）已用部署后的 `vera20k.exe --replay-verify` 复核通过（exit 0）。旧第十四阶段 Bot Wasm（`b5ca2e5b…`）与旧回放（`233edfb6…`）已归档到 `target/ai2x-lab/legacy/`（`IronMarshal_b5ca2e5b.wasm`、`replay_all_brutal_v5_stage14.vrep`）。

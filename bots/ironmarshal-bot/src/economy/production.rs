@@ -207,59 +207,37 @@ fn kd_vehicle_exit_watch(house: House, frame: i64, ready: bool) {
     }
 }
 
-/// Expansion MCV due: second base near remote ore once the home economy
-/// and a small army are stable. Capped at two yards so expansion stays a
-/// strategic buffer rather than draining the army.
-fn kd_expand_mcv_due(house: House, refineries: i64, frame: i64) -> bool {
-    if !ECO_EXPANSION_ON || ty(MCV).is_none() || ld(&RELOCATE_CELL) != 0 || ld(&EXPAND_CELL) != 0 {
-        return false;
-    }
-    if frame < 18000 || refineries < 3 || mode() == Mode::Defend || ld(&THREAT_NEAR) >= 2 {
-        return false;
-    }
-    let yards = count_standing(YARD);
-    if yards != 1 || count_standing(MCV) > 0 || count_standing(WAR_FACTORY) == 0 {
-        return false;
-    }
-    let depot_ok = count_standing(DEPOT) > 0 || (ld(&SIDE) == 2 && count_standing(LAB) > 0);
-    let money = get(house, Prop::Money).unwrap_or(0);
-    let army = army_size();
-    let wanted = depot_ok
+/// Safe multi-base gate: only when the home base is stable (standing
+/// war factory, at least three refineries, a real army, no near threat,
+/// not defending) and the house can actually spare 3000 credits at an
+/// idle factory window. Standard decisive matches keep credits pinned
+/// near zero, so this never delays early offense or flips wins; long
+/// games with a strong economy unlock a second base.
+fn kd_expand_strong(refineries: i64, frame: i64) -> bool {
+    ECO_EXPANSION_ON
+        && !ty(MCV).is_none()
+        && frame >= 35000
+        && ld(&RELOCATE_CELL) == 0
+        && ld(&EXPAND_CELL) == 0
         && frame - ld(&RELOCATE_ARRIVED_FRAME) >= 3000
-        && money >= 5000
-        && army >= 20
-        && decision::expansion_mcv_wanted(
-            frame,
-            money,
-            refineries,
-            army,
-            yards,
-            count_standing(MCV),
-            mode() == Mode::Defend,
-            depot_ok,
-        );
-    if !wanted && frame >= 18000 && frame - ld(&KD_EXPAND_LOG_AT) >= 3000 {
-        st(&KD_EXPAND_LOG_AT, frame);
-        Line::new()
-            .text("ironmarshal: expand gate refs ")
-            .num(refineries)
-            .text(" depot ")
-            .num(depot_ok as i64)
-            .text(" money ")
-            .num(money)
-            .text(" army ")
-            .num(army)
-            .text(" yards ")
-            .num(yards)
-            .text(" mode ")
-            .num(mode() as i64)
-            .text(" threat ")
-            .num(ld(&THREAT_NEAR))
-            .text(" reloc_age ")
-            .num(frame - ld(&RELOCATE_ARRIVED_FRAME))
-            .log();
-    }
-    wanted
+        && frame - ld(&EXPAND_QUEUED_FRAME) >= 2700
+        && count_standing(YARD) == 1
+        && count_standing(MCV) == 0
+        && count_standing(WAR_FACTORY) > 0
+        && refineries >= 3
+        && army_size() >= 16
+        && mode() != Mode::Defend
+        && ld(&THREAT_NEAR) < 2
+}
+
+fn kd_expand_depot_ok() -> bool {
+    count_standing(DEPOT) > 0 || (ld(&SIDE) == 2 && count_standing(LAB) > 0)
+}
+
+fn kd_expand_mcv_due(house: House, refineries: i64, frame: i64) -> bool {
+    kd_expand_strong(refineries, frame)
+        && kd_expand_depot_ok()
+        && get(house, Prop::Money).unwrap_or(0) >= 3000
 }
 
 fn kd_ore_survey_page(house: House, frame: i64) {
@@ -800,32 +778,11 @@ pub(crate) fn kd_build(yard_cell: Cell, frame: i64) {
         }
     }
 
-    // Expansion prerequisite for Soviet: service depot unlocks MCV
-    // production (Yuri uses its lab, Allied already has depot in order).
-    let side = ld(&SIDE);
-    if ECO_EXPANSION_ON
-        && side == 0
-        && count_standing(DEPOT) == 0
-        && count_standing(LAB) > 0
-        && count_standing(WAR_FACTORY) >= 1
-        && kd_ref_count() >= 3
-        && frame >= 15000
-        && get(house, Prop::Money).unwrap_or(0) >= 1500
-        && ld(&THREAT_NEAR) < 2
-        && !ty(DEPOT).is_none()
-        && send_order(house, &Order::queue_production(ty(DEPOT))).is_ok()
-    {
-        st(&KD_BQUEUE_AT, frame);
-        Line::new()
-            .text("ironmarshal: expand depot queued")
-            .log();
-        return;
-    }
-
     // Build-order plan selected by side and doctrine (Soviet barracks-first
     // opening when configured). First unsatisfied step wins; the build
     // arbiter keeps the power closed loop ahead of it and the build-sell
     // refinery rule behind it.
+    let side = ld(&SIDE);
     let radar_n = count_standing(RADAR);
     let order = plan::build_order(side, &plan::DOCTRINE);
     let mut plan_slot = -1i64;
@@ -877,6 +834,26 @@ pub(crate) fn kd_build(yard_cell: Cell, frame: i64) {
         }
         plan_slot = slot as i64;
         break;
+    }
+
+    // Soviet service depot prerequisite for MCV production, queued only
+    // once the build plan is satisfied and the base can spare it.
+    if ECO_EXPANSION_ON
+        && side == 0
+        && plan_slot < 0
+        && count_standing(DEPOT) == 0
+        && count_standing(LAB) > 0
+        && count_standing(RADAR) > 0
+        && kd_expand_strong(kd_ref_count(), frame)
+        && get(house, Prop::Money).unwrap_or(0) >= 1500
+        && !ty(DEPOT).is_none()
+        && send_order(house, &Order::queue_production(ty(DEPOT))).is_ok()
+    {
+        st(&KD_BQUEUE_AT, frame);
+        Line::new()
+            .text("ironmarshal: expand depot queued")
+            .log();
+        return;
     }
 
     // Build-sell refinery rule (evaluated only when no permanent building is

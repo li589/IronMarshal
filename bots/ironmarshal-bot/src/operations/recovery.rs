@@ -931,7 +931,31 @@ pub(crate) fn crisis(yard_cell: Cell, frame: i64, army: i64, proactive: bool) ->
 pub(crate) fn relocate_move() -> bool {
     let frame = i64::from(frame());
     let dest = Cell(ld(&RELOCATE_CELL));
-    let mcv = owned(me(), ty(MCV));
+    let mcv = {
+        let mut mcvs = [Techno(NO_HANDLE); 4];
+        let n = collect(MCV, &mut mcvs, 0);
+        if n == 0 {
+            Techno(NO_HANDLE)
+        } else {
+            let anchor = if ld(&PREV_YARD_CELL) != 0 {
+                Cell(ld(&PREV_YARD_CELL))
+            } else {
+                dest
+            };
+            let mut best = mcvs[0];
+            let mut best_d = i64::MAX;
+            for &cand in &mcvs[..n] {
+                if let Ok(c) = get(cand, Prop::Cell).map(Cell) {
+                    let d = distance2(c, anchor);
+                    if d < best_d {
+                        best_d = d;
+                        best = cand;
+                    }
+                }
+            }
+            best
+        }
+    };
     if mcv.is_none() {
         // MCV not out yet (pack-up in progress) or lost: wait for
         // the selling mission to convert, then deploy. The pack

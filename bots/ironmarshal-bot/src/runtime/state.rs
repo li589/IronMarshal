@@ -539,7 +539,6 @@ pub(crate) static KD_VEH_READY_SINCE: AtomicI64 = AtomicI64::new(-1);
 pub(crate) static KD_EXIT_CLEAR_AT: AtomicI64 = AtomicI64::new(-100000);
 pub(crate) static KD_EXIT_CLEARS: AtomicI64 = AtomicI64::new(0);
 pub(crate) static KD_EXIT_SELLS: AtomicI64 = AtomicI64::new(0);
-pub(crate) static KD_EXPAND_LOG_AT: AtomicI64 = AtomicI64::new(-100000);
 pub(crate) static DEPLOY_TRIES: AtomicI64 = AtomicI64::new(0);
 /// Crisis-survival state: far-radius threat (early warning before the
 /// group enters the 30/45-cell near rings), relocation arrival stamp

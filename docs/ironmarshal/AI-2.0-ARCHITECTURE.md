@@ -98,6 +98,8 @@ WorldView（每 visit 只读快照）
 | 矿量感知矿车/精炼厂上限（默认关闭） | `eco_harvester_target(_from)` / `eco_ref_cap_now` | 每 2 个可见矿格 1 辆矿车，不低于精炼厂数；由 `ECO_ORE_GATE_ON=false` 门控 |
 | 基洛夫编队槽位 | `kirov_formation_offsets(n, spacing, dx, dy)` | 2D cols×rows 网格偏移，整数确定性；可见敌建筑按翼索引轮转分配，1 格偏移保持轰炸射程；探雾用探测点网格 spacing 1–3 |
 | 地面持续攻击（默认开启） | `kd_ground_continue` | 目标建筑死亡后，≥4 辆已投入空闲幸存单位（距基地 >25 格、距上次 ≥600 帧）重选下一可见敌建筑继续攻击；探雾走原波次节奏 |
+| 安全多基地扩展（默认开启） | `kd_expand_strong` / `kd_expand_mcv_due` | 35,000 帧后、单建造场、无 MCV/搬迁、有战车工厂、≥3 精炼厂、≥16 兵力、非守家且近敌威胁 <2、工厂空闲窗口可支配 ≥3,000 资金；苏军先补服务车厂；标准对局资金不足不触发 |
+| MCV 工厂/出口/搬迁保护 | `owned_on_map` / `kd_vehicle_exit_watch` / `relocate_move` | 只把 OnMap 的 MCV 当在图上；战车成品 Ready 持续 ≥600 帧时卖覆盖出口格的最便宜建筑或驱散出口单位；工厂足迹内等待出口轨道；多 MCV 搬迁选最靠近旧建造场者；扩展落点避开记忆中的敌方情报/兵力峰值格 |
 | 矿田测量时机 | `ore_scan_due(frame, last)` / `ore_cells_for_max_cap(d)` | 2,400–15,000 帧，每 3,000 帧一次；每次访问推进一页（32 个矿格），达到上限所需矿格数（默认 101）即停 |
 | 矿车不足建卖兜底 | `resell_eligible(view, d)` | 非尤里、精炼厂达上限、有效矿车 < 战争工厂目标、矿车 < 硬上限、资金 ≥2,000、建造队列空闲 ≥240 帧、无在建/在卖临时厂 |
 | 守家召回半径 | `defend_recall_radius2(threat, near_units)` | 常规 30 格；威胁 ≥4 或（威胁 ≥2 且家边无防守单位）时全图召回 |
@@ -134,21 +136,22 @@ WorldView（每 visit 只读快照）
 8. 矿车后勤：`kd_harvester_logistics` 每 600 帧在 tick 末尾运行（`budget_left() > 250_000`），标准矿车与移动 SMIN 同格空闲 900 帧后使用开局调查缓存的矿格（最多 16 格）重新下达采集或返回最近矿场/基地；legacy `kd_harvester_bridge` 仍在原 150 帧相位独立处理桥面卡住，使用分离的 `HARV_IDLE_*` 状态。
 9. 基洛夫编队：`kd_soviet_air` 在翼规模 ≥4 时按可见敌建筑分配 2D 槽位并逐机 `attack_move`（沿途轰炸），首次编队强制整翼，之后只派未在 `Mission::Attack` 且无在途任务/已到达/超时的 Kirov；64 槽分配表记录句柄、目标与帧，建筑减少时自动重分配到剩余建筑；探雾时使用 `push_cell` 2D 网格；翼 <4 保留原直攻集火。
 10. 地面持续攻击：正常波次记录已投入单位（`KD_WAVE_UNIT` 96 槽，每次发波按存活坦克压缩）与目标句柄（`KD_WAVE_TARGET_HANDLE`，探雾波为 0）；每个 300 帧进攻访问若本 tick 未发新波，则在上次可见建筑目标已死亡时，从已收集地面单位中选已投入、非 `Mission::Attack/AttackMove/Move`、距基地 >25 格、可取得 `Strike` 租约的幸存者，达到 4 辆且距上次持续攻击 ≥600 帧后重新 `kd_pick_enemy_building` 选下一可见敌建筑并继续 `attack`；无可见目标时返回，探雾仍由正常波次负责。
+11. 多基地扩展：`ECO_EXPANSION_ON=true`，`runtime` 仅在存在扩展状态或刚排产 20,000 帧内且 ops 预算 >300,000 时每 150 帧调用 `expansion_move`；`kd_expand_strong` 只在 35,000 帧后且基地稳定、工厂空闲窗口有 ≥3,000 资金时排 MCV（苏军先排服务车厂）；MCV 用 `owned_on_map` 过滤工厂 limbo，在工厂足迹内等待 Unload 出口轨道，目标避开记忆敌情/兵力峰值格，抵达 d2<=4 后先驱散护航再部署；战车出口持续堵塞时清障；搬迁多 MCV 时选最靠近旧基地者。
 
 ## 下一轮改什么
 
 | 顺序 | 新能力 | 推进条件 |
 |---|---|---|
-| 1 | 继续修 PowDrKeg（当前 LOSS 41,495）与 Death7 3/4、基地转移/选址/多基地：备用 MCV/提前搬家、扩展基地（`ECO_EXPANSION_ON=false`，先解决 MCV 停在工厂 0,0/部署失败与收益验证） | 每项单独消融，标准矩阵不劣于当前基线（1v1 胜局、all/yuri 平局、Death1 4/4、Death7 至少 3/4、Roulette WIN） |
+| 1 | 已完成（第十五阶段）：基地转移/选址/多基地安全启用（`ECO_EXPANSION_ON=true`，强经济安全门控；MCV 工厂出口/落点/搬迁根因修复；标准矩阵逐项不变，2v2 富余局成功部署第二建造场） | 后续可补苏军长局扩展验证；标准矩阵不劣于当前基线（1v1 胜局、all/yuri 平局、Death1 4/4、Death7 至少 3/4、Roulette WIN） |
 | 2 | 炸桥修桥（legacy `bridge_doctrine` 未接现役）、海军/飞碟/兵种战术与战术测试场景工具 | 复用现有租约/波次通道与 `sim-bench` 场景；每类战术单独开关与消融，保留试玩测试脚本 |
 | 3 | 寻路闪烁修复与按地图 profile（基地附近矿格、出生点距离、玩家数）选择开局/经济 Plan 变体 | 先定位闪烁根因并复现，用 `WorldView` 的 `ore_cells`/出生点等已有信息参数化；不读隐藏信息 |
 | 4 | 在已有可见情报上输出带年龄、样本数和可信度的兵力/经济估计；触发器增加冷却与超时字段；离线优化首批整数参数 | 先只读诊断，不重复扫敌，不拿记忆伪装成实时事实；复用 `sim-bench` 批量对比与 `--ai-report-dir` |
-| 5 | 已完成（第十四阶段）：敌情扫描类型元数据缓存，ops 峰值压回 400,000 目标内（最高 Death1 365,849，PowDrKeg 347,590、Roulette 324,496、Death7 287,829）；后续可继续压 Death1 非扫描路径 | 保持标准矩阵逐项不变；下一阶段优先回到基地转移/选址/多基地的安全门控与收益验证 |
+| 5 | 已完成（第十四阶段）：敌情扫描类型元数据缓存，ops 峰值压回 400,000 目标内（最高 Death1 365,921，PowDrKeg 347,658、Roulette 324,576、Death7 287,925）；后续可继续压 Death1 非扫描路径 | 保持标准矩阵逐项不变；下一阶段优先炸桥修桥、海军/飞碟/兵种战术与战术测试工具 |
 
 ## 验收与兼容约定
 
 - 重构不追求不同 Wasm 的 `final_hash` 相同：引擎将模块身份与状态纳入哈希。比较结束帧、胜负、各席建筑/单位损失和开支；同一份 Wasm 重复运行或换线程时才要求哈希相同。
-- `bot_audit` 每席全零、`stopped=no`、`domains=0xf`；500,000 ops 是引擎硬上限，本分支沿用低于 400,000 的较严验证目标，不放宽到旧方案的 450,000。第十四阶段标准矩阵 ops 最高 365,849（Death1，低于目标 34,151；PowDrKeg 347,590、Roulette 324,496、Death7 287,829）；无 Bot 的 `flat120` 仍要求 `ironmarshal_sim=0`、`final_hash=d1d94e344859438c`（合并上游 `3400e9e562` 后的引擎基线）。
+- `bot_audit` 每席全零、`stopped=no`、`domains=0xf`；500,000 ops 是引擎硬上限，本分支沿用低于 400,000 的较严验证目标，不放宽到旧方案的 450,000。第十五阶段标准矩阵 ops 最高 365,921（Death1，低于目标 34,079；PowDrKeg 347,658、Roulette 324,576、Death7 287,925）；无 Bot 的 `flat120` 仍要求 `ironmarshal_sim=0`、`final_hash=d1d94e344859438c`（合并上游 `3400e9e562` 后的引擎基线）。
 - 纯逻辑单测：`strategic/plan.rs` 11 项、`policy.rs` 3 项通过；构建 `cargo build --locked --release` 通过。
 - Bot 保存区布局由 Wasm 决定，不拿新 Wasm 替换运行中的旧 Wasm；多人参与者应使用同一份二进制。新旧 Wasm 不是可直接互换的存档状态格式。
 - 当前验收用例和结果见 [AI 2.x 验收记录](AI-2.0-VALIDATION.md)，旧设计、实验和规则表不再当作活动规范，归入 [Achieve](Achieve/)。

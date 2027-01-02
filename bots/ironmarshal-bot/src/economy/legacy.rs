@@ -987,8 +987,7 @@ pub(crate) fn place_ex(building: TypeRef, yard_cell: Cell, resell: bool) -> Cell
     // a cramped start can still place, just not by preference).
     let mut own_cells = [0i64; 64];
     let mut own_prod = [0i64; 24];
-    let mut wf_cells = [0i64; 8];
-    let (mut own_len, mut prod_len, mut wf_len) = (0usize, 0usize, 0usize);
+    let (mut own_len, mut prod_len) = (0usize, 0usize);
     for slot in [
         POWER,
         BARRACKS,
@@ -1011,10 +1010,6 @@ pub(crate) fn place_ex(building: TypeRef, yard_cell: Cell, resell: bool) -> Cell
                 if matches!(slot, BARRACKS | REFINERY | WAR_FACTORY) && prod_len < own_prod.len() {
                     own_prod[prod_len] = cell.0;
                     prod_len += 1;
-                }
-                if slot == WAR_FACTORY && wf_len < wf_cells.len() {
-                    wf_cells[wf_len] = cell.0;
-                    wf_len += 1;
                 }
             }
         }
@@ -1104,21 +1099,7 @@ pub(crate) fn place_ex(building: TypeRef, yard_cell: Cell, resell: bool) -> Cell
                     );
                 }
             }
-            // RA2 war-factory exit cell is Location + (5,1); keep the
-            // exit cell and the strip to its right clear so a produced
-            // MCV/tank can actually drive out.
-            let cx = i64::from(cand.x());
-            let cy = i64::from(cand.y());
-            for &wf in &wf_cells[..wf_len] {
-                let wfc = Cell(wf);
-                let ex = i64::from(wfc.x()) + 5;
-                let ey = i64::from(wfc.y()) + 1;
-                if (ex - 4..=ex).contains(&cx) && (ey - 4..=ey).contains(&cy) {
-                    score += 50000;
-                } else if (ex + 1..=ex + 6).contains(&cx) && (ey - 2..=ey + 2).contains(&cy) {
-                    score += 4000;
-                }
-            }
+
             if score < best_score {
                 best = raw;
                 best_score = score;
