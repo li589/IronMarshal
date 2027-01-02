@@ -11,98 +11,79 @@ assigning workers and report ongoing operations. Never kill a compile or another
 task's process. Describe incomplete work honestly; do not rerun checks to beautify
 the handoff. Small completed tasks need only their final result.
 
-## Active checkpoint (2027-01-02, AI 2.x stage 13)
+## Active checkpoint (2027-01-02, AI 2.x stage 14)
 
-- Branch `feature/ai2x-attack` based on `origin/main` `f3e3444da7`; feature
-  commit `5563b9161d` (ground wave target retarget/continuous attack + stage 13
-  docs), followed by this checkpoint commit; fast-forwarded into `main` and
-  pushed to `origin/main`. Worktree `D:/temp_desktop/Proj/IronMarshal-ai2x-attack`
-  and branch are removed after push; its build cache is cleaned.
+- Branch `feature/ai2x-ops` based on `origin/main` `5be0191316`; feature commit
+  (enemy-scan type metadata cache + stage 14 docs) followed by this checkpoint
+  commit; fast-forwarded into `main` and pushed to `origin/main`. Worktree
+  `D:/temp_desktop/Proj/IronMarshal-ai2x-ops` and branch removed after push.
 - Change (no engine change, still canonical `ironmarshal-sim-v5`):
-  - `runtime/doctrine_state.rs`: `KD_WAVE_UNIT[96]`,
-    `KD_WAVE_CONTINUE`, `KD_WAVE_CONTINUE_AT`, `KD_WAVE_TARGET_HANDLE`.
-  - `tactical/strike.rs`: `kd_ground_wave` records actually sent units in
-    `KD_WAVE_UNIT` (compacted against live tanks each launch), stores
-    `KD_WAVE_TARGET_HANDLE` (visible building handle; 0 for probe waves) and
-    logs `ground wave <N> sent <K> target x,y` / `probe x,y`.
-    `kd_ground_continue` runs on each 300-frame strike tick when no wave
-    launched that tick, `THREAT_NEAR < 8`, cooldown >=600 frames, previous
-    wave had a visible building target (`KD_WAVE_TARGET_HANDLE != 0`) that is
-    now gone (not on_map or HealthPercent<=0). It scans already-collected
-    ground tanks (no extra collect), picks committed units (`KD_WAVE_UNIT`),
-    `lease_can_claim(Strike)`, >25 cells from yard (`MIN_D2=625`), not in
-    `Mission::Attack/AttackMove/Move`, requires >=4 (`KD_GROUND_CONTINUE_MIN`),
-    then re-evaluates `kd_pick_enemy_building(yard_cell)` and sends one
-    `Order::attack` to the next visible building, claims Strike lease 600,
-    updates target handle, increments `KD_WAVE_CONTINUE`, logs
-    `wave continue n <K> target x,y total <T>`. No visible target -> return;
-    fog probes stay on normal wave cadence; <4 survivors wait.
-  - `docs/ironmarshal/AI-2.0-VALIDATION.md` / `AI-2.0-ARCHITECTURE.md`: stage 13
-    mechanism, matrix, ablations, residuals and deployment hashes.
+  - `world_model/intel.rs`: `SCAN_PROPS` 6 -> 5 (drop per-object `Category`;
+    keep `Type`, `HealthPercent`, `Owner`, `Cell`, `Layer`); add 128-slot
+    open-addressed `SCAN_TYPE_KEY/CAT/COST/WEIGHT` statics keyed by type ref
+    ID. First sight of a type reads `Category` and combat `Cost` through
+    `TypeRef(unit_type)` and computes `building_weight`; later scans hit the
+    cache. Cache-full falls back to direct reads without inserting.
+    `reset_scan_type_cache()` clears keys.
+  - `runtime/init.rs`: calls `reset_scan_type_cache()` at scenario start.
+  - `docs/ironmarshal/AI-2.0-VALIDATION.md` / `AI-2.0-ARCHITECTURE.md`: stage
+    14 mechanism, matrix, ablations, deployment hashes and next-step notes.
 - Validation (literal):
   - `cd bots/ironmarshal-bot && cargo build --locked --release` OK; final Wasm
-    sha256 `3719cc1194a153272ce4a23a946c07ccc9cd410914f576d5b60b10266ce67807`
-    (79,930 bytes).
-  - `rustc --edition=2024 --test bots/ironmarshal-bot/src/strategic/plan.rs`
-    11 passed; `policy.rs` 3 passed.
-  - Final standard matrix logs `target/ai2x-lab/stage13_final/` (11 matches
-    + flat120, retail data `WESTWOOD/RA2YR`), compared with stage 12
-    `stage12_final`:
-    - 1v1: sov-brutal WIN 35007 -> **WIN 34947** (wave 7, continue 7); amz1
-      25624 -> **25590** (wave 5, continue 1); amz13 32023 -> **31809**
-      (wave 7, continue 1); cut65 31474 -> **31192** (wave 6, continue 1);
-      amz7 WIN 25905 unchanged (wave 7, continue 1); all-brutal DRAW 40000
-      unchanged (wave 2, continue 0); yuri-brutal DRAW 40000 unchanged
-      (wave 6, continue 0).
-    - 4v4: roulette WIN 51985 -> **WIN 51428** (4/4 vs 0/4; wave 31,
-      continue 4); death1 DRAW 60000 4/4 vs 4/4 unchanged (wave 6, continue
-      0); death7 DRAW 60000 3/4 vs 4/4 unchanged (wave 10, continue 0);
-      powdrkeg LOSS 41495 0/4 unchanged (wave 1, continue 0).
-    - All `stopped=no`, `bot_audit` all zero, `domains=0xf`,
-      `domains_seen=0xf`, `ironmarshal_sim=0000000000000000`; ops peak 412479
-      -> **412477** (powdrkeg, still 12477 over 400k target; roulette 372494,
-      death1 365849, death7 335111; other cells within 2: sov 218445,
-      amz1 216319, amz7 226820, amz13 241191, cut65 237611, all 202260,
-      yuri 274576). flat120 `final_hash=d1d94e344859438c`, sim=0.
-  - Ablations: cand1 naive continuous (every 300f any idle committed incl.
-    probe, min1, no cooldown): sov WIN 36972, death1 2/4 DRAW, roulette DRAW
-    4/4 vs 4/4, ops 427745 -> rejected. cand2 target-dead gating + min4 +
-    cooldown + visible only but allowed after probe wave (handle 0): amz1
-    DRAW 40000 (AI 29 buildings), other maps improved -> rejected. cand3
-    requires previous visible target handle nonzero and dead -> adopted.
-    Min group 1: sov 37040, amz1 25750, roulette WIN 59974 ops 428142;
-    min group 2: sov 37040, amz1 25751, roulette WIN 51716; min group 4
-    adopted: sov 34947, amz1 25590, roulette 51428.
+    sha256 `b5ca2e5bfeb3e825328e80d9f300120f61a68a01857e6b9cc99a17bd7926d8ed`
+    (80,032 bytes).
+  - Final standard matrix logs `target/ai2x-lab/stage14_final/` (11 matches +
+    flat120, retail `WESTWOOD/RA2YR`), compared with stage 13
+    `stage13_final`: all match ticks, winners, per-seat buildings/units/spent,
+    `bot_audit` all zero, `domains=0xf`, `domains_seen=0xf`,
+    `ironmarshal_sim=0000000000000000` are identical; all `stopped=no`;
+    flat120 `final_hash=d1d94e344859438c`, sim=0.
+  - Ops peaks (stage 13 -> stage 14): death1 365,849 unchanged (now global
+    max, 34,151 under 400k target); powdrkeg 412,477 -> **347,590**;
+    roulette 372,494 -> **324,496**; death7 335,111 -> **287,829**; sov
+    218,445, amz1 216,319, amz7 226,820, amz13 241,191, cut65 237,611, all
+    202,260, yuri 274,576 unchanged.
+  - Ablations: candidate cap 160->128 (`ops_cand1`) cut powdrkeg to 375,667
+    but flipped Roulette WIN 51,428 -> DRAW 60,000; rejected. Wrong cache
+    (`ops_cand2`: reading Category through `Techno(raw)` and dropping Layer)
+    diverged sov 38,046 / powdrkeg 37,543 / roulette DRAW; rejected. Correct
+    cache (`ops_cand3` / final with `TypeRef` Category/Cost + per-object Layer
+    + full-table fallback) matched every outcome cell.
 - Deployed playtest build:
   - Engine `target/playtest/vera20k.exe` unchanged sha256
     `a2eff88f9d11dfbac448520420ab97adba077f3d2b7206d76b70ec72db4bfd31`
     (166,830,592 bytes).
   - Bot `target/playtest/Bots/IronMarshal.wasm` updated to sha256
-    `3719cc1194a153272ce4a23a946c07ccc9cd410914f576d5b60b10266ce67807`
-    (79,930 bytes). Game must be restarted to load the new Wasm.
-  - Replay `target/playtest/replays/replay_all_brutal_v5.vrep` updated to sha256
-    `6ce1c99046da9c51e9e0c66cd98bc5d56c3f52ccbe0a2a85a24e19b37f4a6e73`
-    (3,607,604 bytes, 40,000 ticks, 40,000 hashes checked, final_state_hash
+    `b5ca2e5bfeb3e825328e80d9f300120f61a68a01857e6b9cc99a17bd7926d8ed`
+    (80,032 bytes). Game must be restarted to load the new Wasm.
+  - Replay `target/playtest/replays/replay_all_brutal_v5.vrep` updated to
+    sha256 `233edfb61eb36abda22b8ad10621bafb0cf5e1247b84bebfc63bfad763c11f0f`
+    (3,607,615 bytes, 40,000 ticks, 40,000 hashes checked, final_state_hash
     17535331470507611422 / `f35a0310f655951e`); verified with deployed
     `vera20k.exe --replay-verify` exit 0.
-  - Old stage 12 bot Wasm `892e0014…` and old replay `4c8ee68e…` archived in
-    `target/ai2x-lab/legacy/` (`IronMarshal_892e0014.wasm`,
-    `replay_all_brutal_v5_stage12.vrep`), alongside earlier archives.
+  - Old stage 13 bot Wasm `3719cc11…` and old replay `6ce1c990…` archived in
+    `target/ai2x-lab/legacy/` (`IronMarshal_3719cc11.wasm`,
+    `replay_all_brutal_v5_stage13.vrep`).
+- Saved WIP (not merged): branch `feature/ai2x-base` commit `0bf8dca441`
+  (worktree removed, branch kept) has base-expansion diagnostics and root-cause
+  fixes: `owned_on_map` OnMap filter (factory-held MCV at 0,0 no longer treated
+  as on-map), active war-factory exit watcher (sells covering building / scatters
+  units when `Factory_Vehicle_Ready` persists >=600f), expansion escort scatter
+  before deploy, strict arrival d2<=4, wait while MCV is inside war-factory
+  footprint before issuing Move, placement corridor penalty around RA2 exit
+  cell (factory Location +5,+1). Enabling `ECO_EXPANSION_ON=true` with Soviet
+  depot early regressed matrix (sov WIN->DRAW 40k, roulette WIN->DRAW 60k,
+  death1 4/4->2/4) so expansion remains disabled; next step is safe gating
+  (late-game/rich/ore-depleted) + deployment success/benefit validation.
 - Residuals / next:
-  - Continuous ground attack only after a visible wave target dies and >=4
-    idle committed survivors >25 cells from home, 600-frame cooldown; fog
-    probes stay on normal wave cadence; Death1/Death7/PowDrKeg/all/yuri had
-    zero continues and are unchanged.
-  - Remaining feedback: base relocation/siting/multi-base
-    (`ECO_EXPANSION_ON=false`, MCV stuck at factory 0,0/deploy success rate),
+  - Ops target met (max 365,849 < 400,000; powdrkeg 347,590, roulette 324,496,
+    death7 287,829). Death1 peak unchanged; optional future work.
+  - Remaining feedback: base relocation/siting/multi-base (see WIP branch),
     bridge destroy/repair (legacy `bridge_doctrine` not wired), navy/UFO/unit
-    tactics and tactical test tooling, pathfinding flicker.
-  - Ops peak 412477 (powdrkeg) still 12477 over 400k target (under 500k hard
-    cap); roulette 372494, death1 365849, death7 335111; next merge duplicate
-    scans to return under 400k.
-  - 1v1 all wins/faster, roulette WIN faster, death1 4/4 and death7 3/4
-    unchanged; no outcome regressions.
-  - `.workbuddy/` left untouched. Retained evidence: `target/ai2x-lab/stage13_final/`,
-    `stage13_cand3/`, `stage13_abl_min/`, `stage12_final/`, `stage11_final5/`,
-    `ai2x_offense_y1/`, `ai2x_offense_final/`, `ai2x_v5/`, `final4/`, `legacy/`,
-    `bin/`, scripts, `target/playtest/`, `target/brutal-lab/`, `target/scale/`.
+    tactics and tactical test tooling, pathfinding flicker; map profile,
+    estimator/trigger cooldown, offline tuning.
+  - `.workbuddy/` left untouched. Retained evidence: `target/ai2x-lab/stage14_final/`,
+    `stage13_final/`, `ops_cand1_iter/`, `ops_cand2_iter/`, `ops_cand3_iter/`,
+    `ops_cand3_full/`, `ops_diag_iter/`, `stage14_cand*`, `stage14_diag*`,
+    `stage14_final.wasm`, `legacy/`, `bin/`, scripts, `target/playtest/`,
+    `target/brutal-lab/`, `target/scale/`.

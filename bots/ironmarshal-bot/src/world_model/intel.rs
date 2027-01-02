@@ -4,9 +4,9 @@ use crate::*;
 use crate::world_model::targets::building_weight;
 
 /// Object properties read in one batched host call per visible enemy.
-const SCAN_PROPS: [i32; 6] = [
+/// Category/Layer/Cost/building weight are type facts cached across scans.
+const SCAN_PROPS: [i32; 5] = [
     Prop::Type.0,
-    Prop::Category.0,
     Prop::HealthPercent.0,
     Prop::Owner.0,
     Prop::Cell.0,
@@ -14,6 +14,31 @@ const SCAN_PROPS: [i32; 6] = [
 ];
 
 const MAX_CANDIDATES: usize = 160;
+const SCAN_TYPE_CACHE: usize = 128;
+const SCAN_TYPE_MASK: usize = SCAN_TYPE_CACHE - 1;
+static SCAN_TYPE_KEY: [AtomicI64; SCAN_TYPE_CACHE] = [const { AtomicI64::new(0) }; SCAN_TYPE_CACHE];
+static SCAN_TYPE_CAT: [AtomicI64; SCAN_TYPE_CACHE] = [const { AtomicI64::new(0) }; SCAN_TYPE_CACHE];
+static SCAN_TYPE_COST: [AtomicI64; SCAN_TYPE_CACHE] = [const { AtomicI64::new(0) }; SCAN_TYPE_CACHE];
+static SCAN_TYPE_WEIGHT: [AtomicI64; SCAN_TYPE_CACHE] = [const { AtomicI64::new(0) }; SCAN_TYPE_CACHE];
+
+pub(crate) fn reset_scan_type_cache() {
+    for i in 0..SCAN_TYPE_CACHE {
+        st(&SCAN_TYPE_KEY[i], 0);
+    }
+}
+
+fn scan_type_slot(unit_type: i64) -> Option<usize> {
+    let mut slot = ((unit_type as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 57) as usize
+        & SCAN_TYPE_MASK;
+    for _ in 0..SCAN_TYPE_CACHE {
+        let key = ld(&SCAN_TYPE_KEY[slot]);
+        if key == 0 || key == unit_type {
+            return Some(slot);
+        }
+        slot = (slot + 1) & SCAN_TYPE_MASK;
+    }
+    None
+}
 
 /// Visible enemy composition counts for counter-production
 /// (fair play: `Visible` only). Flying units are told apart by their display
@@ -194,12 +219,6 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
     }
     let mut rows = [0i64; 64 * SCAN_PROPS.len()];
     let mut start = 0usize;
-    let mut cost_types = [0i64; 8];
-    let mut cost_vals = [0i64; 8];
-    let mut cost_n = 0usize;
-    let mut w_types = [0i64; 12];
-    let mut w_vals = [0i64; 12];
-    let mut w_n = 0usize;
     while start < cn {
         let end = (start + 64).min(cn);
         let n = end - start;
@@ -208,11 +227,44 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
         for i in 0..n {
             let raw = cand[start + i];
             let row = &out[i * SCAN_PROPS.len()..i * SCAN_PROPS.len() + SCAN_PROPS.len()];
-            let (unit_type, category, hp, owner, cell_raw, layer) =
-                (row[0], row[1], row[2], row[3], row[4], row[5]);
+            let (unit_type, hp, owner, cell_raw, layer) =
+                (row[0], row[1], row[2], row[3], row[4]);
             if unit_type == 0 && owner == 0 {
                 continue;
             }
+        let (category, cost_cached, weight_cached) = match unit_type > 0 {
+            true => match scan_type_slot(unit_type) {
+                Some(slot) if ld(&SCAN_TYPE_KEY[slot]) != 0 => (
+                    ld(&SCAN_TYPE_CAT[slot]),
+                    ld(&SCAN_TYPE_COST[slot]),
+                    ld(&SCAN_TYPE_WEIGHT[slot]),
+                ),
+                cached => {
+                    let cat = get(TypeRef(unit_type), Prop::Category).unwrap_or(0);
+                    let cost = if cat == Category::Infantry as i64
+                        || cat == Category::Vehicle as i64
+                        || cat == Category::Aircraft as i64
+                    {
+                        get(TypeRef(unit_type), Prop::Cost).unwrap_or(700)
+                    } else {
+                        700
+                    };
+                    let w = if cat == Category::Building as i64 {
+                        building_weight(unit_type)
+                    } else {
+                        0
+                    };
+                    if let Some(slot) = cached {
+                        st(&SCAN_TYPE_KEY[slot], unit_type);
+                        st(&SCAN_TYPE_CAT[slot], cat);
+                        st(&SCAN_TYPE_COST[slot], cost);
+                        st(&SCAN_TYPE_WEIGHT[slot], w);
+                    }
+                    (cat, cost, w)
+                }
+            },
+            false => (0, 700, 0),
+        };
         let flying = layer >= Layer::Air as i64;
         let is_harvester = harv_types.contains(&unit_type) && unit_type != 0;
         let is_refinery = ref_types.contains(&unit_type) && unit_type != 0;
@@ -234,21 +286,7 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
         } else if is_vehicle {
             veh += 1;
         } else if is_building {
-            let mut w = 0i64;
-            for k in 0..w_n {
-                if w_types[k] == unit_type {
-                    w = w_vals[k];
-                    break;
-                }
-            }
-            if w == 0 {
-                w = building_weight(unit_type);
-                if w_n < w_types.len() {
-                    w_types[w_n] = unit_type;
-                    w_vals[w_n] = w;
-                    w_n += 1;
-                }
-            }
+            let w = weight_cached;
             let mut at = bld_n.min(bld_handles.len());
             if at == bld_handles.len() {
                 if w <= bld_weights[bld_handles.len() - 1] {
@@ -271,25 +309,7 @@ pub(crate) fn scan_enemy_composition(yard_cell: Cell) {
         if is_infantry || is_vehicle || is_aircraft || flying {
             let cell = Cell(cell_raw);
             let yard_d2 = distance2(cell, yard_cell);
-            let mut cost = 700i64;
-            if unit_type > 0 {
-                let mut hit = false;
-                for k in 0..cost_n {
-                    if cost_types[k] == unit_type {
-                        cost = cost_vals[k];
-                        hit = true;
-                        break;
-                    }
-                }
-                if !hit {
-                    cost = get(Techno(unit_type), Prop::Cost).unwrap_or(700);
-                    if cost_n < cost_types.len() {
-                        cost_types[cost_n] = unit_type;
-                        cost_vals[cost_n] = cost;
-                        cost_n += 1;
-                    }
-                }
-            }
+            let cost = cost_cached;
             let power = decision::unit_power(cost, hp, 100);
             power_total += power;
             if owner > 0 {
