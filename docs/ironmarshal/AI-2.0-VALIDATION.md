@@ -471,3 +471,45 @@
 - 1v1 全部加快、Roulette 由平转胜，无胜负退步；Death1/Death7/PowDrKeg 保持不变。
 - replay/部署：部署 Bot Wasm 已更新为 `892e0014…`（`target/playtest/Bots/IronMarshal.wasm`，77,841 字节），引擎 `target/playtest/vera20k.exe` 未变（sha256 `a2eff88f…`，166,830,592 字节）；新回放 `target/playtest/replays/replay_all_brutal_v5.vrep`（sha256 `4c8ee68ed989a65940aa16703af1bcac3c23832b7f1be4db977ad18a6a5d7c3b`，3,607,612 字节，40,000 tick、40,000 个 hash 校验通过，final_state_hash `17535331470507611422` / `f35a0310f655951e`）已用部署后的 `vera20k.exe --replay-verify` 复核通过（exit 0）。旧第十一阶段 Bot Wasm（`c85515f9…`）与旧回放（`e346b97e…`）已归档到 `target/ai2x-lab/legacy/`（`IronMarshal_c85515f9.wasm`、`replay_all_brutal_v5_stage11.vrep`）。
 
+## 第十三阶段验收（2027-01-02 地面进攻目标重评与持续攻击）
+
+**结论：** 为地面波次加入目标重评与持续攻击：正常波次记录已投入单位与目标建筑句柄；当目标建筑被摧毁后，已投入且空闲的幸存单位（≥4 辆、距基地 >25 格、距上次持续攻击 ≥600 帧）重新调用 `kd_pick_enemy_building` 选择下一个可见敌建筑并继续 `attack`，探雾仍走原波次节奏，不足 4 辆时等待以保持波次集中。标准矩阵无退步且五格继续加快（sov 35,007→34,947、amz1 25,624→25,590、amz13 32,023→31,809、cut65 31,474→31,192；amz7 25,905 不变），Roulette 51,985→51,428，all/yuri、Death1 4/4、Death7 3/4、PowDrKeg LOSS 41,495 逐项不变；ops 峰值 412,479→412,477（PowDrKeg，仍超 400,000 目标 12,477）。
+
+- 代码：`feature/ai2x-attack`（基于 `origin/main` `f3e3444da7`），仅改 Bot：`runtime/doctrine_state.rs`（`KD_WAVE_UNIT[96]`、`KD_WAVE_CONTINUE`、`KD_WAVE_CONTINUE_AT`、`KD_WAVE_TARGET_HANDLE`）、`tactical/strike.rs`（`wave_units_record`、`wave_unit_committed`、`kd_ground_continue`、`kd_ground_wave` 发波日志/目标句柄记录/持续攻击调用）。引擎未改（仍为 canonical `ironmarshal-sim-v5`），不改 SDK 版本或零售数据。
+- Bot 构建：`cd bots/ironmarshal-bot && cargo build --locked --release` 通过；最终 Wasm sha256 `3719cc1194a153272ce4a23a946c07ccc9cd410914f576d5b60b10266ce67807`（79,930 字节）。纯逻辑单测：`rustc --edition=2024 --test bots/ironmarshal-bot/src/strategic/plan.rs` 11 项通过；`policy.rs` 3 项通过。
+- 标准矩阵日志：`target/ai2x-lab/stage13_final/`（零售数据 `WESTWOOD/RA2YR`，11 格 + flat120；与上一阶段相同的 1v1/4v4 参数）。
+
+| 验收项 | 第十二阶段基线 `stage12_final` → 本阶段 `stage13_final` |
+|---|---|
+| sov-brutal | WIN 35,007 → **WIN 34,947**（-60 帧；发波 7、持续攻击 7） |
+| all-brutal | DRAW 40,000 → DRAW 40,000（发波 2、持续攻击 0） |
+| yuri-brutal | DRAW 40,000 → DRAW 40,000（发波 6、持续攻击 0） |
+| amz1 / amz7 / amz13 | WIN 25,624 / 25,905 / 32,023 → **WIN 25,590 / 25,905 / 31,809**（-34 / 0 / -214 帧；持续攻击 1 / 1 / 1） |
+| cut65 | WIN 31,474 → **WIN 31,192**（-282 帧；持续攻击 1） |
+| death1 (4v4) | DRAW 60,000 (4/4 对 4/4) → DRAW 60,000 (4/4 对 4/4)，逐项相同（发波 6、持续攻击 0） |
+| death7 (4v4) | DRAW 60,000 (3/4 对 4/4) → DRAW 60,000 (3/4 对 4/4)，逐项相同（发波 10、持续攻击 0） |
+| powdrkeg (4v4) | LOSS 41,495 (0/4) → LOSS 41,495 (0/4)，逐项相同（发波 1、持续攻击 0） |
+| roulette (4v4) | WIN 51,985 (4/4 对 0/4) → **WIN 51,428** (4/4 对 0/4，-557 帧；发波 31、持续攻击 4) |
+| 算力与公平 | 全部 `stopped=no`、`bot_audit` 全零、`domains=0xf`、`domains_seen=0xf`、`ironmarshal_sim=0000000000000000`；ops 峰值 412,479 → **412,477**（powdrkeg，仍超 400,000 目标 12,477，低于 500,000 硬上限；roulette 372,496 → 372,494、death1 365,849 不变、death7 335,113 → 335,111；其余格 ±2 以内：sov 218,445、amz1 216,319、amz7 226,820、amz13 241,191、cut65 237,611、all 202,260、yuri 274,576） |
+| 无 Bot 基线 | `flat120 final_hash=d1d94e344859438c`，`ironmarshal_sim=0000000000000000`（引擎未改） |
+
+### 机制与消融
+
+- **发波记录**：`kd_ground_wave` 正常发波成功时把实际送出的单位写入 `KD_WAVE_UNIT[96]`（每次发波先按当前存活地面坦克压缩旧表，再追加新单位），并记录 `KD_WAVE_TARGET_HANDLE`（可见建筑目标句柄；探雾波为 0）；同时输出 `ironmarshal: ground wave <N> sent <K> target x,y` / `probe x,y` 诊断日志。
+- **目标重评与持续攻击**：每个 300 帧进攻访问且本 tick 未发新波时，`kd_ground_continue` 检查 `THREAT_NEAR < 8`、距上次持续攻击 ≥600 帧、上一次发波为可见建筑目标（句柄非 0）且该目标已不在图/生命为 0；然后从已收集的地面坦克中筛选已投入、可取得 `Strike` 租约、距基地 >25 格、非 `Mission::Attack/AttackMove/Move` 的空闲幸存单位，达到 4 辆后重新调用 `kd_pick_enemy_building(yard_cell)` 选下一个可见敌建筑，一次 `Order::attack` 发送并续 600 帧租约，输出 `ironmarshal: wave continue n <K> target x,y total <T>`。无可见目标时返回，探雾仍由原波次节奏负责；不足 4 辆时等待，避免小队添油。
+- **消融记录（均使用同一 v5 引擎）**：
+  - 朴素持续攻击（cand1：任意空闲已投入单位每 300 帧重发，含探雾波、无最小群规模/冷却）：sov-brutal WIN 36,972（慢 1,965 帧）、Death1 由 4/4 退为 2/4 DRAW、Roulette 由 WIN 退为 DRAW 60,000（4/4 对 4/4）、ops 峰值 427,745；否决。
+  - 目标死亡门控 + 最小 4 辆 + 600 帧冷却 + 仅可见目标，但允许探雾波后继续（cand2，目标句柄为 0 时也继续）：amz1 由 WIN 25,624 退为 DRAW 40,000（AI 剩 29 建筑），其余格改善；否决。
+  - 要求上次发波目标句柄非 0 且目标已死亡（cand3，采用）：全矩阵无退步，五格小幅加快、Roulette 51,428。
+  - 最小群规模 1：sov WIN 37,040、amz1 WIN 25,750、Roulette WIN 59,974（ops 428,142）；否决。
+  - 最小群规模 2：sov WIN 37,040、amz1 WIN 25,751、Roulette WIN 51,716（持续攻击 12 次）；否决。
+  - 最小群规模 4（采用）：sov WIN 34,947、amz1 WIN 25,590、Roulette WIN 51,428。
+
+### 残留与下一轮
+
+- 持续攻击仅在“上一可见建筑目标已摧毁 + ≥4 辆已投入空闲幸存单位（距基地 >25 格）+ 600 帧冷却”时触发；不足 4 辆或探雾阶段仍由原波次节奏处理。Death1/Death7/PowDrKeg/all/yuri 持续攻击 0 次，结果与上一阶段逐项相同。
+- 基洛夫已具备到达后按剩余建筑重分配；地面持续攻击本轮补齐。剩余试玩反馈：基地转移/选址/多基地（`ECO_EXPANSION_ON=false` 代码保留，MCV 停在工厂 0,0/部署成功率待修）、炸桥修桥（legacy `bridge_doctrine` 未接现役）、海军/飞碟/兵种战术与战术测试工具、寻路闪烁。
+- ops 峰值 412,477（powdrkeg）仍超 400,000 目标 12,477；Roulette 372,494、Death1 365,849、Death7 335,111。下一步合并重复扫描压回目标内。
+- 1v1 全部保持胜利/加快，Roulette 保持 WIN 且更快，Death1 4/4 与 Death7 3/4 不变，无胜负退步。
+- replay/部署：部署 Bot Wasm 已更新为 `3719cc11…`（`target/playtest/Bots/IronMarshal.wasm`，79,930 字节），引擎 `target/playtest/vera20k.exe` 未变（sha256 `a2eff88f…`，166,830,592 字节）；新回放 `target/playtest/replays/replay_all_brutal_v5.vrep`（sha256 `6ce1c99046da9c51e9e0c66cd98bc5d56c3f52ccbe0a2a85a24e19b37f4a6e73`，3,607,604 字节，40,000 tick、40,000 个 hash 校验通过，final_state_hash `17535331470507611422` / `f35a0310f655951e`）已用部署后的 `vera20k.exe --replay-verify` 复核通过（exit 0）。旧第十二阶段 Bot Wasm（`892e0014…`）与旧回放（`4c8ee68e…`）已归档到 `target/ai2x-lab/legacy/`（`IronMarshal_892e0014.wasm`、`replay_all_brutal_v5_stage12.vrep`）。
+

@@ -1,6 +1,6 @@
 # IronMarshal AI 2.x — 运行时架构与迁移计划
 
-状态：第十二阶段（2027-01-02，`feature/ai2x-kirov`）实现基洛夫二维编队与沿途轰炸：翼规模 ≥4 时把整翼按 2D 槽位分配到可见敌建筑（每建筑 1 格偏移，保持 Kirov 1.5 格轰炸射程）并逐机 `attack_move`，沿途自动轰炸、到达后按剩余建筑持续重分配；翼 <4 保留原直攻集火。标准矩阵 1v1 全部加快（sov 36,533→35,007、amz1 26,675→25,624、amz7 31,733→25,905、amz13 33,836→32,023、cut65 32,069→31,474），**Roulette 由 DRAW 60,000（4/4 对 1/4）变为 WIN 51,985（4/4 对 0/4）**；all/yuri、Death1 4/4、Death7 3/4、PowDrKeg LOSS 41,495 保持不变；ops 峰值 412,479（PowDrKeg，仍超 400,000 目标 12,479，Roulette 降至 372,496）。此前第一至第十一阶段迁移记录见 [AI 2.x 验收记录](AI-2.0-VALIDATION.md)。不重写制胜策略，不改 SDK 版本或零售数据。
+状态：第十三阶段（2027-01-02，`feature/ai2x-attack`）实现地面进攻目标重评与持续攻击：地面波次目标建筑被摧毁后，已投入且空闲的幸存单位（≥4 辆、距基地 >25 格、距上次持续攻击 ≥600 帧）重新用 `kd_pick_enemy_building` 选择下一个可见敌建筑并继续 `attack`；探雾仍走原波次节奏，不足 4 辆时等待以保持集中。标准矩阵五格继续小幅加快（sov 35,007→34,947、amz1 25,624→25,590、amz13 32,023→31,809、cut65 31,474→31,192；amz7 25,905 不变），Roulette 51,985→51,428，all/yuri、Death1 4/4、Death7 3/4、PowDrKeg LOSS 41,495 不变；ops 峰值 412,477（PowDrKeg，仍超 400,000 目标 12,477，Roulette 372,494）。此前第一至第十二阶段迁移记录见 [AI 2.x 验收记录](AI-2.0-VALIDATION.md)。不重写制胜策略，不改 SDK 版本或零售数据。
 
 ## 设计选择
 
@@ -97,6 +97,7 @@ WorldView（每 visit 只读快照）
 | 尤里矿场总数 | `yuri_mine_target(yuri_harv, refs)` | 尤里启用 `yuri_cap` 时总矿场（展开 YAREFN + 移动 SMIN + 在建）目标 20；移动 SMIN 上限 3 |
 | 矿量感知矿车/精炼厂上限（默认关闭） | `eco_harvester_target(_from)` / `eco_ref_cap_now` | 每 2 个可见矿格 1 辆矿车，不低于精炼厂数；由 `ECO_ORE_GATE_ON=false` 门控 |
 | 基洛夫编队槽位 | `kirov_formation_offsets(n, spacing, dx, dy)` | 2D cols×rows 网格偏移，整数确定性；可见敌建筑按翼索引轮转分配，1 格偏移保持轰炸射程；探雾用探测点网格 spacing 1–3 |
+| 地面持续攻击（默认开启） | `kd_ground_continue` | 目标建筑死亡后，≥4 辆已投入空闲幸存单位（距基地 >25 格、距上次 ≥600 帧）重选下一可见敌建筑继续攻击；探雾走原波次节奏 |
 | 矿田测量时机 | `ore_scan_due(frame, last)` / `ore_cells_for_max_cap(d)` | 2,400–15,000 帧，每 3,000 帧一次；每次访问推进一页（32 个矿格），达到上限所需矿格数（默认 101）即停 |
 | 矿车不足建卖兜底 | `resell_eligible(view, d)` | 非尤里、精炼厂达上限、有效矿车 < 战争工厂目标、矿车 < 硬上限、资金 ≥2,000、建造队列空闲 ≥240 帧、无在建/在卖临时厂 |
 | 守家召回半径 | `defend_recall_radius2(threat, near_units)` | 常规 30 格；威胁 ≥4 或（威胁 ≥2 且家边无防守单位）时全图召回 |
@@ -132,22 +133,22 @@ WorldView（每 visit 只读快照）
 7. 守家与波次：基地受威胁时守家按 `defend_recall_radius2` 决定 30 格或全图召回，地面波次按 `wave_send_count` 决定保留比例；单位命令通过 `orders.rs` 租约表记录 owner 与到期帧。
 8. 矿车后勤：`kd_harvester_logistics` 每 600 帧在 tick 末尾运行（`budget_left() > 250_000`），标准矿车与移动 SMIN 同格空闲 900 帧后使用开局调查缓存的矿格（最多 16 格）重新下达采集或返回最近矿场/基地；legacy `kd_harvester_bridge` 仍在原 150 帧相位独立处理桥面卡住，使用分离的 `HARV_IDLE_*` 状态。
 9. 基洛夫编队：`kd_soviet_air` 在翼规模 ≥4 时按可见敌建筑分配 2D 槽位并逐机 `attack_move`（沿途轰炸），首次编队强制整翼，之后只派未在 `Mission::Attack` 且无在途任务/已到达/超时的 Kirov；64 槽分配表记录句柄、目标与帧，建筑减少时自动重分配到剩余建筑；探雾时使用 `push_cell` 2D 网格；翼 <4 保留原直攻集火。
+10. 地面持续攻击：正常波次记录已投入单位（`KD_WAVE_UNIT` 96 槽，每次发波按存活坦克压缩）与目标句柄（`KD_WAVE_TARGET_HANDLE`，探雾波为 0）；每个 300 帧进攻访问若本 tick 未发新波，则在上次可见建筑目标已死亡时，从已收集地面单位中选已投入、非 `Mission::Attack/AttackMove/Move`、距基地 >25 格、可取得 `Strike` 租约的幸存者，达到 4 辆且距上次持续攻击 ≥600 帧后重新 `kd_pick_enemy_building` 选下一可见敌建筑并继续 `attack`；无可见目标时返回，探雾仍由正常波次负责。
 
 ## 下一轮改什么
 
 | 顺序 | 新能力 | 推进条件 |
 |---|---|---|
-| 1 | 继续修 PowDrKeg（当前 LOSS 41,495）与 Death7 3/4 退步、Roulette 无基地恢复死循环：波次承诺/集火、早期防御取舍、备用 MCV/提前搬家；扩展基地（`ECO_EXPANSION_ON=false`，先解决 MCV 停在工厂 0,0/部署失败与收益验证） | 每项单独消融，标准矩阵不劣于当前基线（1v1 胜局、all/yuri 平局、Death1 4/4、Death7 至少 3/4、Roulette 4/4 对 ≤1/4） |
-| 2 | 进攻目标重评与持续攻击（地面波次当前只做一次目标选择/发送；基洛夫已具备到达后按剩余建筑重分配） | 先做可关闭开关与独立消融，标准矩阵不劣于当前基线；试玩可验证目标切换与持续压制 |
-| 3 | 炸桥修桥（legacy `bridge_doctrine` 未接现役）、海军/飞碟/兵种战术与战术测试场景工具 | 复用现有租约/波次通道与 `sim-bench` 场景；每类战术单独开关与消融，保留试玩测试脚本 |
-| 4 | 寻路闪烁修复与按地图 profile（基地附近矿格、出生点距离、玩家数）选择开局/经济 Plan 变体 | 先定位闪烁根因并复现，用 `WorldView` 的 `ore_cells`/出生点等已有信息参数化；不读隐藏信息 |
-| 5 | 在已有可见情报上输出带年龄、样本数和可信度的兵力/经济估计；触发器增加冷却与超时字段；离线优化首批整数参数 | 先只读诊断，不重复扫敌，不拿记忆伪装成实时事实；复用 `sim-bench` 批量对比与 `--ai-report-dir` |
-| 6 | 合并重复扫描（统一每 visit 的 WorldView 计数与敌情缓存），继续压缩 ops 峰值 | 当前峰值 413,649（PowDrKeg，Roulette 390,544、Death1 365,849、Death7 335,165），目标回到 400,000 以内并尽量接近 300,000，且不改变矩阵结果 |
+| 1 | 继续修 PowDrKeg（当前 LOSS 41,495）与 Death7 3/4、基地转移/选址/多基地：备用 MCV/提前搬家、扩展基地（`ECO_EXPANSION_ON=false`，先解决 MCV 停在工厂 0,0/部署失败与收益验证） | 每项单独消融，标准矩阵不劣于当前基线（1v1 胜局、all/yuri 平局、Death1 4/4、Death7 至少 3/4、Roulette WIN） |
+| 2 | 炸桥修桥（legacy `bridge_doctrine` 未接现役）、海军/飞碟/兵种战术与战术测试场景工具 | 复用现有租约/波次通道与 `sim-bench` 场景；每类战术单独开关与消融，保留试玩测试脚本 |
+| 3 | 寻路闪烁修复与按地图 profile（基地附近矿格、出生点距离、玩家数）选择开局/经济 Plan 变体 | 先定位闪烁根因并复现，用 `WorldView` 的 `ore_cells`/出生点等已有信息参数化；不读隐藏信息 |
+| 4 | 在已有可见情报上输出带年龄、样本数和可信度的兵力/经济估计；触发器增加冷却与超时字段；离线优化首批整数参数 | 先只读诊断，不重复扫敌，不拿记忆伪装成实时事实；复用 `sim-bench` 批量对比与 `--ai-report-dir` |
+| 5 | 合并重复扫描（统一每 visit 的 WorldView 计数与敌情缓存），继续压缩 ops 峰值 | 当前峰值 412,477（PowDrKeg，Roulette 372,494、Death1 365,849、Death7 335,111），目标回到 400,000 以内并尽量接近 300,000，且不改变矩阵结果 |
 
 ## 验收与兼容约定
 
 - 重构不追求不同 Wasm 的 `final_hash` 相同：引擎将模块身份与状态纳入哈希。比较结束帧、胜负、各席建筑/单位损失和开支；同一份 Wasm 重复运行或换线程时才要求哈希相同。
-- `bot_audit` 每席全零、`stopped=no`、`domains=0xf`；500,000 ops 是引擎硬上限，本分支沿用低于 400,000 的较严验证目标，不放宽到旧方案的 450,000。第十二阶段标准矩阵 ops 最高 412,479（PowDrKeg，仍超目标 12,479；Roulette 372,496、Death1 365,849、Death7 335,113）；无 Bot 的 `flat120` 仍要求 `ironmarshal_sim=0`、`final_hash=d1d94e344859438c`（合并上游 `3400e9e562` 后的引擎基线）。
+- `bot_audit` 每席全零、`stopped=no`、`domains=0xf`；500,000 ops 是引擎硬上限，本分支沿用低于 400,000 的较严验证目标，不放宽到旧方案的 450,000。第十三阶段标准矩阵 ops 最高 412,477（PowDrKeg，仍超目标 12,477；Roulette 372,494、Death1 365,849、Death7 335,111）；无 Bot 的 `flat120` 仍要求 `ironmarshal_sim=0`、`final_hash=d1d94e344859438c`（合并上游 `3400e9e562` 后的引擎基线）。
 - 纯逻辑单测：`strategic/plan.rs` 11 项、`policy.rs` 3 项通过；构建 `cargo build --locked --release` 通过。
 - Bot 保存区布局由 Wasm 决定，不拿新 Wasm 替换运行中的旧 Wasm；多人参与者应使用同一份二进制。新旧 Wasm 不是可直接互换的存档状态格式。
 - 当前验收用例和结果见 [AI 2.x 验收记录](AI-2.0-VALIDATION.md)，旧设计、实验和规则表不再当作活动规范，归入 [Achieve](Achieve/)。

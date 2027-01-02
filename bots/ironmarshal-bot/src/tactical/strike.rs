@@ -206,6 +206,116 @@ fn kd_air_strikes_other(yard_cell: Cell, frame: i64) {
     kd_ground_wave(yard_cell, frame, side);
 }
 
+/// Continuous ground attack: after a wave's visible building target dies,
+/// idle committed survivors re-evaluate and attack the next visible building
+/// without waiting for the wave cooldown. Minimum group size keeps the wave's
+/// concentration; fog probes stay on the normal wave cadence.
+const KD_GROUND_CONTINUE_ON: bool = true;
+/// Committed units this close to home are left for home defense.
+const KD_GROUND_CONTINUE_MIN_D2: i64 = 625;
+/// Minimum idle committed units before moving on to the next target, so
+/// survivors keep the wave's concentration instead of trickling in.
+const KD_GROUND_CONTINUE_MIN: usize = 4;
+/// Minimum frames between continuous-attack orders.
+const KD_GROUND_CONTINUE_COOLDOWN: i64 = 600;
+
+fn wave_units_record(tanks: &[Techno], sent: &[Techno]) {
+    let mut kept = [0i64; 96];
+    let mut kn = 0usize;
+    for i in 0..KD_WAVE_UNIT.len() {
+        let h = ld(&KD_WAVE_UNIT[i]);
+        if h != 0 && tanks.iter().any(|u| u.0 == h) && kn < kept.len() {
+            kept[kn] = h;
+            kn += 1;
+        }
+    }
+    for &u in sent {
+        if u.0 == 0 || kept[..kn].contains(&u.0) || kn >= kept.len() {
+            continue;
+        }
+        kept[kn] = u.0;
+        kn += 1;
+    }
+    for i in 0..KD_WAVE_UNIT.len() {
+        st(&KD_WAVE_UNIT[i], if i < kn { kept[i] } else { 0 });
+    }
+}
+
+fn wave_unit_committed(unit: Techno) -> bool {
+    for i in 0..KD_WAVE_UNIT.len() {
+        if ld(&KD_WAVE_UNIT[i]) == unit.0 {
+            return true;
+        }
+    }
+    false
+}
+
+fn kd_ground_continue(yard_cell: Cell, frame: i64, tanks: &[Techno]) {
+    if !KD_GROUND_CONTINUE_ON
+        || ld(&THREAT_NEAR) >= 8
+        || ld(&KD_WAVE_UNIT[0]) == 0
+        || frame - ld(&KD_WAVE_CONTINUE_AT) < KD_GROUND_CONTINUE_COOLDOWN
+    {
+        return;
+    }
+    let active = ld(&KD_WAVE_TARGET_HANDLE);
+    if active == 0 {
+        return;
+    }
+    if get(Techno(active), on_map()).unwrap_or(0) != 0
+        && get(Techno(active), Prop::HealthPercent).unwrap_or(0) > 0
+    {
+        return;
+    }
+    let mut ready = [Techno(NO_HANDLE); 96];
+    let mut rn = 0usize;
+    for &unit in tanks {
+        if !wave_unit_committed(unit) || !lease_can_claim(unit, OrderOwner::Strike, frame) {
+            continue;
+        }
+        let Ok(cell) = get(unit, Prop::Cell).map(Cell) else {
+            continue;
+        };
+        if distance2(cell, yard_cell) <= KD_GROUND_CONTINUE_MIN_D2 {
+            continue;
+        }
+        let m = get(unit, Prop::Mission).unwrap_or(-1);
+        if m == Mission::Attack as i64
+            || m == Mission::AttackMove as i64
+            || m == Mission::Move as i64
+        {
+            continue;
+        }
+        if rn < ready.len() {
+            ready[rn] = unit;
+            rn += 1;
+        }
+    }
+    if rn < KD_GROUND_CONTINUE_MIN {
+        return;
+    }
+    let Some((target_b, tcell)) = kd_pick_enemy_building(yard_cell) else {
+        return;
+    };
+    remember_enemy_building(tcell, frame);
+    if send_order(me(), &Order::attack(&ready[..rn], target_b)).is_ok() {
+        lease_claim(&ready[..rn], OrderOwner::Strike, frame, 600);
+        st(&KD_WAVE_CONTINUE_AT, frame);
+        st(&KD_WAVE_TARGET_HANDLE, target_b.0);
+        st(&KD_WAVE_CONTINUE, ld(&KD_WAVE_CONTINUE) + 1);
+        Line::new()
+            .text("ironmarshal: wave continue n ")
+            .num(rn as i64)
+            .text(" target ")
+            .num(i64::from(tcell.x()))
+            .text(",")
+            .num(i64::from(tcell.y()))
+            .text(" total ")
+            .num(ld(&KD_WAVE_CONTINUE))
+            .log();
+    }
+}
+
 /// Shared ground armor wave for every side: Prism (VEHICLE2) + main armor
 /// (Grizzly/Rhino/YTNK) toward a visible building, else an explore probe.
 fn kd_ground_wave(yard_cell: Cell, frame: i64, side: i64) {
@@ -223,6 +333,7 @@ fn kd_ground_wave(yard_cell: Cell, frame: i64, side: i64) {
         tn >= 14
     };
     let ground_delay = crate::policy::ground_wave_cooldown(side);
+    let mut launched = false;
     if enough && frame - ld(&KD_GROUND_AT) >= ground_delay && ld(&THREAT_NEAR) < 8 {
         let mut ready = [Techno(NO_HANDLE); 96];
         let target = kd_pick_enemy_building(yard_cell);
@@ -237,18 +348,47 @@ fn kd_ground_wave(yard_cell: Cell, frame: i64, side: i64) {
                 remember_enemy_building(tcell, frame);
                 if send_order(me(), &Order::attack(&ready[..send], target_b)).is_ok() {
                     lease_claim(&ready[..send], OrderOwner::Strike, frame, 600);
+                    wave_units_record(&tanks[..tn.min(96)], &ready[..send]);
                     st(&KD_GROUND_AT, frame);
+                    st(&KD_WAVE_TARGET_HANDLE, target_b.0);
                     st(&WAVES, ld(&WAVES) + 1);
+                    launched = true;
+                    Line::new()
+                        .text("ironmarshal: ground wave ")
+                        .num(ld(&WAVES))
+                        .text(" sent ")
+                        .num(send as i64)
+                        .text(" target ")
+                        .num(i64::from(tcell.x()))
+                        .text(",")
+                        .num(i64::from(tcell.y()))
+                        .log();
                 }
             } else {
                 let go_cell = push_cell(yard_cell, frame, &tanks[..tn.min(96)]);
                 if go_cell.0 != yard_cell.0 && order_attack_move(&ready[..send], go_cell) {
                     lease_claim(&ready[..send], OrderOwner::Strike, frame, 600);
+                    wave_units_record(&tanks[..tn.min(96)], &ready[..send]);
                     st(&KD_GROUND_AT, frame);
+                    st(&KD_WAVE_TARGET_HANDLE, 0);
                     st(&WAVES, ld(&WAVES) + 1);
+                    launched = true;
+                    Line::new()
+                        .text("ironmarshal: ground wave ")
+                        .num(ld(&WAVES))
+                        .text(" sent ")
+                        .num(send as i64)
+                        .text(" probe ")
+                        .num(i64::from(go_cell.x()))
+                        .text(",")
+                        .num(i64::from(go_cell.y()))
+                        .log();
                 }
             }
         }
+    }
+    if !launched {
+        kd_ground_continue(yard_cell, frame, &tanks[..tn.min(96)]);
     }
 }
 
