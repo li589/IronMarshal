@@ -1368,6 +1368,8 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
     {
         if ld(&EXPAND_CELL) != 0 && count_standing(YARD) > ld(&EXPAND_YARDS_BEFORE) {
             st(&EXPAND_CELL, 0);
+            st(&EXPAND_FAIL_CELL, 0);
+            st(&EXPAND_MCV_CELL, 0);
             st(&EXPANSIONS, ld(&EXPANSIONS) + 1);
             Line::new()
                 .text("ironmarshal: expansion yard deployed count ")
@@ -1394,7 +1396,16 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
     }
     let mcv = owned(me(), ty(MCV));
     if mcv.is_none() {
+        if ld(&EXPAND_CELL) != 0 {
+            st(&EXPAND_CELL, 0);
+        }
         return;
+    }
+    if get(mcv, Prop::Cell)
+        .map(Cell)
+        .is_ok_and(|c| c.x() == 0 && c.y() == 0)
+    {
+        return; // still in the war factory
     }
     if ld(&EXPAND_CELL) == 0 {
         // Remote ore: seen, 24-50 cells from the home yard, prefer
@@ -1428,6 +1439,11 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
                 // second yard annex the first expansion).
                 if REGION_ON && !decision::yard_region_ok(yard_min_dist2(cell)) {
                     st(&REGION_REJECT, ld(&REGION_REJECT) + 1);
+                    continue;
+                }
+                if ld(&EXPAND_FAIL_CELL) != 0
+                    && distance2(cell, Cell(ld(&EXPAND_FAIL_CELL))) <= 256
+                {
                     continue;
                 }
                 // Ore density is not readable per cell here; band
@@ -1475,6 +1491,47 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
         let offsets = [(5i64, 5i64), (-5, 5), (5, -5), (-5, -5), (7, 0), (0, 7)];
         let mut chosen: Option<Cell> = None;
         for cand in [best, second].into_iter().flatten() {
+            // Prefer a seen placeable yard cell near the ore; blind offsets
+            // repeatedly landed on blocked/ore cells and the MCV spent the
+            // rest of the match in deploy retries (Death1 104,97).
+            let mut pfind = Find::cells()
+                .near(cand, 10 * 256)
+                .of_type(ty(YARD))
+                .seen_by(me())
+                .where_prop(Prop::Placeable, Op::Eq, 1);
+            let mut ppage = [NO_HANDLE; 32];
+            let mut best_p: Option<Cell> = None;
+            let mut best_pd = i64::MAX;
+            for _ in 0..2 {
+                let Ok((count, _)) = pfind.page(&mut ppage, 0) else {
+                    break;
+                };
+                for &raw in &ppage[..count] {
+                    let cell = Cell(raw);
+                    let y2 = distance2(cell, yard_cell);
+                    if !(400..=3600).contains(&y2) {
+                        continue;
+                    }
+                    if REGION_ON && !decision::yard_region_ok(yard_min_dist2(cell)) {
+                        st(&REGION_REJECT, ld(&REGION_REJECT) + 1);
+                        continue;
+                    }
+                    if ld(&EXPAND_FAIL_CELL) != 0
+                        && distance2(cell, Cell(ld(&EXPAND_FAIL_CELL))) <= 256
+                    {
+                        continue;
+                    }
+                    let d2 = distance2(cell, cand);
+                    if d2 < best_pd {
+                        best_pd = d2;
+                        best_p = Some(cell);
+                    }
+                }
+            }
+            if let Some(cell) = best_p {
+                chosen = Some(cell);
+                break;
+            }
             for k in 0..6i64 {
                 let (dx, dy) = offsets[((tries + k) % 6) as usize];
                 let cell = Cell::at(
@@ -1509,13 +1566,26 @@ pub(crate) fn expansion_move(yard_cell: Cell, frame: i64) {
             None => return,
         }
     }
-    if get(mcv, Prop::Cell)
-        .map(Cell)
-        .is_ok_and(|c| c.x() == 0 && c.y() == 0)
-    {
-        return; // still in the war factory
-    }
     let dest = Cell(ld(&EXPAND_CELL));
+    if let Ok(mcv_cell) = get(mcv, Prop::Cell).map(Cell) {
+        if mcv_cell.0 != 0 && distance2(mcv_cell, dest) > 64 {
+            if ld(&EXPAND_MCV_CELL) != mcv_cell.0 {
+                st(&EXPAND_MCV_CELL, mcv_cell.0);
+                st(&EXPAND_MCV_SINCE, frame);
+            } else if frame - ld(&EXPAND_MCV_SINCE) >= 1800 {
+                st(&EXPAND_FAIL_CELL, dest.0);
+                st(&EXPAND_CELL, 0);
+                st(&EXPAND_MCV_SINCE, frame);
+                Line::new()
+                    .text("ironmarshal: expansion mcv stuck, new field")
+                    .log();
+                return;
+            }
+        } else {
+            st(&EXPAND_MCV_CELL, 0);
+            st(&EXPAND_MCV_SINCE, frame);
+        }
+    }
     // Escort: 4 reserve vehicles guard the MCV on the road (the
     // reserve is exactly what a wave leaves home; an unescorted
     // MCV is a free kill for a roaming squad).

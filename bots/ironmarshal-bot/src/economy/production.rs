@@ -107,6 +107,44 @@ fn kd_yuri_mines(house: House) -> i64 {
         + kd_pending_prod(house, 4, ty(REFINERY))
 }
 
+/// Expansion MCV due: second base near remote ore once the home economy
+/// and a small army are stable. Capped at two yards so expansion stays a
+/// strategic buffer rather than draining the army.
+fn kd_expand_mcv_due(house: House, refineries: i64, frame: i64) -> bool {
+    if !ECO_EXPANSION_ON || ty(MCV).is_none() || ld(&RELOCATE_CELL) != 0 || ld(&EXPAND_CELL) != 0 {
+        return false;
+    }
+    if frame < 30000 || refineries < 3 || mode() == Mode::Defend || ld(&THREAT_NEAR) >= 2 {
+        return false;
+    }
+    let yards = count_standing(YARD);
+    if yards >= 2 || count_standing(MCV) > 0 || count_standing(WAR_FACTORY) == 0 {
+        return false;
+    }
+    let depot_ok = count_standing(DEPOT) > 0 || (ld(&SIDE) == 2 && count_standing(LAB) > 0);
+    if !depot_ok {
+        return false;
+    }
+    let money = get(house, Prop::Money).unwrap_or(0);
+    if money < 4000 {
+        return false;
+    }
+    let army = army_size();
+    if army < 20 {
+        return false;
+    }
+    decision::expansion_mcv_wanted(
+        frame,
+        money,
+        refineries,
+        army,
+        yards,
+        count_standing(MCV),
+        false,
+        depot_ok,
+    )
+}
+
 fn kd_ore_survey_page(house: House, frame: i64) {
     let yard_cell = Cell(ld(&KD_YARD_POS));
     if ld(&KD_ECO_SCAN_ACTIVE) == 0
@@ -130,6 +168,24 @@ fn kd_ore_survey_page(house: House, frame: i64) {
     let enough = plan::ore_cells_for_max_cap(&plan::DOCTRINE);
     match find.page(&mut page, after) {
         Ok((count, next)) => {
+            let mut cn = ld(&ORE_CELL_CACHE_N).clamp(0, 16) as usize;
+            for &raw in &page[..count] {
+                if cn >= 16 {
+                    break;
+                }
+                let mut dup = false;
+                for i in 0..cn {
+                    if ld(&ORE_CELL_CACHE[i]) == raw {
+                        dup = true;
+                        break;
+                    }
+                }
+                if !dup {
+                    st(&ORE_CELL_CACHE[cn], raw);
+                    cn += 1;
+                }
+            }
+            st(&ORE_CELL_CACHE_N, cn as i64);
             cells += count as i64;
             if cells >= enough || next == 0 {
                 let cap = plan::ref_cap_for_cells(cells, &plan::DOCTRINE);
@@ -184,6 +240,7 @@ pub(crate) fn kd_ref_cap(house: House, frame: i64) -> i64 {
         && yard_cell.0 != 0
         && plan::ore_scan_due(frame, ld(&KD_ECO_SCAN_AT))
     {
+        st(&ORE_CELL_CACHE_N, 0);
         st(&KD_ECO_SCAN_ACTIVE, 1);
         st(&KD_ECO_SCAN_AFTER, 0);
         st(&KD_ECO_SCAN_CELLS, 0);
@@ -263,27 +320,38 @@ fn kd_train_other(frame: i64) {
     let cur_harv = count_standing(HARVESTER);
     // Up to three harvesters per refinery at the war factory; the hard cap is
     // four per refinery (build-sell tops up the last one).
-    let want_h = (refineries * 3).min(10).max(3);
-    let harv_cap = plan::harv_cap(refineries, &plan::DOCTRINE);
-    let harv_need = if side == 2 {
-        // Yuri's refinery is also its harvester: YAREFN (built or deployed
-        // SMIN) plus SMIN vehicles count as one mine each; stop at the
-        // ore-field cap. Without the cap keep the old three-SMIN rule.
-        if plan::DOCTRINE.eco_ref_cap_on && plan::DOCTRINE.yuri_cap {
-            let cap = kd_ref_cap(house, frame);
-            kd_yuri_mines(house) < cap && !ty(HARVESTER).is_none()
-        } else {
-            let want_smin = if plan::DOCTRINE.yuri_harv { 3 } else { refineries };
-            cur_harv < want_smin && !ty(HARVESTER).is_none()
-        }
+    let base_want_h = (refineries * 3).min(10).max(3);
+    let want_h = if ECO_ORE_GATE_ON {
+        plan::eco_harvester_target_from(base_want_h, refineries, ld(&ECO_ORE_CELLS))
     } else {
-        cur_harv < want_h && cur_harv < harv_cap && !ty(HARVESTER).is_none()
+        base_want_h
     };
+    let harv_cap = plan::harv_cap(refineries, &plan::DOCTRINE);
     let main_t = count_standing(VEHICLE);
     let base_tanks = if side == 1 { 8 } else if crate::tactical::strike::KD_WAVE_MIN_ON { 8 } else { 5 };
     // Yuri's Gatling Tank is both main armor and AA: grow the main line to
     // cover a remembered air group instead of queueing a nonexistent AA slot.
     let target_tanks = if side == 2 { base_tanks.max(aa_goal) } else { base_tanks };
+    let harv_need = if side == 2 {
+        // Yuri's refinery is also its harvester: YAREFN (built or deployed
+        // SMIN) plus SMIN vehicles count as one mine each; the total must
+        // count deployed mines too, or every deployment triggers another
+        // SMIN and the war factory pumps out endless mines.
+        let want_smin = plan::yuri_mine_target(plan::DOCTRINE.yuri_harv, refineries);
+        if ECO_YURI_MINES_ON {
+            kd_yuri_mines(house) < want_smin
+                && cur_harv < plan::YURI_MOBILE_SMIN_TARGET
+                && !ty(HARVESTER).is_none()
+        } else if plan::DOCTRINE.eco_ref_cap_on && plan::DOCTRINE.yuri_cap {
+            let cap = kd_ref_cap(house, frame);
+            kd_yuri_mines(house) < cap && !ty(HARVESTER).is_none()
+        } else {
+            let old_want = if plan::DOCTRINE.yuri_harv { 3 } else { refineries };
+            cur_harv < old_want && !ty(HARVESTER).is_none()
+        }
+    } else {
+        cur_harv < want_h && cur_harv < harv_cap && !ty(HARVESTER).is_none()
+    };
     let cur_aa = if side == 2 {
         main_t
     } else if ty(ANTI_AIR).is_none() {
@@ -296,7 +364,10 @@ fn kd_train_other(frame: i64) {
     let v2_n = if ty(VEHICLE2).is_none() { 99 } else { count_standing(VEHICLE2) };
 
     let air_urgent = ld(&ENEMY_AIR_NEAR) >= 2 || ld(&ENEMY_AIR_POWER_NEAR) >= 30;
-    let chosen = if side != 2 && air_urgent && cur_aa < aa_goal && !ty(ANTI_AIR).is_none() {
+    let expand_mcv = kd_expand_mcv_due(house, refineries, frame);
+    let chosen = if expand_mcv {
+        MCV
+    } else if side != 2 && air_urgent && cur_aa < aa_goal && !ty(ANTI_AIR).is_none() {
         ANTI_AIR
     } else if harv_need {
         HARVESTER
@@ -316,6 +387,12 @@ fn kd_train_other(frame: i64) {
     let ct = ty(chosen);
     if !ct.is_none() && send_order(house, &Order::queue_production(ct)).is_ok() {
         st(&KD_VQ_AT, frame);
+        if chosen == MCV {
+            st(&EXPAND_QUEUED_FRAME, frame);
+            Line::new()
+                .text("ironmarshal: expansion mcv queued")
+                .log();
+        }
     }
 }
 
@@ -541,6 +618,45 @@ pub(crate) fn kd_build(yard_cell: Cell, frame: i64) {
         return;
     }
 
+    // Depot prerequisite insurance: MCV production needs a service depot
+    // (Yuri: lab), so queue it once the home economy and army can spare it.
+    if ECO_EXPANSION_ON
+        && DEPOT_INSURANCE_ON
+        && ld(&SIDE) != 2
+        && !ty(DEPOT).is_none()
+        && frame >= 30000
+        && mode() != Mode::Defend
+        && ld(&THREAT_NEAR) < 2
+        && count_standing(YARD) >= 1
+        && count_standing(YARD) < 2
+        && count_standing(WAR_FACTORY) >= 1
+        && count_standing(DEPOT) == 0
+        && count_standing(MCV) == 0
+        && count_standing(REFINERY) >= 3
+        && get(house, Prop::Money).unwrap_or(0) >= 4000
+        && army_size() >= 20
+        && decision::depot_insurance_wanted(
+            ld(&SIDE),
+            count_standing(YARD),
+            count_standing(WAR_FACTORY),
+            count_standing(DEPOT),
+            count_standing(MCV),
+            count_standing(REFINERY),
+            0,
+            frame,
+            get(house, Prop::Money).unwrap_or(0),
+            army_size(),
+            false,
+        )
+        && send_order(house, &Order::queue_production(ty(DEPOT))).is_ok()
+    {
+        st(&KD_BQUEUE_AT, frame);
+        Line::new()
+            .text("ironmarshal: depot insurance queued")
+            .log();
+        return;
+    }
+
     // Opening phase tracking: diagnostic, sampled a few times early in the
     // match until the opening reaches a standing war factory so it adds no
     // per-visit count scans.
@@ -643,6 +759,13 @@ pub(crate) fn kd_build(yard_cell: Cell, frame: i64) {
         } else {
             6
         };
+        let ore_cells = ld(&ECO_ORE_CELLS);
+        let resell_target = if ECO_ORE_GATE_ON {
+            let base = plan::resell_harvester_target(side, refs);
+            plan::eco_harvester_target_from(base, refs, ore_cells)
+        } else {
+            plan::resell_harvester_target(side, refs)
+        };
         let cur_h = count_standing(HARVESTER);
         let eff_h = cur_h + kd_pending_prod(house, 3, ty(HARVESTER));
         let view = plan::WorldView {
@@ -652,7 +775,7 @@ pub(crate) fn kd_build(yard_cell: Cell, frame: i64) {
             refineries: refs,
             harvesters: cur_h,
             effective_harvesters: eff_h,
-            war_harvester_target: plan::resell_harvester_target(side, refs),
+            war_harvester_target: resell_target,
             refinery_cap: cap,
             harvester_cap: plan::resell_max_harvesters(refs, &plan::DOCTRINE),
             queue_idle_frames: frame - ld(&KD_BQUEUE_AT),
@@ -725,7 +848,11 @@ pub(crate) fn kd_train(frame: i64) {
 
     let refineries = kd_ref_count();
     let cur_harv = count_standing(HARVESTER);
-    let want_harv = plan::train_harvester_target(refineries);
+    let want_harv = if ECO_ORE_GATE_ON {
+        plan::eco_harvester_target(refineries, ld(&ECO_ORE_CELLS))
+    } else {
+        plan::train_harvester_target(refineries)
+    };
     let harv_cap = plan::harv_cap(refineries, &plan::DOCTRINE);
     let radar_n = count_standing(RADAR);
     let eff_air = kd_eff_air(radar_n > 0);
@@ -740,8 +867,15 @@ pub(crate) fn kd_train(frame: i64) {
     // covers air raids without starving wave rebuilds (the old full-priority
     // branch kept Soviet main armor below 8 after the first wave on Death7).
     let early_aa = aa_goal.min(2);
-    let chosen = if plan::DOCTRINE.sov_train_order {
-        if refineries > 0 && cur_harv < want_harv && cur_harv < harv_cap && !ty(HARVESTER).is_none() {
+    let expand_mcv = kd_expand_mcv_due(house, refineries, frame);
+    let chosen = if expand_mcv {
+        MCV
+    } else if plan::DOCTRINE.sov_train_order {
+        if refineries > 0
+            && cur_harv < want_harv
+            && cur_harv < harv_cap
+            && !ty(HARVESTER).is_none()
+        {
             HARVESTER
         } else if air_group
             && ld(&WAVES) > 0
@@ -782,7 +916,12 @@ pub(crate) fn kd_train(frame: i64) {
     let ct = ty(chosen);
     if !ct.is_none() && send_order(house, &Order::queue_production(ct)).is_ok() {
         st(&KD_VQ_AT, frame);
-        if chosen == ANTI_AIR {
+        if chosen == MCV {
+            st(&EXPAND_QUEUED_FRAME, frame);
+            Line::new()
+                .text("ironmarshal: expansion mcv queued")
+                .log();
+        } else if chosen == ANTI_AIR {
             st(&QUEUED_AA, ld(&QUEUED_AA) + 1);
         } else if chosen == VEHICLE {
             st(&QUEUED_VEHICLES, ld(&QUEUED_VEHICLES) + 1);

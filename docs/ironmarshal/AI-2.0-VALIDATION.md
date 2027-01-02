@@ -382,3 +382,49 @@
 - ops 峰值 412,533（powdrkeg）仍超 400,000 目标 12,533（低于 500,000 硬上限）；Roulette 389,440 已回到目标内。下一步按架构表第 5 项合并守家可见扫描与放置/矿田 `Find::cells` 查询，压回 400,000 以内。
 - 1v1 全部保持胜利/平局，但 sov +1,454、amz1 +2,021、amz7 +1,631、cut65 +1,209 帧变慢（amz13 -1,802 帧变快）；后续调整需同时盯住这四格与 Death7 3/4。
 - replay/部署：部署 Bot Wasm 已更新为 `6ae760a1…`（`target/playtest/Bots/IronMarshal.wasm`，69,703 字节），引擎 `target/playtest/vera20k.exe` 未变（sha256 `a2eff88f…`，166,830,592 字节）；新回放 `target/playtest/replays/replay_all_brutal_v5.vrep`（sha256 `a51bb529c3ca9cb539edb74695d20ec8aa923cb838bf85509042a3ba77cdcf63`，3,607,641 字节，40,000 tick、40,000 个 hash 校验通过，final_state_hash `17535331470507611422` / `f35a0310f655951e`）已用部署后的 `vera20k.exe --replay-verify` 复核通过（exit 0）。旧第九阶段 Bot Wasm（`164af892…`）与旧回放（`a28d55cb…`）已归档到 `target/ai2x-lab/legacy/`（`IronMarshal_164af892.wasm`、`replay_all_brutal_v5_stage9.vrep`）。
+
+## 第十一阶段验收（2027-01-02 经济后勤：尤里矿场计数与空闲矿车恢复）
+
+**结论：** 修复尤里矿场计数（展开后的 YAREFN 与移动 SMIN 统一计入总矿场目标 20，移动 SMIN 上限 3，防止战车工厂无限补 SMIN 挤占军队产能），并加入空闲矿车/移动 SMIN 恢复（同格空闲 900 帧≈60 秒后按开局调查缓存的矿格重新采集或返回矿场，状态数组与 legacy 桥面恢复分离）。标准矩阵 11 格与 flat120 的结果、胜负、存活席、建筑/单位损失、日志均逐项复现第十阶段基线 `ai2x_offense_y1`（1v1 胜局/平局、Death1 4/4、Death7 3/4、PowDrKeg LOSS 41,495、Roulette 4/4 对 1/4），ops 峰值 413,649（PowDrKeg，较基线 412,533 增加 1,116，仍超 400,000 目标 13,649）；矿量门控与扩展基地代码保留但默认关闭（`ECO_ORE_GATE_ON=false`、`ECO_EXPANSION_ON=false`），避免在验证中伤经济或引入未稳定部署。
+
+- 代码：`feature/ai2x-econ`（基于 `origin/main` `f30be0cefb`），仅改 Bot：新增 `economy/harvest.rs`（空闲矿车/移动 SMIN 恢复与矿量调查），修改 `economy/mod.rs`、`economy/production.rs`（Yuri 总矿场/移动 SMIN 上限、矿格缓存、默认关闭的扩展 MCV/服务车厂保险与矿量门控）、`economy/legacy.rs`（默认关闭的扩展选点/MCV 出工厂/卡住换点）、`runtime/state.rs`（`ECO_*` 开关与 `HARV_IDLE_*`、`ORE_CELL_CACHE` 状态）、`runtime/mod.rs`（保留原 150 帧 legacy 桥面恢复调用，新增 tick 末尾每 600 帧后勤调用）、`strategic/plan.rs`（`ECO_ORE_CELLS_PER_HARVESTER`、`YURI_MINE_TARGET=20`、`YURI_MOBILE_SMIN_TARGET=3`、`EXPAND_MIN_REFINERIES=2` 与纯规则/单测）。引擎未改（仍为 canonical `ironmarshal-sim-v5`），不改 SDK 版本或零售数据。
+- Bot 构建：`cd bots/ironmarshal-bot && cargo build --locked --release` 通过；最终 Wasm sha256 `c85515f90219fea8ffe4478f198b3c605a20df87cbccd4f7b347ed9e31f886f3`（75,326 字节）。纯逻辑单测：`rustc --edition=2024 --test bots/ironmarshal-bot/src/strategic/plan.rs` 10 项通过；`policy.rs` 3 项通过。
+- 标准矩阵日志：`target/ai2x-lab/stage11_final5/`（零售数据 `WESTWOOD/RA2YR`，11 格 + flat120；与上一阶段相同的 1v1/4v4 参数）。
+
+| 验收项 | 第十阶段基线 `ai2x_offense_y1` → 本阶段 `stage11_final5` |
+|---|---|
+| sov-brutal | WIN 36,533 → WIN 36,533（逐项相同；`harvester off bridge` 日志恢复到 tick 23476） |
+| all-brutal | DRAW 40,000 → DRAW 40,000 |
+| yuri-brutal | DRAW 40,000 → DRAW 40,000 |
+| amz1 / amz7 / amz13 | WIN 26,675 / 31,733 / 33,836 → 逐项相同 |
+| cut65 | WIN 32,069 → WIN 32,069 |
+| death1 (4v4) | DRAW 60,000 (4/4 对 4/4) → DRAW 60,000 (4/4 对 4/4)，建筑/损失/开支逐项相同 |
+| death7 (4v4) | DRAW 60,000 (3/4 对 4/4) → DRAW 60,000 (3/4 对 4/4)，逐项相同 |
+| powdrkeg (4v4) | LOSS 41,495 (0/4) → LOSS 41,495 (0/4)，逐项相同 |
+| roulette (4v4) | DRAW 60,000 (4/4 对 1/4) → DRAW 60,000 (4/4 对 1/4)，逐项相同 |
+| 算力与公平 | 全部 `stopped=no`、`bot_audit=0`、`domains=0xf`、`domains_seen=0xf`、`ironmarshal_sim=0000000000000000`；ops 峰值 412,533 → **413,649**（powdrkeg，仍超 400,000 目标 13,649，低于 500,000 硬上限；roulette 389,440 → 390,544、death1 365,848 → 365,849、death7 335,163 → 335,165；yuri-brutal 274,633 → 283,217，为尤里后勤扫描带来的最大增幅 +8,584） |
+| 无 Bot 基线 | `flat120 final_hash=d1d94e344859438c`，`ironmarshal_sim=0000000000000000`（引擎未改） |
+
+### 机制与消融
+
+- **尤里矿场计数**：`plan::yuri_mine_target` 在尤里 `yuri_cap` 下返回总矿场目标 20；`kd_yuri_mines(house)` 统计已展开 YAREFN、移动 SMIN 与在建矿场，`kd_train_other` 仅当 `kd_yuri_mines < 20` 且移动 SMIN 数量 `< YURI_MOBILE_SMIN_TARGET(3)` 时继续排 SMIN，否则把战车工厂让给军队。这样展开后的矿场不会被误当成移动矿车，也不会因每次展开又触发新一轮 SMIN 排产。
+- **空闲矿车/移动 SMIN 恢复**：`economy/harvest.rs` 每 600 帧在 tick 末尾（`budget_left() > 250_000`）运行。标准矿车：空载、任务为 Guard/AreaGuard/Stop/Sleep（或非 Harvest/Return/Move/AttackMove 且空载）、`Moving==0`、同格停留 ≥900 帧、距最近矿场/基地 >6 格、距上次恢复 ≥300 帧时，从开局调查写入的 `ORE_CELL_CACHE`（最多 16 格）按距离、拥挤、已分配、敌情与尤里已占矿场惩罚评分选矿，发 `Order::harvest`；无缓存目标时移向最近矿场/基地（>8 格才发移动）。尤里只处理移动 SMIN（不把展开 YAREFN 当矿车），空闲 900 帧发 `Order::harvest` 到缓存矿点，交给原版 SlaveManager 自动寻矿/展开。恢复路径不做 `Find::cells` 全图扫描；独立使用 `HARV_IDLE_*` 状态，legacy `kd_harvester_bridge` 仍在原 150 帧相位用 `HARV_HANDLE/CELL/SINCE` 处理桥面卡住（每 300 帧移回矿场）。
+- **默认关闭的矿量门控与扩展基地**：`ECO_ORE_GATE_ON=false` 关闭矿量感知的精炼厂/矿车上限（`eco_harvester_target*`、`eco_ref_cap_now` 与 `kd_eco_survey` 运行时不调用）；`ECO_EXPANSION_ON=false` 关闭扩展 MCV 排产、服务车厂保险与 `expansion_move` 选点/部署/卡住换点代码（`expansion_move` 仍保留 MCV 出工厂检查、可放置 YARD 选点、1800 帧卡住换矿点与成功清理状态）。
+- **消融记录（均使用同一 v5 引擎）**：
+  - `yuri20mc`（总矿场 20 + 移动 SMIN 上限 3，无后勤）在 death1/death7/roulette 与第十阶段基线逐项完全一致；总矿场上限 16 会在 roulette 约束尤里（AI 4/4 存活、ops 407k+）；无移动 SMIN 上限时目标 8/10/12/16 会使尤里持续造 SMIN 不造军队（death1/death7 0/4）；因此取 20/3。
+  - `ECO_ORE_GATE_ON` 开启（gate2/gate4）：death1 2/4、death7 0/4；否决，默认关闭。
+  - 矿车生产排在军队前（eco_v5/v6）：death1 0/4；否决。
+  - `ECO_EXPANSION_ON=true`（20k/3000/16 条件）：death1 2/4、death7 3/4、powdrkeg 4/4、roulette 4/4；收紧到 30k/4000/20 后四图均不触发（等同关闭）；MCV 仍出现停在工厂 0,0/未部署，故默认关闭。
+  - 陆地 `Moving==1` 卡住恢复：all-brutal 32k 败、roulette 行为漂移；移除，只保留空闲恢复与 legacy 桥面恢复。
+  - 恢复路径用 `Find::cells` 全图矿格扫描：单次 ops 峰值 472k+；改为只用开局调查缓存的 16 个矿格，零全图扫描。
+  - 共享 `HARV_SINCE` 导致 sov-brutal 丢失 tick 23476 `harvester off bridge` 并偏离 36,533 帧；分离 `HARV_IDLE_*` 后恢复基线 36,533 帧与桥面日志。
+
+### 残留与下一轮
+
+- 标准矩阵中新增的空闲恢复日志触发 0 次（legacy 桥面恢复在 sov-brutal tick 23476 正常触发）；用户试玩中的矿车罢工/堵车场景是否命中空闲 900 帧条件需试玩确认，陆地移动中堵车与矿田枯竭后的扩展基地仍是下一轮重点。
+- 经济枯竭：矿量门控与扩展基地默认关闭，尚未解决矿田耗尽后的第二基地/搬家与 MCV 卡在工厂 0,0 的问题；`ECO_EXPANSION_ON` 需先修复部署成功率并单独消融。
+- 用户其余试玩反馈尚未实现：基洛夫二维编队与沿途轰炸、进攻目标重评与持续攻击、基地转移/选址/多基地、炸桥修桥（legacy `bridge_doctrine` 未接现役）、海军/飞碟/兵种战术与战术测试工具、寻路闪烁。
+- ops 峰值 413,649（powdrkeg）仍超 400,000 目标 13,649；yuri-brutal 因尤里后勤扫描增加 8,584，仍低于 400,000。下一步按架构表合并重复扫描，压回目标内。
+- 1v1 与 4v4 结果与第十阶段完全一致，无胜负退步。
+- replay/部署：部署 Bot Wasm 已更新为 `c85515f9…`（`target/playtest/Bots/IronMarshal.wasm`，75,326 字节），引擎 `target/playtest/vera20k.exe` 未变（sha256 `a2eff88f…`，166,830,592 字节）；新回放 `target/playtest/replays/replay_all_brutal_v5.vrep`（sha256 `e346b97e889306349ec105fbad7f441d5f5d486f7d0d688052fab9aa1b63cd11`，3,607,597 字节，40,000 tick、40,000 个 hash 校验通过，final_state_hash `17535331470507611422` / `f35a0310f655951e`）已用部署后的 `vera20k.exe --replay-verify` 复核通过（exit 0）。旧第十阶段 Bot Wasm（`6ae760a1…`）与旧回放（`a51bb529…`）已归档到 `target/ai2x-lab/legacy/`（`IronMarshal_6ae760a1.wasm`、`replay_all_brutal_v5_stage10.vrep`）。
+

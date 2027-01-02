@@ -495,6 +495,44 @@ pub(crate) fn resell_max_harvesters(refineries: i64, d: &Doctrine) -> i64 {
     (refineries * d.harv_per_ref).min(RESELL_MAX_HARVESTERS)
 }
 
+/// Visible ore cells that justify one harvester (partial loads and field
+/// congestion show up once the nearby patch is nearly drained).
+pub(crate) const ECO_ORE_CELLS_PER_HARVESTER: i64 = 2;
+/// Total Yuri mines (deployed refineries plus mobile Slave Miners).
+pub(crate) const YURI_MINE_TARGET: i64 = 20;
+/// Mobile Slave Miners allowed in the field; when the field is full the war
+/// factory builds army instead of endlessly adding mobile miners.
+pub(crate) const YURI_MOBILE_SMIN_TARGET: i64 = 3;
+pub(crate) const EXPAND_MIN_REFINERIES: i64 = 2;
+
+/// Ore-aware harvester target: never above the war-factory target, and
+/// capped by visible ore cells (at least one harvester per refinery).
+/// A negative count means the survey is not known yet (no cap).
+pub(crate) fn eco_harvester_target_from(base: i64, refineries: i64, ore_cells: i64) -> i64 {
+    if ore_cells < 0 || refineries <= 0 {
+        return base;
+    }
+    let supported = (ore_cells / ECO_ORE_CELLS_PER_HARVESTER).max(refineries);
+    base.min(supported)
+}
+
+/// Ore-aware war-factory harvester target for the current survey.
+pub(crate) fn eco_harvester_target(refineries: i64, ore_cells: i64) -> i64 {
+    eco_harvester_target_from(train_harvester_target(refineries), refineries, ore_cells)
+}
+
+/// Dynamic refinery cap from the current visible ore survey (same cells
+/// per refinery as the opening cap, clamped to the doctrine cap).
+pub(crate) fn eco_ref_cap_now(ore_cells: i64, d: &Doctrine) -> i64 {
+    if ore_cells < 0 { d.ref_cap_max } else { ref_cap_for_cells(ore_cells, d) }
+}
+
+/// Yuri mine target: YAREFN and SMIN are one mine type, so the total
+/// standing/deployed/pending mines count toward this target.
+pub(crate) fn yuri_mine_target(yuri_harv: bool, refineries: i64) -> i64 {
+    if yuri_harv { YURI_MINE_TARGET } else { refineries }
+}
+
 /// Refineries allowed for the surveyed ore cells (one per
 /// `ore_cells_per_ref`, rounded up, clamped to one..=`ref_cap_max`).
 pub(crate) fn ref_cap_for_cells(ore_cells: i64, d: &Doctrine) -> i64 {
@@ -773,6 +811,26 @@ mod tests {
         assert!(!resell_eligible(&WorldView { effective_harvesters: 12, ..ready }, &d));
         assert!(!resell_eligible(&WorldView { harvesters: 16, effective_harvesters: 11, ..ready }, &d));
         assert!(!resell_eligible(&ready, &Doctrine { resell_on: false, ..d }));
+    }
+
+    #[test]
+    fn ore_aware_harvester_and_refinery_caps() {
+        let d = DOCTRINE;
+        assert_eq!(eco_harvester_target(3, -1), 9);
+        assert_eq!(eco_harvester_target(3, 96), 9);
+        assert_eq!(eco_harvester_target(3, 44), 9);
+        assert_eq!(eco_harvester_target(5, 18), 9);
+        assert_eq!(eco_harvester_target(3, 10), 5);
+        assert_eq!(eco_harvester_target(3, 4), 3);
+        assert_eq!(eco_harvester_target(0, 10), 3);
+        assert_eq!(eco_harvester_target_from(10, 5, 36), 10);
+        assert_eq!(eco_harvester_target_from(10, 5, -1), 10);
+        assert_eq!(eco_ref_cap_now(-1, &d), d.ref_cap_max);
+        assert_eq!(eco_ref_cap_now(0, &d), 1);
+        assert_eq!(eco_ref_cap_now(44, &d), 2);
+        assert_eq!(eco_ref_cap_now(120, &d), 5);
+        assert_eq!(yuri_mine_target(true, 4), YURI_MINE_TARGET);
+        assert_eq!(yuri_mine_target(false, 4), 4);
     }
 
     #[test]

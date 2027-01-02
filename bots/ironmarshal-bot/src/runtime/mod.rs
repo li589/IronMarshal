@@ -8,10 +8,9 @@ pub(crate) mod state;
 pub(crate) use init::start;
 
 use crate::{
-    KD_YARD_POS, KIROV_DOC_ON, Line, Mode, Prop, RELOCATE_CELL, SIDE, TICK_COUNT, YARD, army_size,
-    budget_left, crisis, frame, get, harvester_care, idle_regroup, kd_harvester_bridge, ld, me,
-    opening, owned,
-    side_of, st, tier, ty,
+    ECO_EXPANSION_ON, ECO_LOGISTICS_ON, ECO_ORE_GATE_ON, KD_YARD_POS, KIROV_DOC_ON, Line, Mode, Prop, RELOCATE_CELL, SIDE, TICK_COUNT,
+    YARD, army_size, budget_left, crisis, frame, get, harvester_care, idle_regroup,
+    kd_harvester_bridge, ld, me, opening, owned, side_of, st, tier, ty,
 };
 use crate::adapter::observation::observe_home;
 use crate::economy::production::{kd_aa_infantry, kd_barracks_other, kd_build, kd_take_infantry, kd_train};
@@ -68,11 +67,17 @@ pub(crate) fn tick() {
     st(&KD_YARD_POS, yard_cell.0);
     let now = i64::from(frame());
     crate::economy::production::kd_ore_survey_step(house, now);
+    if ECO_ORE_GATE_ON {
+        crate::economy::harvest::kd_eco_survey(yard_cell, now);
+    }
 
     // Crisis relocation: the 450-frame footprint-clear delay and the pack
     // order own the tick while the yard is being packed up.
     if legacy::relocation_step(house, yard, yard_cell) {
         return;
+    }
+    if ECO_EXPANSION_ON && now % 150 == 15 && budget_left() > 300_000 {
+        crate::economy::legacy::expansion_move(yard_cell, now);
     }
     // Crisis trigger on its own phase (15 mod 150), never on the scan visit.
     if KD_CRISIS_ON
@@ -104,12 +109,8 @@ pub(crate) fn tick() {
     if KD_OPENING_ON && now % 150 == 105 && now % 45 != 0 && budget_left() > 400_000 {
         opening(yard_cell, now, Mode::Develop);
     }
-    if now % 150 == 75 && now % 45 != 0 && budget_left() > 400_000 {
-        if KD_HARVEST_ON {
-            harvester_care(yard_cell, now);
-        } else if KD_HARV_BRIDGE_ON {
-            kd_harvester_bridge(now);
-        }
+    if now % 150 == 75 && now % 45 != 0 && budget_left() > 400_000 && KD_HARV_BRIDGE_ON {
+        kd_harvester_bridge(now);
     }
     kd_train(now);
     kd_build(yard_cell, now);
@@ -120,4 +121,11 @@ pub(crate) fn tick() {
         idle_regroup(yard_cell, now);
     }
     strike::kd_air_strikes(yard_cell, now);
+    if now % 600 == 75 && budget_left() > 250_000 {
+        if ECO_LOGISTICS_ON {
+            crate::economy::harvest::kd_harvester_logistics(yard_cell, now);
+        } else if KD_HARVEST_ON {
+            harvester_care(yard_cell, now);
+        }
+    }
 }

@@ -166,6 +166,13 @@ pub(crate) const DEF_LEAN_ON: bool = true;
 pub(crate) const ECON_STEAL_ON: bool = true;
 /// Kirov Doctrine: oil-well economy + Kirov air swarm (VERA AI recipe).
 pub(crate) const KIROV_DOC_ON: bool = true;
+/// Stage-11 active economy switches (one mechanism each).
+pub(crate) const ECO_LOGISTICS_ON: bool = true;
+pub(crate) const ECO_ORE_GATE_ON: bool = false;
+pub(crate) const ECO_YURI_MINES_ON: bool = true;
+pub(crate) const ECO_EXPANSION_ON: bool = false;
+/// Refresh the visible ore survey at this cadence.
+pub(crate) const ECO_ORE_SCAN_FRAMES: i64 = 6000;
 /// A scouted start counts as reached within this many cells.
 pub(crate) const ARRIVED: i64 = 6;
 pub(crate) const SCOUT_TIMEOUT: i64 = 3000;
@@ -302,6 +309,22 @@ pub(crate) static HARV_HANDLE: [AtomicI64; 16] = [const { AtomicI64::new(0) }; 1
 pub(crate) static HARV_CELL: [AtomicI64; 16] = [const { AtomicI64::new(0) }; 16];
 pub(crate) static HARV_SINCE: [AtomicI64; 16] = [const { AtomicI64::new(0) }; 16];
 pub(crate) static HARV_RECOVERED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static HARV_RETRY_AT: [AtomicI64; 16] = [const { AtomicI64::new(0) }; 16];
+pub(crate) static HARV_BRIDGE_RECOVERED: AtomicI64 = AtomicI64::new(0);
+pub(crate) static HARV_YURI_DISPATCH: AtomicI64 = AtomicI64::new(0);
+pub(crate) static HARV_IDLE_HANDLE: [AtomicI64; 16] = [const { AtomicI64::new(0) }; 16];
+pub(crate) static HARV_IDLE_CELL: [AtomicI64; 16] = [const { AtomicI64::new(0) }; 16];
+pub(crate) static HARV_IDLE_SINCE: [AtomicI64; 16] = [const { AtomicI64::new(0) }; 16];
+pub(crate) static HARV_IDLE_RETRY_AT: [AtomicI64; 16] = [const { AtomicI64::new(0) }; 16];
+pub(crate) static HARV_IDLE_RECOVERED: AtomicI64 = AtomicI64::new(0);
+/// Visible ore survey around owned yards/refineries (cell count; -1 before
+/// the first scan) and the frame it was taken.
+pub(crate) static ECO_ORE_CELLS: AtomicI64 = AtomicI64::new(-1);
+pub(crate) static ECO_ORE_FRAME: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static ECO_ORE_YARD: AtomicI64 = AtomicI64::new(0);
+pub(crate) static ECO_HARV_WANT: AtomicI64 = AtomicI64::new(-1);
+pub(crate) static ORE_CELL_CACHE: [AtomicI64; 16] = [const { AtomicI64::new(0) }; 16];
+pub(crate) static ORE_CELL_CACHE_N: AtomicI64 = AtomicI64::new(0);
 pub(crate) static EXPAND_CELL: AtomicI64 = AtomicI64::new(0);
 pub(crate) static EXPAND_SINCE: AtomicI64 = AtomicI64::new(0);
 pub(crate) static EXPAND_QUEUED_FRAME: AtomicI64 = AtomicI64::new(-100000);
@@ -509,6 +532,9 @@ pub(crate) static CRISIS_DEST_NONE: AtomicI64 = AtomicI64::new(0);
 pub(crate) static COUNT_CACHE: [AtomicI64; SLOTS] = [const { AtomicI64::new(-1) }; SLOTS];
 pub(crate) static COUNT_FRAME: AtomicI64 = AtomicI64::new(-1);
 pub(crate) static EXPAND_ESCORT_FRAME: AtomicI64 = AtomicI64::new(-100000);
+pub(crate) static EXPAND_FAIL_CELL: AtomicI64 = AtomicI64::new(0);
+pub(crate) static EXPAND_MCV_CELL: AtomicI64 = AtomicI64::new(0);
+pub(crate) static EXPAND_MCV_SINCE: AtomicI64 = AtomicI64::new(0);
 pub(crate) static DEPLOY_TRIES: AtomicI64 = AtomicI64::new(0);
 /// Crisis-survival state: far-radius threat (early warning before the
 /// group enters the 30/45-cell near rings), relocation arrival stamp
