@@ -239,8 +239,6 @@ fn step_in_flight(entity: &GameEntity) -> bool {
 pub(crate) struct ModuleFrame {
     /// The step entered a new cell and ran `Per_Cell_Process(2)`.
     pub(crate) per_cell_ran: bool,
-    /// That Per_Cell_Process changed a bridge.
-    pub(crate) bridge_state_changed: bool,
 }
 
 /// What [`module_ground_step`] did.
@@ -284,7 +282,9 @@ impl Simulation {
         let moving = crate::sim::movement::motion_query::is_moving(entity) == Some(true);
         let (other, cell) = match entity.navigation.nav_com() {
             Some(NavTargetRef::Object { id: target }) => (target, None),
-            Some(NavTargetRef::Cell { rx, ry }) => (0, Some((rx, ry))),
+            Some(NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. }) => {
+                (0, Some((rx, ry)))
+            }
             None => (0, None),
         };
         // Every Process entry completes a deferred destination setter first.
@@ -368,7 +368,7 @@ impl Simulation {
         );
         let mut frame = ModuleFrame::default();
         if stepped.crossed {
-            frame.bridge_state_changed = self.per_cell_process(
+            self.per_cell_process(
                 id,
                 crate::sim::movement::PerCellReason::Arrival,
                 rules,

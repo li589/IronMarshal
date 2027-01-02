@@ -122,9 +122,7 @@ pub(crate) fn effect_z_adjust(
     projection: EffectDepthProjection,
     clamp_positive: bool,
 ) -> i32 {
-    if projection == EffectDepthProjection::ClampedBuilding
-        && !source.category().is_structure()
-    {
+    if projection == EffectDepthProjection::ClampedBuilding && !source.category().is_structure() {
         return 0;
     }
     let location =
@@ -521,13 +519,32 @@ pub fn fire_coordinate(
         // keeps turret space for a building or a `Turret=yes` mobile type and
         // uses hull space for a turretless one; stock keeps its old transform.
         let use_elite = snap.veterancy >= crate::sim::combat::veterancy::RANK_ELITE_U16;
+        let (is_deployed, is_prone) = if snap.category == EntityCategory::Infantry {
+            entities.get(snap.stable_id).map_or((false, false), |e| {
+                (
+                    e.is_deployed(),
+                    e.infantry.as_ref().is_some_and(|inf| inf.is_prone()),
+                )
+            })
+        } else {
+            (false, false)
+        };
         let burst_override = if rules.phobos() {
-            obj.burst_flh(weapon_index, use_elite, burst_index)
+            if snap.category == EntityCategory::Infantry {
+                obj.infantry_burst_flh(weapon_index, use_elite, burst_index, is_deployed, is_prone)
+            } else {
+                obj.burst_flh(weapon_index, use_elite, burst_index)
+            }
         } else {
             None
         };
-        let flh =
-            burst_override.unwrap_or_else(|| record.map_or_else(Flh::default, |record| record.flh));
+        let flh = burst_override
+            .or_else(|| {
+                (rules.phobos() && snap.category == EntityCategory::Infantry)
+                    .then(|| obj.infantry_simple_flh(weapon_index, is_deployed, is_prone))
+                    .flatten()
+            })
+            .unwrap_or_else(|| record.map_or_else(Flh::default, |record| record.flh));
         (
             flh,
             burst_override.is_some(),
@@ -631,6 +648,59 @@ pub fn fire_coordinate(
         aim_facing16,
         offset_y: flh_delta.1.wrapping_add(voxel_y),
     }
+}
+
+/// Phobos `TechnoExt::GetFLHAbsoluteCoords(pThis, flh, isOnTurret)`
+/// (`Ext/Techno/Body.Internal.cpp`): an arbitrary ART FLH point in world
+/// leptons for a laser trail. Unlike weapon `GetFLH`, it adds no weapon
+/// offset, garrison muzzle port or `PrimaryFirePixelOffset`; it only applies
+/// the object's `FireBase`, optional turret-space transform and the native
+/// FLH rotation. `flh` is in the ART `X,Y,Z` forward/lateral/height order.
+pub fn laser_trail_coordinate(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    terrain: Option<&ResolvedTerrainGrid>,
+    binary_frame: u32,
+    rules: &RuleSet,
+    snap: &FireSource,
+    obj: &ObjectType,
+    flh: [i32; 3],
+    on_turret: bool,
+) -> ProjectileCoord {
+    let base = fire_coordinate_base(
+        entities,
+        interner,
+        terrain_objects,
+        terrain,
+        binary_frame,
+        rules,
+        snap,
+        obj,
+    );
+    let flh = Flh::from(flh);
+    let turret_space = flh_turret_space(rules, obj, snap.category, on_turret);
+    let turret_offset = flh_turret_offset(rules, obj, &base, turret_space, 0);
+    let (turret_offset, flh_facings) = flh_space_transform(&base, turret_space, turret_offset);
+    let (dx, dy, dz) = crate::util::flh_transform::native_flh_world_delta_xyz(
+        flh.forward,
+        flh.lateral,
+        flh.height,
+        [
+            turret_offset.forward as f32,
+            turret_offset.lateral as f32,
+            turret_offset.height as f32,
+        ],
+        flh_facings,
+        0,
+        base.locomotor_basis,
+    )
+    .unwrap_or((0, 0, 0));
+    ProjectileCoord::new(
+        base.x.wrapping_add(dx),
+        base.y.wrapping_add(dy),
+        base.z.wrapping_add(dz),
+    )
 }
 
 /// What every GetFLH arm starts from: the object coordinate (`vtable+0xAC`),
@@ -1806,6 +1876,45 @@ mod tests {
 
     /// The target line starts from the same GetFLH pivot, so the selected
     /// extra turret must move that pivot with the current burst.
+    #[test]
+    fn laser_trail_coordinate_uses_flh_body_space_and_turret_space() {
+        let rules = extended_flh_rules("[General]\nPhobos=yes\n");
+        let world = Simulation::new();
+        let mut snap = source(EntityCategory::Unit);
+        snap.exact_z_leptons = Some(0);
+        snap.hull_facing = crate::sim::movement::FacingClass::new(0x3FFF, 0);
+        snap.barrel_facing = Some(crate::sim::movement::FacingClass::new(0xBE00, 0));
+        let obj = rules.object("SHIP_MULTI").unwrap();
+        let sample = |flh: [i32; 3], on_turret: bool| {
+            laser_trail_coordinate(
+                &world.substrate.entities,
+                &world.interner,
+                &world.terrain_objects,
+                world.map.resolved_terrain.as_ref(),
+                world.session.binary_frame(),
+                &rules,
+                &snap,
+                obj,
+                flh,
+                on_turret,
+            )
+        };
+        // Hull space keeps the unrotated +100 and never applies TurretOffset;
+        // turret space rotates both the port and the +50 TurretOffset to -49.
+        assert_eq!(
+            sample([100, 0, 0], false),
+            ProjectileCoord::new(X + 100, Y, 0)
+        );
+        assert_eq!(
+            sample([100, 0, 0], true),
+            ProjectileCoord::new(X - 49, Y, 0)
+        );
+        // A zero FLH on SHIP_MULTI still leaves its first burst slot's
+        // turret pivot at +50 (`alternate_flh5_and_up_are_optional_ports`).
+        assert_eq!(sample([0, 0, 0], false), ProjectileCoord::new(X, Y, 0));
+        assert_eq!(sample([0, 0, 0], true), ProjectileCoord::new(X + 50, Y, 0));
+    }
+
     #[test]
     fn alternate_flh_burst_moves_the_target_line_pivot() {
         let rules = extended_flh_rules("[General]\n");

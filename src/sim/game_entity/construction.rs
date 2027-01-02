@@ -88,7 +88,7 @@ impl GameEntity {
                 debug_log: None,
                 native_unique_id,
                 useless: false,
-                production_start_price: 0,
+                wire_production_start_price: Default::default(),
                 ares: Sparse::default(),
                 saved_shield: None,
                 phobos_attach_effects: Sparse::default(),
@@ -153,7 +153,7 @@ impl GameEntity {
                 capture_infantry_type_index:
                     crate::sim::world::world_orders_state::CapturedInfantryType::constructed(),
                 idle_wander: Default::default(),
-                nominal_survivor: false,
+                wire_nominal_survivor: Default::default(),
                 deploy_attachment: Default::default(),
                 mcv_deploy_pending: Default::default(),
                 foot_retarget_after_stop: Default::default(),
@@ -171,6 +171,7 @@ impl GameEntity {
                 should_be_dead: Default::default(),
                 passenger_deletion_timer: Default::default(),
                 phobos_revert_on_exit_latch: Default::default(),
+                original_passenger_owner: None,
                 can_cloak_during_rearm: false,
             }),
         };

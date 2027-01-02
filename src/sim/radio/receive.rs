@@ -1967,7 +1967,7 @@ pub(crate) fn unit_can_enter_radio(
         })
         .is_some()
         || passenger.seldom.mind_control.is_mind_controlled()
-        || passenger.parasite().eater().is_some()
+        || entities.parasite(passenger.stable_id()).eater().is_some()
         || passenger
             .capture_manager()
             .is_some_and(|manager| manager.has_any())
@@ -2627,7 +2627,7 @@ fn aircraft_move_here(
             .get(id)
             .filter(|entity| entity.category().is_structure())
             .map(|_| id),
-        NavTargetRef::Cell { .. } => None,
+        NavTargetRef::Cell { .. } | NavTargetRef::Deck { .. } => None,
     });
     let mission = match dock {
         Some(dock) => {
@@ -2951,7 +2951,9 @@ fn foot_move_here(
     // toward zero; the receiver's is its Location's (`vt+0x1B8`).
     let terrain = resolved_terrain;
     let target_cell = payload.target.and_then(|target| match target {
-        NavTargetRef::Cell { rx, ry } => Some((i32::from(rx), i32::from(ry))),
+        NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. } => {
+            Some((i32::from(rx), i32::from(ry)))
+        }
         NavTargetRef::Object { id } => {
             let (target_entity, target_status) = entities.get_with_status(id)?;
             let coords = crate::sim::movement::ground_pose::object_get_coords(
@@ -3550,11 +3552,11 @@ fn techno_repair_tick(
     if cost != 0 {
         crate::sim::credit_income::spend_money(&mut *houses, owner, cost);
     }
+    let eater = substrate.entities.parasite(techno).eater();
     let Some((entity, health)) = substrate.entities.get_mut_with_health(techno) else {
         return RadioResponse::None;
     };
     health.heal(heal);
-    let eater = entity.parasite().eater();
     if let Some(est) = substrate.entities.estimated_health_mut(techno) {
         est.add_repair(heal);
     }

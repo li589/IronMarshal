@@ -754,7 +754,8 @@ pub fn construct_terrain_objects_with_rules(
             // 71D0E2..71D12B clears only the selected Cell's literal overlay
             // identity/data fields, without DestroyOverlay, Recalc or RNG.
             let before = match source {
-                crate::sim::occupancy::RawCellKey::Real(x, y) => {
+                crate::sim::occupancy::RawCellKey::Real(x, y)
+                | crate::sim::occupancy::RawCellKey::Deck(x, y, _) => {
                     sim.map.overlay_grid.as_ref().map(|grid| {
                         let source = grid.cell(x, y);
                         (source.overlay_id.map_or(-1, i32::from), source.overlay_data)
@@ -781,7 +782,8 @@ pub fn construct_terrain_objects_with_rules(
                 );
                 if after != before {
                     match source {
-                        crate::sim::occupancy::RawCellKey::Real(x, y) => sim
+                        crate::sim::occupancy::RawCellKey::Real(x, y)
+                        | crate::sim::occupancy::RawCellKey::Deck(x, y, _) => sim
                             .map
                             .overlay_grid
                             .as_mut()
@@ -1855,7 +1857,7 @@ mod tests {
     fn retail_tree_signed_masks_survive_authored_mark_restore_and_limbo() {
         use crate::sim::world::Simulation;
         let assert_movement_zone = |sim: &Simulation| {
-            let zone = crate::sim::pathfinding::zone_build::movement_class_for_cell(
+            let zone = crate::sim::pathfinding::zone::movement_class_for_cell(
                 sim.map.resolved_terrain.as_ref().unwrap(),
                 2,
                 2,
@@ -1864,7 +1866,7 @@ mod tests {
             // selected dword with exactly7, independently of occupation.
             assert_eq!(zone, crate::map::resolved_terrain::zone_class::BUILDING);
             use crate::rules::locomotor_type::MovementZone;
-            use crate::sim::pathfinding::passability::is_passable_for_zone;
+            use crate::sim::pathfinding::is_passable_for_zone;
             assert!(is_passable_for_zone(zone, MovementZone::Infantry));
             assert!(!is_passable_for_zone(zone, MovementZone::Destroyer));
         };

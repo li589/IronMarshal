@@ -7,7 +7,7 @@ use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::{
     bridge_state::BridgeRuntimeState,
     overlay_grid::OverlayGrid,
-    pathfinding::{PathGrid, zone_map::ZoneGrid},
+    pathfinding::{PathGrid, zone::ZoneGrid},
     world::Simulation,
 };
 use std::sync::Arc;
@@ -20,6 +20,44 @@ pub fn fixture() -> (
     fixture_with_rules("")
 }
 
+/// The local player may approach (16, 18) from either bank, on two
+/// independent spans. Shared by tactical input and live simulation tests.
+pub fn crossing_fixture() -> (
+    Simulation,
+    RuleSet,
+    crate::rules::overlay_types::OverlayTypeRegistry,
+) {
+    use crate::map::bridge_spans::BridgeSpans;
+    use crate::sim::house_state::HouseState;
+    let (mut sim, rules, registry) = fixture_with_rules(
+        "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=400\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+    );
+    let owner = sim.interner.intern("Americans");
+    let mut house = HouseState::new(owner, 0, None, false, 1000, 10);
+    house.set_player_control_for_test(true);
+    sim.houses.register(house);
+    let ini = IniFile::from_str(
+        "[Map]\nSize=0,0,16,16\n[VERABridgeSpans]\n1=Concrete,X,13,18,19,18,4\n2=Wood,Y,16,14,16,21,8\n[VERABridgeHuts]\n0=12,15,1,Start",
+    );
+    let t = sim.map.resolved_terrain.as_mut().unwrap();
+    for (x, y, z) in [(12, 18, 4), (20, 18, 4), (16, 13, 8), (16, 22, 8)] {
+        t.cell_mut_for_test(x, y).unwrap().level = z;
+    }
+    t.install_bridge_spans(
+        BridgeSpans::parse(&ini, &crate::map::map_file::parse_header(&ini).unwrap())
+            .unwrap()
+            .unwrap(),
+    );
+    sim.map.bridge_state = Some(BridgeRuntimeState::from_resolved_terrain_with_map_size(
+        t,
+        true,
+        300,
+        (16, 16),
+    ));
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+    (sim, rules, registry)
+}
+
 pub fn fixture_with_rules(
     extra: &str,
 ) -> (
@@ -28,6 +66,33 @@ pub fn fixture_with_rules(
     crate::rules::overlay_types::OverlayTypeRegistry,
 ) {
     fixture_with_rules_and_fixed_art(extra, &IniFile::from_str(""))
+}
+
+/// Phobos gattling vehicle whose stage-1 weapon (`Weapon3`) can damage walls
+/// while its primary (`Weapon1`) cannot, with OverlayTypes id 0 as a wooden
+/// wall. Used by the Phobos wall-hook call-site regression tests.
+pub fn gattling_wall_fixture() -> (
+    Simulation,
+    RuleSet,
+    crate::rules::overlay_types::OverlayTypeRegistry,
+) {
+    fixture_with_rules(
+        "[General]\nPhobos=yes\n\
+         [VehicleTypes]\n0=GAT\n\
+         [GAT]\nStrength=100\nSpeedType=Track\nSpeed=5\nTurretCount=1\n\
+         IsGattling=yes\nWeaponCount=4\n\
+         Weapon1=W0\nWeapon2=W1\nWeapon3=W2\nWeapon4=W3\n\
+         [WeaponTypes]\n0=W0\n1=W1\n2=W2\n3=W3\n\
+         [W0]\nDamage=10\nROF=20\nRange=5\nProjectile=P\nWarhead=SA\n\
+         [W1]\nDamage=10\nROF=20\nRange=5\nProjectile=P\nWarhead=SA\n\
+         [W2]\nDamage=10\nROF=20\nRange=5\nProjectile=P\nWarhead=Super\n\
+         [W3]\nDamage=10\nROF=20\nRange=5\nProjectile=P\nWarhead=Super\n\
+         [SA]\nWall=no\nWood=no\n\
+         [Super]\nWall=yes\nWood=yes\n\
+         [Projectiles]\n0=P\n\
+         [P]\nAG=yes\nAA=no\n\
+         [O0]\nWall=yes\nArmor=Wood\n",
+    )
 }
 
 /// Build the ordinary entry fixture with explicit ART available to native type reads.

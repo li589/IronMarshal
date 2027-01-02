@@ -10,7 +10,6 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::components::NavTargetRef;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -21,7 +20,7 @@ use crate::sim::movement::foot_path::foot_path_zone_precheck;
 use crate::sim::movement::track_path::complete_pending_order;
 use crate::sim::movement::track_path::track_navcom_stop;
 use crate::sim::movement::track_path::track_zone_drop;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -79,7 +78,6 @@ impl Simulation {
         rules: &RuleSet,
         registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
-        bridge_state_changed: &mut bool,
     ) -> Result<TrackProcessEntry, crate::sim::world::FrameAdvanceError> {
         let frame = self.session.binary_frame();
         let Some((entity, status)) = self.substrate.entities.get_with_status(id) else {
@@ -103,8 +101,13 @@ impl Simulation {
         // before the turn observation, Process_Movement and Process_Track.
         // A quiet unit has no NavCom (`world::quiet_units`).
         if !self.quiet(id)
-            && matches!(entity.navigation.nav_com(), Some(NavTargetRef::Cell { rx, ry })
-                if (rx, ry) == (entity.position.rx(), entity.position.ry()))
+            && entity.navigation.nav_com().is_some_and(|target| {
+                target.reached_cell(
+                    (entity.position.rx(), entity.position.ry()),
+                    i16::from(entity.position.z()),
+                    status.on_bridge(),
+                )
+            })
         {
             track_navcom_stop(
                 self.playfield_bounds(),
@@ -212,7 +215,7 @@ impl Simulation {
             return Ok(TrackProcessEntry::Tail);
         }
         if completed {
-            *bridge_state_changed |= self.per_cell_process(
+            self.per_cell_process(
                 id,
                 super::per_cell::PerCellReason::TurnComplete,
                 rules,
@@ -272,13 +275,16 @@ pub(crate) fn track_process_rest_tail(
     id: u64,
     rules: &RuleSet,
 ) {
-    if !entities.get_with_status(id).is_some_and(|(entity, status)| {
-        status.is_object_alive()
-            && entity
-                .locomotor
-                .as_ref()
-                .is_some_and(|loco| TrackFamily::from_kind(loco.active_kind()).is_some())
-    }) {
+    if !entities
+        .get_with_status(id)
+        .is_some_and(|(entity, status)| {
+            status.is_object_alive()
+                && entity
+                    .locomotor
+                    .as_ref()
+                    .is_some_and(|loco| TrackFamily::from_kind(loco.active_kind()).is_some())
+        })
+    {
         return;
     }
     // A PerCell/idle callback's restored destination ran synchronously in
@@ -373,6 +379,7 @@ fn track_movement_gates(
             )
         {
             let terrain = resolved_terrain;
+            let facts = entities.parasite_facts(id, session.binary_frame());
             if let Some((entity, status)) = entities.get_mut_with_status(id) {
                 super::navcom::track_move_to(
                     entity,
@@ -380,6 +387,7 @@ fn track_movement_gates(
                     coord,
                     terrain,
                     session.binary_frame(),
+                    facts,
                 );
             }
         }

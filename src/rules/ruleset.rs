@@ -880,6 +880,10 @@ pub struct RuleSet {
     projectiles: LookupMap<String, ProjectileHandle>,
     /// The projectiles `projectiles` indexes, one per key.
     projectile_types: Vec<ProjectileType>,
+    /// Phobos `BulletTypeExt::GetDefaultBulletType`: the registered `<none>`
+    /// projectile when present, else a constructor-default one.
+    default_projectile: Option<ProjectileHandle>,
+    default_projectile_fallback: ProjectileType,
     /// Country-level rules indexed by country/house type ID.
     countries: HashMap<String, CountryRules>,
     /// Country identities in native `[Countries]` registration order.
@@ -1134,11 +1138,11 @@ pub struct RuleSet {
     /// aux/list fields remain read-only compatibility views from that source.
     ares_super_weapon_metadata:
         BTreeMap<String, crate::rules::superweapon_type::AresSuperWeaponMetadata>,
-    /// Phobos `SW.TechLevel`/`SW.AuxTechnos`/`SW.NegTechnos` for every
-    /// registered superweapon, projected from the retained registry.
-    #[cfg(feature = "phobos")]
+    /// Phobos `SWTypeExt` fields (availability, influence, delivery, chained
+    /// launches, links, detonation, conversion, sidebar tab and activated
+    /// messages) for every registered superweapon.
     phobos_super_weapon_metadata:
-        BTreeMap<String, crate::rules::superweapon_type::PhobosSuperWeaponAvailability>,
+        BTreeMap<String, crate::rules::phobos_superweapon::PhobosSuperWeaponMetadata>,
     /// Phobos `[GlobalControls] AllowParallelAIQueues=` and the
     /// `ForbidParallelAIQueues.*` category switches.
     parallel_ai_queues: crate::rules::phobos_parallel_ai_queues::ParallelAiQueueRules,
@@ -1334,11 +1338,16 @@ pub struct RuleSet {
     pub(crate) match_cheat: Option<crate::rules::personal_rules::MatchCheatProfile>,
 }
 impl RuleSet {
-    pub fn match_cheat(&self)->Option<&crate::rules::personal_rules::MatchCheatProfile> {
+    pub fn match_cheat(&self) -> Option<&crate::rules::personal_rules::MatchCheatProfile> {
         self.match_cheat.as_ref()
     }
-    pub fn match_cheat_for_owner(&self,owner:&str)->Option<&crate::rules::personal_rules::MatchCheatProfile> {
-        self.match_cheat.as_ref().filter(|profile|profile.owner()==owner)
+    pub fn match_cheat_for_owner(
+        &self,
+        owner: &str,
+    ) -> Option<&crate::rules::personal_rules::MatchCheatProfile> {
+        self.match_cheat
+            .as_ref()
+            .filter(|profile| profile.owner() == owner)
     }
 }
 

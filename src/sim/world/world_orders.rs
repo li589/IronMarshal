@@ -12,6 +12,7 @@ use crate::rules::ruleset::RuleSet;
 use crate::sim::aircraft::carryall::carryall_tote_action;
 use crate::sim::ares_tunnel::AresTunnels;
 use crate::sim::ares_tunnel::is_ares_tunnel;
+use crate::sim::bomb::BombList;
 use crate::sim::building_power::set_building_online;
 use crate::sim::c4_plant::infantry_per_cell_sabotage;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -201,12 +202,10 @@ impl<'a> ControlProjection<'a> {
     }
 }
 
-/// Native capture's consumed-actor result plus synchronous geometry changes
-/// that Rust's caller must carry to its derived map refresh.
+/// Native capture's consumed-actor result.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct VehicleCaptureOutcome {
     pub(crate) consumed: bool,
-    pub(crate) bridge_state_changed: bool,
 }
 
 /// Interior PerCell519948..519B58 result, before Engineer/hut type checks.
@@ -313,7 +312,6 @@ pub enum EntryBaseAction {
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct BuildingEntryResult {
-    pub(crate) bridge_state_changed: bool,
     pub(crate) return_before_foot: bool,
 }
 
@@ -474,10 +472,7 @@ impl Simulation {
                     self.raise_module_event(rules, context.effects(), event);
                 }
                 self.uninit_with_context(actor_id, context);
-                return Ok(VehicleCaptureOutcome {
-                    consumed: true,
-                    bridge_state_changed: false,
-                });
+                return Ok(VehicleCaptureOutcome { consumed: true });
             }
         }
 
@@ -523,6 +518,10 @@ mod multi_engineer_tests;
 #[cfg(all(test, tests_sim_world_t_z))]
 #[path = "passenger_entry_tests.rs"]
 mod passenger_entry_tests;
+
+#[cfg(all(test, tests_sim_world_t_z))]
+#[path = "transport_passengers_tests.rs"]
+mod transport_passengers_tests;
 
 #[cfg(all(test, tests_sim_world_t_z))]
 #[path = "self_deploy_site_tests.rs"]
@@ -659,7 +658,38 @@ pub fn click_order_receivers(entities: &EntityStore, selection: &[u64], ares: bo
         .collect()
 }
 
+/// Narrow read-only owners shared by [`Simulation::unit_repair_action_with`]
+/// and [`Simulation::infantry_heal_action_with`].
+#[derive(Clone, Copy)]
+struct HealAdmissionOwners<'a> {
+    occupancy: &'a OccupancyGrid,
+    entities: &'a EntityStore,
+    interner: &'a StringInterner,
+    terrain_objects: &'a TerrainObjectStore,
+    alliances: &'a HouseAlliances,
+    houses: &'a Houses,
+    bombs: &'a BombList,
+    terrain: Option<&'a ResolvedTerrainGrid>,
+    overlays: Option<&'a OverlayGrid>,
+    binary_frame: u32,
+}
+
 impl Simulation {
+    fn heal_admission_owners(&self) -> HealAdmissionOwners<'_> {
+        HealAdmissionOwners {
+            occupancy: &self.substrate.occupancy,
+            entities: &self.substrate.entities,
+            interner: &self.interner,
+            terrain_objects: &self.terrain_objects,
+            alliances: &self.house_alliances,
+            houses: &self.houses,
+            bombs: &self.bombs,
+            terrain: self.map.resolved_terrain.as_ref(),
+            overlays: self.map.overlay_grid.as_ref(),
+            binary_frame: self.session.binary_frame(),
+        }
+    }
+
     /// UnitClass::What_Action_OnObject73FD7C..73FE43, after the base self/
     /// Shift action. Reproducible original control/weapon/health/display
     /// and ClickedAction witnesses: spatial_oracle/bunker_attack_action.json
@@ -677,16 +707,28 @@ impl Simulation {
         keys: HealArmKeys,
         rules: &RuleSet,
     ) -> Option<UnitRepairAction> {
-        unit_repair_action(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
+        self.unit_repair_action_with(
+            &self.control_projection(),
+            actor_id,
+            target_id,
+            issuing_house,
+            keys,
+            rules,
+        )
+    }
+
+    pub fn unit_repair_action_with(
+        &self,
+        control: &ControlProjection<'_>,
+        actor_id: u64,
+        target_id: u64,
+        issuing_house: InternedId,
+        keys: HealArmKeys,
+        rules: &RuleSet,
+    ) -> Option<UnitRepairAction> {
+        unit_repair_action_in(
+            &self.heal_admission_owners(),
+            control,
             actor_id,
             target_id,
             issuing_house,
@@ -704,79 +746,9 @@ impl Simulation {
 ///
 /// With `ares`, hook `0x0073FDBD` (UnitClass_GetActionOnObject_Heal,
 /// Ares.dll `1004E5A0`) replaces the arm from its vehicle test to
-/// `0x0073FE43` ([`Self::ares_unit_heal_arm`]).
-pub fn unit_repair_action(
-    occupancy: &OccupancyGrid,
-    entities: &EntityStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    alliances: &HouseAlliances,
-    houses: &Houses,
-    terrain: Option<&ResolvedTerrainGrid>,
-    overlays: Option<&OverlayGrid>,
-    actor_id: u64,
-    target_id: u64,
-    issuing_house: InternedId,
-    keys: HealArmKeys,
-    rules: &RuleSet,
-) -> Option<UnitRepairAction> {
-    unit_repair_action_with(
-        occupancy,
-        entities,
-        interner,
-        terrain_objects,
-        alliances,
-        terrain,
-        overlays,
-        session.binary_frame(),
-        &control_projection(session, houses),
-        actor_id,
-        target_id,
-        issuing_house,
-        keys,
-        rules,
-    )
-}
-
-impl Simulation {
-    pub fn unit_repair_action_with(
-        &self,
-        control: &ControlProjection<'_>,
-        actor_id: u64,
-        target_id: u64,
-        issuing_house: InternedId,
-        keys: HealArmKeys,
-        rules: &RuleSet,
-    ) -> Option<UnitRepairAction> {
-        unit_repair_action_with(
-            &self.substrate.occupancy,
-            &self.substrate.entities,
-            &self.interner,
-            &self.terrain_objects,
-            &self.house_alliances,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            self.session.binary_frame(),
-            control,
-            actor_id,
-            target_id,
-            issuing_house,
-            keys,
-            rules,
-        )
-    }
-}
-
-pub fn unit_repair_action_with(
-    occupancy: &OccupancyGrid,
-    entities: &EntityStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    alliances: &HouseAlliances,
-    terrain: Option<&ResolvedTerrainGrid>,
-    overlays: Option<&OverlayGrid>,
-    binary_frame: u32,
+/// `0x0073FE43` ([`Simulation::ares_unit_heal_arm`]).
+fn unit_repair_action_in(
+    owners: &HealAdmissionOwners<'_>,
     control: &ControlProjection<'_>,
     actor_id: u64,
     target_id: u64,
@@ -784,6 +756,18 @@ pub fn unit_repair_action_with(
     keys: HealArmKeys,
     rules: &RuleSet,
 ) -> Option<UnitRepairAction> {
+    let HealAdmissionOwners {
+        occupancy,
+        entities,
+        interner,
+        terrain_objects,
+        alliances,
+        houses,
+        bombs,
+        terrain,
+        overlays,
+        binary_frame,
+    } = *owners;
     let actor = entities.get_if_object_alive(actor_id)?;
     let actor_type = interner.object_type(actor.type_ref(), rules)?;
     if !actor.category().is_unit()
@@ -804,6 +788,8 @@ pub fn unit_repair_action_with(
         interner,
         terrain_objects,
         alliances,
+        houses,
+        bombs,
         cells.as_ref(),
         overlays,
         binary_frame,
@@ -937,6 +923,8 @@ fn heal_warhead_against<'a>(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
+    houses: &Houses,
+    bombs: &BombList,
     cells: Option<&NativeCellQuery<'_>>,
     overlays: Option<&OverlayGrid>,
     binary_frame: u32,
@@ -958,7 +946,12 @@ fn heal_warhead_against<'a>(
     ) else {
         return None;
     };
-    combat::combat_weapon::select_weapon_index_against_in_query(
+    let world = combat::phobos_multiweapon::WeaponSelectionWorld {
+        houses,
+        bombs,
+        occupancy: None,
+    };
+    combat::phobos_multiweapon::select_weapon_index_against_in_query_with_world(
         rules,
         actor,
         actor_type,
@@ -976,6 +969,7 @@ fn heal_warhead_against<'a>(
         interner,
         cells,
         Some(alliances),
+        Some(&world),
     )
     .and_then(|index| {
         combat::combat_weapon::get_weapon(actor, actor_type, index, entities, rules, interner)
@@ -1066,15 +1060,28 @@ impl Simulation {
         keys: HealArmKeys,
         rules: &RuleSet,
     ) -> Option<InfantryHealAction> {
-        infantry_heal_action(
-            &self.substrate.entities,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
+        self.infantry_heal_action_with(
+            &self.control_projection(),
+            actor_id,
+            target_id,
+            issuing_house,
+            keys,
+            rules,
+        )
+    }
+
+    pub fn infantry_heal_action_with(
+        &self,
+        control: &ControlProjection<'_>,
+        actor_id: u64,
+        target_id: u64,
+        issuing_house: InternedId,
+        keys: HealArmKeys,
+        rules: &RuleSet,
+    ) -> Option<InfantryHealAction> {
+        infantry_heal_action_in(
+            &self.heal_admission_owners(),
+            control,
             actor_id,
             target_id,
             issuing_house,
@@ -1102,75 +1109,9 @@ impl Simulation {
 /// `Passengers=` to the later rows too, keeps a GuardArea or Move base
 /// action (`0x0051F17E`) and answers Select otherwise. None is the later
 /// rows or the kept base action. The infantryman itself takes the self
-/// arm at `0x0051E748` ([`Self::infantry_healer_guards_itself`]).
-pub fn infantry_heal_action(
-    entities: &EntityStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    alliances: &HouseAlliances,
-    houses: &Houses,
-    terrain: Option<&ResolvedTerrainGrid>,
-    overlays: Option<&OverlayGrid>,
-    actor_id: u64,
-    target_id: u64,
-    issuing_house: InternedId,
-    keys: HealArmKeys,
-    rules: &RuleSet,
-) -> Option<InfantryHealAction> {
-    infantry_heal_action_with(
-        entities,
-        interner,
-        terrain_objects,
-        alliances,
-        terrain,
-        overlays,
-        session.binary_frame(),
-        &control_projection(session, houses),
-        actor_id,
-        target_id,
-        issuing_house,
-        keys,
-        rules,
-    )
-}
-
-impl Simulation {
-    pub fn infantry_heal_action_with(
-        &self,
-        control: &ControlProjection<'_>,
-        actor_id: u64,
-        target_id: u64,
-        issuing_house: InternedId,
-        keys: HealArmKeys,
-        rules: &RuleSet,
-    ) -> Option<InfantryHealAction> {
-        infantry_heal_action_with(
-            &self.substrate.entities,
-            &self.interner,
-            &self.terrain_objects,
-            &self.house_alliances,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            self.session.binary_frame(),
-            control,
-            actor_id,
-            target_id,
-            issuing_house,
-            keys,
-            rules,
-        )
-    }
-}
-
-pub fn infantry_heal_action_with(
-    entities: &EntityStore,
-    interner: &StringInterner,
-    terrain_objects: &TerrainObjectStore,
-    alliances: &HouseAlliances,
-    terrain: Option<&ResolvedTerrainGrid>,
-    overlays: Option<&OverlayGrid>,
-    binary_frame: u32,
+/// arm at `0x0051E748` ([`Simulation::infantry_healer_guards_itself`]).
+fn infantry_heal_action_in(
+    owners: &HealAdmissionOwners<'_>,
     control: &ControlProjection<'_>,
     actor_id: u64,
     target_id: u64,
@@ -1178,6 +1119,18 @@ pub fn infantry_heal_action_with(
     keys: HealArmKeys,
     rules: &RuleSet,
 ) -> Option<InfantryHealAction> {
+    let HealAdmissionOwners {
+        occupancy: _,
+        entities,
+        interner,
+        terrain_objects,
+        alliances,
+        houses,
+        bombs,
+        terrain,
+        overlays,
+        binary_frame,
+    } = *owners;
     let actor = entities.get_if_object_alive(actor_id)?;
     let actor_type = interner.object_type(actor.type_ref(), rules)?;
     if !actor.category().is_infantry()
@@ -1203,6 +1156,8 @@ pub fn infantry_heal_action_with(
         interner,
         terrain_objects,
         alliances,
+        houses,
+        bombs,
         cells.as_ref(),
         overlays,
         binary_frame,
@@ -1585,7 +1540,8 @@ impl Simulation {
             && !crate::sim::world::object_seen_by(
                 self.interner(), self.session(), self.houses(),
                 self.fog().simulation_sight(owner), self.house_alliances(),
-                self.resolved_terrain(), rules, target_entity, target_status,
+                self.resolved_terrain(), rules, target_entity,
+                self.entities().cloak(target_entity.stable_id()), target_status,
             )
         {
             return false;
@@ -2565,7 +2521,55 @@ pub fn can_redeploy_construction_yard_from_input(
         )
 }
 
+/// Narrow read-only owners for producer-side controllability admission
+/// (`techno_player_controllable` / `local_techno_controllable`).
+#[derive(Clone, Copy)]
+struct ControlAdmissionOwners<'a> {
+    entities: &'a EntityStore,
+    spawn_managers: &'a crate::sim::spawn_manager::SpawnManagerStore,
+    interner: &'a StringInterner,
+    session: &'a ScenarioSession,
+    houses: &'a Houses,
+}
+
+impl ControlAdmissionOwners<'_> {
+    fn player_controllable(&self, id: u64, rules: &RuleSet) -> bool {
+        techno_controllable_for(
+            self,
+            id,
+            rules,
+            None,
+            |owner| house_is_human_player(self.session, self.houses, owner),
+        )
+    }
+
+    fn local_controllable_with(
+        &self,
+        control: &ControlProjection<'_>,
+        id: u64,
+        rules: &RuleSet,
+    ) -> bool {
+        if !self.session.has_custom_control_grants() && control.module_house.is_none() {
+            return self.player_controllable(id, rules);
+        }
+        self.entities
+            .get(id)
+            .is_some_and(|actor| control.can_order(actor.owner()))
+            && techno_controllable_for(self, id, rules, Some(control), |_| true)
+    }
+}
+
 impl Simulation {
+    fn control_admission_owners(&self) -> ControlAdmissionOwners<'_> {
+        ControlAdmissionOwners {
+            entities: &self.substrate.entities,
+            spawn_managers: &self.substrate.spawn_managers,
+            interner: &self.interner,
+            session: &self.session,
+            houses: &self.houses,
+        }
+    }
+
     /// Virtual+A0: Building44F5C0 or Unit/Infantry/Aircraft Techno700C40.
     /// This is producer-side control admission; Event/lifecycle admission is separate.
     /// House50B6F0, bunker link, Spawned, paralysis, warp, slave ownership and
@@ -2579,15 +2583,18 @@ impl Simulation {
     /// Arbitrary authored native raw-save bytes are outside this producer.
     /// See engineer_bridge_cursor_caller.md for executed gate controls/bounds.
     pub fn techno_player_controllable(&self, id: u64, rules: &RuleSet) -> bool {
-        techno_player_controllable(
-            &self.substrate.entities,
-            &self.substrate.spawn_managers,
-            &self.interner,
-            &self.session,
-            &self.houses,
-            id,
-            rules,
-        )
+        self.control_admission_owners()
+            .player_controllable(id, rules)
+    }
+
+    pub fn local_techno_controllable_with(
+        &self,
+        control: &ControlProjection<'_>,
+        id: u64,
+        rules: &RuleSet,
+    ) -> bool {
+        self.control_admission_owners()
+            .local_controllable_with(control, id, rules)
     }
 }
 
@@ -2612,17 +2619,14 @@ pub fn techno_player_controllable(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    techno_controllable_for(
+    ControlAdmissionOwners {
         entities,
         spawn_managers,
         interner,
         session,
         houses,
-        id,
-        rules,
-        None,
-        |owner| house_is_human_player(session, houses, owner),
-    )
+    }
+    .player_controllable(id, rules)
 }
 
 pub fn local_techno_controllable(
@@ -2634,36 +2638,14 @@ pub fn local_techno_controllable(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    local_techno_controllable_with(
+    ControlAdmissionOwners {
         entities,
         spawn_managers,
         interner,
         session,
         houses,
-        &control_projection(session, houses),
-        id,
-        rules,
-    )
-}
-
-impl Simulation {
-    pub fn local_techno_controllable_with(
-        &self,
-        control: &ControlProjection<'_>,
-        id: u64,
-        rules: &RuleSet,
-    ) -> bool {
-        local_techno_controllable_with(
-            &self.substrate.entities,
-            &self.substrate.spawn_managers,
-            &self.interner,
-            &self.session,
-            &self.houses,
-            control,
-            id,
-            rules,
-        )
     }
+    .local_controllable_with(&control_projection(session, houses), id, rules)
 }
 
 pub fn local_techno_controllable_with(
@@ -2676,44 +2658,30 @@ pub fn local_techno_controllable_with(
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    if !session.has_custom_control_grants() && control.module_house.is_none() {
-        return techno_player_controllable(
-            entities,
-            spawn_managers,
-            interner,
-            session,
-            houses,
-            id,
-            rules,
-        );
+    ControlAdmissionOwners {
+        entities,
+        spawn_managers,
+        interner,
+        session,
+        houses,
     }
-    entities
-        .get(id)
-        .is_some_and(|actor| control.can_order(actor.owner()))
-        && techno_controllable_for(
-            entities,
-            spawn_managers,
-            interner,
-            session,
-            houses,
-            id,
-            rules,
-            Some(control),
-            |_| true,
-        )
+    .local_controllable_with(control, id, rules)
 }
 
 fn techno_controllable_for(
-    entities: &EntityStore,
-    spawn_managers: &crate::sim::spawn_manager::SpawnManagerStore,
-    interner: &StringInterner,
-    session: &ScenarioSession,
-    houses: &Houses,
+    owners: &ControlAdmissionOwners<'_>,
     id: u64,
     rules: &RuleSet,
     control: Option<&ControlProjection<'_>>,
     player_actor: impl FnOnce(InternedId) -> bool,
 ) -> bool {
+    let ControlAdmissionOwners {
+        entities,
+        spawn_managers,
+        interner,
+        session,
+        houses,
+    } = *owners;
     let Some((slot, actor)) = entities.get_in_hot_slot(id) else {
         return false;
     };
@@ -2745,7 +2713,7 @@ fn techno_controllable_for(
     }
     let status = entities.status_at(slot);
     if object.spawned
-        || actor.parasite().is_paralyzed(session.binary_frame())
+        || entities.parasite_at(slot).is_paralyzed(session.binary_frame())
         || status.is_warped_out()
         || actor.is_warping_in()
         || actor.seldom.slave.owner().is_some()
@@ -3129,6 +3097,82 @@ impl Simulation {
             ),
         ))
     }
+}
+
+/// Narrow read-only owners for infiltration admission
+/// (`infiltrator_building_action` / `infiltrate_action`).
+#[derive(Clone, Copy)]
+struct InfiltrationAdmissionOwners<'a> {
+    entities: &'a EntityStore,
+    interner: &'a StringInterner,
+    alliances: &'a HouseAlliances,
+}
+
+impl InfiltrationAdmissionOwners<'_> {
+    fn building_action_with(
+        &self,
+        control: &ControlProjection<'_>,
+        actor_id: u64,
+        target_id: u64,
+        rules: &RuleSet,
+    ) -> bool {
+        let (Some(actor), Some(target)) = (
+            self.entities.get_if_object_alive(actor_id),
+            self.entities.get_if_object_alive(target_id),
+        ) else {
+            return false;
+        };
+        if !actor.category().is_infantry()
+            || !target.category().is_structure()
+            || !control.can_order(actor.owner())
+        {
+            return false;
+        }
+        let (Some(infantry), Some(building)) = (
+            self.interner.object_type(actor.type_ref(), rules),
+            self.interner.object_type(target.type_ref(), rules),
+        ) else {
+            return false;
+        };
+        let allied = self
+            .alliances
+            .is_allied(self.interner, actor.owner(), target.owner());
+        // Ares 3.0 10025FC0 (hook 0x0051EE6B) asks the shared Ares
+        // classification instead of the type flags.
+        if rules.ares() {
+            infantry.infiltrate
+                && !allied
+                && self.infiltrate_action(actor_id, target_id, rules) != InfiltrateAction::None
+        } else {
+            infiltrator_admits(infantry, building) && !allied
+        }
+    }
+
+    fn infiltrate_action(
+        &self,
+        infantry_id: u64,
+        building_id: u64,
+        rules: &RuleSet,
+    ) -> InfiltrateAction {
+        infiltrate_action(
+            self.entities,
+            self.interner,
+            self.alliances,
+            infantry_id,
+            building_id,
+            rules,
+        )
+    }
+}
+
+impl Simulation {
+    fn infiltration_admission_owners(&self) -> InfiltrationAdmissionOwners<'_> {
+        InfiltrationAdmissionOwners {
+            entities: &self.substrate.entities,
+            interner: &self.interner,
+            alliances: &self.house_alliances,
+        }
+    }
 
     /// `InfantryClass::What_Action_OnObject`'s infiltration arm
     /// (`0x0051EE3B..0x0051EEEF`): the local player's (`0x0050B6F0`)
@@ -3148,16 +3192,18 @@ impl Simulation {
         target_id: u64,
         rules: &RuleSet,
     ) -> bool {
-        infiltrator_building_action(
-            &self.substrate.entities,
-            &self.interner,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-            actor_id,
-            target_id,
-            rules,
-        )
+        self.infiltrator_building_action_with(&self.control_projection(), actor_id, target_id, rules)
+    }
+
+    pub fn infiltrator_building_action_with(
+        &self,
+        control: &ControlProjection<'_>,
+        actor_id: u64,
+        target_id: u64,
+        rules: &RuleSet,
+    ) -> bool {
+        self.infiltration_admission_owners()
+            .building_action_with(control, actor_id, target_id, rules)
     }
 }
 
@@ -3183,75 +3229,12 @@ pub fn infiltrator_building_action(
     target_id: u64,
     rules: &RuleSet,
 ) -> bool {
-    infiltrator_building_action_with(
+    InfiltrationAdmissionOwners {
         entities,
         interner,
         alliances,
-        &control_projection(session, houses),
-        actor_id,
-        target_id,
-        rules,
-    )
-}
-
-impl Simulation {
-    pub fn infiltrator_building_action_with(
-        &self,
-        control: &ControlProjection<'_>,
-        actor_id: u64,
-        target_id: u64,
-        rules: &RuleSet,
-    ) -> bool {
-        infiltrator_building_action_with(
-            &self.substrate.entities,
-            &self.interner,
-            &self.house_alliances,
-            control,
-            actor_id,
-            target_id,
-            rules,
-        )
     }
-}
-
-pub fn infiltrator_building_action_with(
-    entities: &EntityStore,
-    interner: &StringInterner,
-    alliances: &HouseAlliances,
-    control: &ControlProjection<'_>,
-    actor_id: u64,
-    target_id: u64,
-    rules: &RuleSet,
-) -> bool {
-    let (Some(actor), Some(target)) = (
-        entities.get_if_object_alive(actor_id),
-        entities.get_if_object_alive(target_id),
-    ) else {
-        return false;
-    };
-    if !actor.category().is_infantry()
-        || !target.category().is_structure()
-        || !control.can_order(actor.owner())
-    {
-        return false;
-    }
-    let (Some(infantry), Some(building)) = (
-        interner.object_type(actor.type_ref(), rules),
-        interner.object_type(target.type_ref(), rules),
-    ) else {
-        return false;
-    };
-    let allied = alliances.is_allied(interner, actor.owner(), target.owner());
-    // Ares 3.0 10025FC0 (hook 0x0051EE6B) asks the shared Ares
-    // classification instead of the type flags.
-    if rules.ares() {
-        infantry.infiltrate
-            && !allied
-            && infiltrate_action(entities, interner, alliances, actor_id, target_id, rules)
-                != InfiltrateAction::None
-    } else {
-        infiltrator_admits(infantry, building) && !allied
-    }
+    .building_action_with(&control_projection(session, houses), actor_id, target_id, rules)
 }
 
 impl Simulation {
@@ -3275,14 +3258,8 @@ impl Simulation {
         building_id: u64,
         rules: &RuleSet,
     ) -> InfiltrateAction {
-        infiltrate_action(
-            &self.substrate.entities,
-            &self.interner,
-            &self.house_alliances,
-            infantry_id,
-            building_id,
-            rules,
-        )
+        self.infiltration_admission_owners()
+            .infiltrate_action(infantry_id, building_id, rules)
     }
 
     /// Whether `actor_id` may legally capture or infiltrate non-allied
@@ -3695,23 +3672,21 @@ impl Simulation {
         {
             return Ok(BuildingEntryResult::default());
         }
-        let bridge_state_changed = self
-            .scatter(
-                id,
-                None,
-                crate::sim::movement::ScatterFlags::new(true, false),
-                rules,
-                registry,
-                frame_effects,
-            )
-            .map_err(|cause| super::FrameAdvanceError {
-                tick: self.session.tick(),
-                binary_frame: self.session.binary_frame(),
-                entity_id: id,
-                cause,
-            })?;
+        self.scatter(
+            id,
+            None,
+            crate::sim::movement::ScatterFlags::new(true, false),
+            rules,
+            registry,
+            frame_effects,
+        )
+        .map_err(|cause| super::FrameAdvanceError {
+            tick: self.session.tick(),
+            binary_frame: self.session.binary_frame(),
+            entity_id: id,
+            cause,
+        })?;
         Ok(BuildingEntryResult {
-            bridge_state_changed,
             return_before_foot: false,
         })
     }
@@ -3849,7 +3824,7 @@ impl Simulation {
             };
             if let Some(damage) = multi_engineer {
                 let warhead = self.interner.intern(&rules.bridge_warheads.c4_name);
-                let receipt = self.commit_direct_damage_receiver(
+                let _receipt = self.commit_direct_damage_receiver(
                     rules,
                     registry,
                     combat::EntityDamageEvent::direct_receiver(
@@ -3873,7 +3848,6 @@ impl Simulation {
                     super::UninitContext::new(rules).with_effects(frame_effects),
                 );
                 return Ok(BuildingEntryResult {
-                    bridge_state_changed: receipt.bridge_state_changed,
                     return_before_foot: true,
                 });
             }
@@ -3926,7 +3900,6 @@ impl Simulation {
                     ..Default::default()
                 });
             }
-            let mut changed = false;
             if repair {
                 // Snapshot the authenticated actor and legally observable receiver
                 // immediately before the native health write. A pre-entry order,
@@ -4122,12 +4095,7 @@ impl Simulation {
                         .capture_infantry_type_index
                         .record(native_type_index);
                 }
-                changed = self.scatter_building_infantry(
-                    building_id,
-                    rules,
-                    registry,
-                    context.effects(),
-                )?;
+                self.scatter_building_infantry(building_id, rules, registry, context.effects())?;
             }
             //519EAACapturable=false consumes too.519FF0 repair and519F9A
             //capture join Tag event48 then virtualUnInit, with no Foot tail.
@@ -4137,7 +4105,6 @@ impl Simulation {
                 super::UninitContext::new(rules).with_effects(frame_effects),
             );
             return Ok(BuildingEntryResult {
-                bridge_state_changed: changed,
                 return_before_foot: true,
             });
         }
@@ -4161,25 +4128,27 @@ impl Simulation {
             cell,
             hut_location,
         );
-        let mut changed = crate::sim::world::bridge_orchestrator::repair_from_engineer(
-            self,
-            rules,
-            engineer_id,
-            context.effects(),
-        )
-        .map_err(|cause| {
-            super::FrameAdvanceError::new(
-                self.session.tick(),
-                self.session.binary_frame(),
+        let hut_cell = (building.position.rx(), building.position.ry());
+        if super::elevated_bridges::hut(self, rules, hut_cell, true, context.effects()).is_none() {
+            crate::sim::world::bridge_orchestrator::repair_from_engineer(
+                self,
+                rules,
                 engineer_id,
-                cause,
+                context.effects(),
             )
-        })?;
+            .map_err(|cause| {
+                super::FrameAdvanceError::new(
+                    self.session.tick(),
+                    self.session.binary_frame(),
+                    engineer_id,
+                    cause,
+                )
+            })?;
+        }
         //519D17..519D36 descends Infantry's registry with +28(hut,false).
         //Clearing NavCom does not stop a retained Walk head/destination.
         self.expire_infantry_bridge_hut_targets(building_id, rules, context.effects());
-        changed |=
-            self.scatter_building_infantry(building_id, rules, registry, context.effects())?;
+        self.scatter_building_infantry(building_id, rules, registry, context.effects())?;
         //51A025 consumption raises own Tag48 before virtual UnInit.
         self.dispatch_object_tag_event(engineer_id, 48, Some(engineer_id), None, context);
         self.uninit_with_context(
@@ -4187,7 +4156,6 @@ impl Simulation {
             super::UninitContext::new(rules).with_effects(frame_effects),
         );
         Ok(BuildingEntryResult {
-            bridge_state_changed: changed,
             return_before_foot: true,
         })
     }
@@ -4400,8 +4368,9 @@ impl Simulation {
     /// runs out:
     /// - A bridge repair hut (`0x00440213..0x00440331`) collapses its bridge
     ///   (`0x00574000`, or the wooden `0x00574C20`; `bridge_orchestrator`,
-    ///   which tells the frame's end) and lets its charge go (`+0x6DF`,
-    ///   C4AppliedBy `+0x540`). The hut takes no damage.
+    ///   which publishes synchronously and records the bridge change for the
+    ///   tick result) and lets its charge go (`+0x6DF`, C4AppliedBy `+0x540`).
+    ///   The hut takes no damage.
     /// - Any other building takes its own health as `C4Warhead=` damage
     ///   from C4AppliedBy, ignoring defenses (`0x00440333..0x00440358`), and
     ///   keeps the charge.

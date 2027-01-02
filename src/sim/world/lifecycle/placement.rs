@@ -35,7 +35,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
@@ -1081,7 +1081,6 @@ impl Simulation {
     /// Native multi-cell content hooks differ from full teardown Mark:
     /// neither building smudges nor unrelated track reservations are retired.
     /// Residual: hidden-building content callbacks beyond this relayer.
-    #[cfg(test)]
     pub(crate) fn drop_as_bomb(&mut self, stable_id: u64, context: UninitContext<'_>) {
         drop_as_bomb(
             self.playfield_bounds(),

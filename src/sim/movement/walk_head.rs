@@ -12,7 +12,7 @@ use crate::sim::houses::Houses;
 use crate::sim::movement::mech::mech_set_head;
 use crate::sim::movement::track_host::leave_crate_pickup;
 use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -104,6 +104,9 @@ pub(super) fn raw_receiver(
     } else {
         super::locomotor::MovementLayer::Ground
     };
+    if let Some(deck) = RawCellKey::elevated(terrain, cell, coord.z, put) {
+        return (deck, super::locomotor::MovementLayer::Bridge, mask);
+    }
     (key, layer, mask)
 }
 
@@ -1282,6 +1285,9 @@ pub(super) fn select_step_head_at(
             )
         },
     );
+    let elevated = RawCellKey::elevated(terrain, next, current.z, true);
+    let raw_key = elevated.unwrap_or(raw_key);
+    let corrected_deck = elevated.map(|_| current.z).or(corrected_deck);
     let sample_ground = || {
         ground_pose::ground_surface_z_at([input.x, input.y], false, terrain, grid)
             .unwrap_or(current.z)

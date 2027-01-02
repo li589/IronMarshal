@@ -281,6 +281,7 @@ impl<'a> EntryReadContext<'a> {
         let core = self.entities.core_at(slot);
         Some(BlockerFacts::of(
             entity,
+            self.entities.cloak(entity.stable_id()),
             core.mover_facts(),
             core.body_facing(),
             core.status(),
@@ -579,6 +580,9 @@ impl PreludeCells for PreludeReads<'_> {
         .unwrap_or_else(|| self.query.level_slope_flags(cell))
     }
 
+    fn spans(&self) -> Option<&crate::map::bridge_spans::BridgeSpans> {
+        self.query.terrain().bridge_spans()
+    }
     fn corrected_deck(&self, cell: Cell) -> Option<i32> {
         self.query.corrected_deck(cell)
     }
@@ -1104,7 +1108,10 @@ impl<'a> EntryMover<'a> {
         };
         let nav_com_cell = if infantry_tests_targets {
             match (nav_com, live.terrain) {
-                (Some(NavTargetRef::Cell { rx, ry }), Some(terrain)) => Some(
+                (
+                    Some(NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. }),
+                    Some(terrain),
+                ) => Some(
                     terrain
                         .native_fixed_cell_index(rx as i16, ry as i16)
                         .map(Cell::Real)
@@ -1115,8 +1122,9 @@ impl<'a> EntryMover<'a> {
         } else {
             None
         };
-        let victim_cell = e
-            .parasite()
+        let victim_cell = live
+            .entities
+            .parasite_at(slot)
             .class()
             .and_then(|state| state.victim())
             .and_then(|victim| live.entities.get(victim))
@@ -1694,9 +1702,7 @@ fn plain_occupied_entry(
                         if head_on(mover, b) {
                             return std::ops::ControlFlow::Break(Some(7));
                         }
-                        if (b.foot_occupation() && !b_cat.is_infantry())
-                            || b.occupant_slot_a4()
-                        {
+                        if (b.foot_occupation() && !b_cat.is_infantry()) || b.occupant_slot_a4() {
                             entry_result = entry_result.max(2);
                         }
                     } else {
@@ -1827,6 +1833,7 @@ fn full_foot_entry_inner<'a>(
     } = mover;
     let target = live.entry_cell(cell);
     let (mut bits, mut owner) = target.ground_raw(live);
+    let mut span_height = None;
     let initial_level = target.level(live);
     let mut vehicle_occupied = bits & 0x20 != 0;
     if !infantry && let Some(required) = obj.movement_restricted_to {
@@ -1942,6 +1949,14 @@ fn full_foot_entry_inner<'a>(
             if infantry
                 && corrected_deck.is_none()
                 && height.wrapping_sub(i32::from(target.level(live))) > 4
+                && terrain.bridge_spans().is_none_or(|spans| {
+                    let explicit =
+                        |(x, y): (i16, i16)| !spans.column((x as u16, y as u16)).is_empty();
+                    !explicit(target.coord(live))
+                        && !args
+                            .previous_cell
+                            .is_some_and(|src| explicit(live.coord(src)))
+                })
             {
                 return Ok(0);
             }
@@ -1967,7 +1982,16 @@ fn full_foot_entry_inner<'a>(
             }
             //51C0FB..136 /73F303..348: raw occupation selection is independent
             //of the object list plane modified by4D9C60. Keep both authorities.
-            if height != -1
+            if list_bridge
+                && let Some(spans) = terrain.bridge_spans()
+                && let (x, y) = target.coord(live)
+                && let Some(deck) = spans.at_level((x as u16, y as u16), height as i16)
+            {
+                span_height = Some(deck.level);
+                let key = crate::sim::occupancy::RawCellKey::Deck(x as u16, y as u16, deck.level);
+                (bits, owner) = live.raw_occupation.occupant_at(key, MovementLayer::Bridge);
+                vehicle_occupied = bits & 0x20 != 0;
+            } else if height != -1
                 && has_bridge_flag
                 && height == corrected_deck.unwrap_or_else(|| i32::from(target.level(live)) + 4)
             {
@@ -2005,7 +2029,9 @@ fn full_foot_entry_inner<'a>(
     let mut stationary_infantry = 0u32;
     let mut crush_latch = false;
     let live_overlay = target.overlay(live);
-    if let Some(overlay) = live_overlay.overlay_id {
+    if span_height.is_none()
+        && let Some(overlay) = live_overlay.overlay_id
+    {
         let flags = live
             .rules
             .overlay_registry()
@@ -2018,9 +2044,10 @@ fn full_foot_entry_inner<'a>(
             // able to step on a match crate, including during path search.
             // Leave authored crates and stock computer infantry alone.
             if !live.session.rule_policy().uses_match_crates()
-                || (infantry && !live.houses.get(&mover_owner).is_some_and(|h| {
-                    h.commander_controls_units(live.rules) && h.commander_allows_crate_entry()
-                }))
+                || (infantry
+                    && !live.houses.get(&mover_owner).is_some_and(|h| {
+                        h.commander_controls_units(live.rules) && h.commander_allows_crate_entry()
+                    }))
             {
                 return Ok(7);
             }
@@ -2031,7 +2058,51 @@ fn full_foot_entry_inner<'a>(
             let allied = live_overlay
                 .wall_owner
                 .is_some_and(|o| mover.allied_with(live, o));
-            let warhead = mover.primary().and_then(|w| live.rules.weapon_warhead(w));
+            let warhead = if live.rules.phobos() {
+                // Phobos hooks 0x51C1F1 (Infantry) / 0x73F495 (Unit)
+                // (`Ext/Techno/Hooks.TargetEvaluation.cpp:91..113`) always
+                // replace the primary weapon lookup with
+                // `GetWeaponIndexAgainstWall`, which itself returns the
+                // current weapon index (Gattling stage / turret selection)
+                // when `AllowWeaponSelectAgainstWalls` is off.
+                let attacker = combat_weapon::attacker_facts_with_gattling_stage(
+                    e,
+                    *mover.mission_com,
+                    obj,
+                    live.entities.gattling(e.stable_id()).stage(),
+                );
+                let index = combat_weapon::weapon_index_against_wall(
+                    live.rules,
+                    obj,
+                    &attacker,
+                    flags.armor_is_wood,
+                    |weapon| {
+                        crate::sim::attach_effect::weapon_attach_effects_allow_with_view(
+                            live.interner,
+                            Some(live.alliances),
+                            live.houses,
+                            weapon,
+                            None,
+                            Some(e),
+                            live.rules,
+                        )
+                    },
+                    |index| {
+                        combat_weapon::get_weapon(
+                            e,
+                            obj,
+                            index,
+                            live.entities,
+                            live.rules,
+                            live.interner,
+                        )
+                    },
+                );
+                combat_weapon::get_weapon(e, obj, index, live.entities, live.rules, live.interner)
+                    .and_then(|w| live.rules.weapon_warhead(w))
+            } else {
+                mover.primary().and_then(|w| live.rules.weapon_warhead(w))
+            };
             if infantry {
                 //51C1BB..51C223: a wall at damage stage DamageLevels (+0x2A0)
                 //is no wall to Infantry. Otherwise the primary warhead needs
@@ -2071,14 +2142,30 @@ fn full_foot_entry_inner<'a>(
             slot: blocker_slot,
         } = member
         else {
-            if let CellObjectMemberSlot::Terrain(tid) = member
-                && live
-                    .terrain_objects
-                    .get(tid)
-                    .is_some_and(|terrain| terrain.is_passable())
-            {
-                continue;
-            }
+            let terrain_target = if let CellObjectMemberSlot::Terrain(tid) = member {
+                match live.terrain_objects.get(tid) {
+                    Some(terrain) if terrain.is_passable() => continue,
+                    Some(terrain) => {
+                        let world = terrain.world_coord();
+                        let hot = live.terrain().hot_cell_at(p.0 as u16, p.1 as u16);
+                        Some(combat_weapon::TargetFacts::Terrain {
+                            cell: Some(combat_weapon::CellEligibilityFacts {
+                                cell: (p.0 as u16, p.1 as u16),
+                                land_type: hot.map_or(
+                                    crate::rules::terrain_rules::LandType::Clear.as_index(),
+                                    |cell| cell.land_type,
+                                ),
+                                bridge_flag: target.flags(live) & 0x100 != 0,
+                                techno_content: None,
+                                world_coord: Some((world.x, world.y, world.z)),
+                            }),
+                        })
+                    }
+                    None => None,
+                }
+            } else {
+                None
+            };
             // A terrain object's map cell is the cell that lists it.
             if victim_cell == Some(p) {
                 return Ok(0);
@@ -2102,27 +2189,72 @@ fn full_foot_entry_inner<'a>(
             if !infantry {
                 // Unit73FBAC calls the target-sensitive +2E4 selector. Terrain
                 // has no Techno bit and is not a Cell (746CD0 ->6F3330).
-                let selected = combat_weapon::what_weapon_should_i_use(
-                    live.rules,
+                let attacker = combat_weapon::attacker_facts_with_gattling_stage(
+                    e,
+                    *mover.mission_com,
                     obj,
-                    &combat_weapon::attacker_facts_with_gattling_stage(
-                        e,
-                        *mover.mission_com,
-                        obj,
-                        live.entities.gattling(e.stable_id()).stage(),
-                    ),
-                    Some(&combat_weapon::TargetFacts::Terrain),
-                    |index| {
-                        combat_weapon::get_weapon(
-                            e,
-                            obj,
-                            index,
-                            live.entities,
-                            live.rules,
-                            live.interner,
-                        )
-                    },
+                    live.entities.gattling(e.stable_id()).stage(),
                 );
+                let selected = if let Some(terrain_target) = terrain_target.as_ref()
+                    && combat_weapon::phobos_world_sensitive_weapon_selection(
+                        live.rules,
+                        obj,
+                        |index| {
+                            combat_weapon::get_weapon(
+                                e,
+                                obj,
+                                index,
+                                live.entities,
+                                live.rules,
+                                live.interner,
+                            )
+                        },
+                    ) {
+                    crate::sim::combat::phobos_multiweapon::terrain_weapon(
+                        live.rules,
+                        e,
+                        live.entities,
+                        live.terrain,
+                        live.houses,
+                        live.occupancy,
+                        live.alliances,
+                        live.interner,
+                        obj,
+                        &attacker,
+                        terrain_target,
+                        |index| {
+                            combat_weapon::get_weapon(
+                                e,
+                                obj,
+                                index,
+                                live.entities,
+                                live.rules,
+                                live.interner,
+                            )
+                        },
+                    )
+                } else {
+                    let target_facts = terrain_target.as_ref().map_or(
+                        combat_weapon::TargetFacts::Terrain { cell: None },
+                        |terrain| *terrain,
+                    );
+                    combat_weapon::what_weapon_should_i_use(
+                        live.rules,
+                        obj,
+                        &attacker,
+                        Some(&target_facts),
+                        |index| {
+                            combat_weapon::get_weapon(
+                                e,
+                                obj,
+                                index,
+                                live.entities,
+                                live.rules,
+                                live.interner,
+                            )
+                        },
+                    )
+                };
                 let weapon = combat_weapon::own_weapon(e, obj, selected, live.rules)
                     .and_then(|record| record.weapon(live.rules));
                 if !weapon
@@ -2135,6 +2267,14 @@ fn full_foot_entry_inner<'a>(
             }
             continue;
         };
+        if let Some(level) = span_height
+            && live
+                .entities
+                .get(blocker_id)
+                .is_some_and(|b| i16::from(b.position.z()) != level)
+        {
+            continue;
+        }
         if blocker_id == id {
             if !infantry {
                 bits &= !0x20;
@@ -2457,9 +2597,7 @@ fn full_foot_entry_inner<'a>(
                 if head_on(mover, b) {
                     return Ok(7);
                 }
-                if (b.foot_occupation() && !b.category.is_infantry())
-                    || b.occupant_slot_a4()
-                {
+                if (b.foot_occupation() && !b.category.is_infantry()) || b.occupant_slot_a4() {
                     entry_result = entry_result.max(2);
                 }
             } else {

@@ -338,7 +338,9 @@ impl Reader<'_> {
             },
             "Destination" => match entity.navigation.nav_com() {
                 None => 0,
-                Some(NavTargetRef::Cell { rx, ry }) => cell_ref(rx, ry),
+                Some(NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. }) => {
+                    cell_ref(rx, ry)
+                }
                 Some(NavTargetRef::Object { id }) => id as i64,
             },
             "WeaponReady" => i64::from(
@@ -358,8 +360,16 @@ impl Reader<'_> {
             "UnderConstruction" => i64::from(
                 entity.category().is_structure() && entity.in_construction_bstate(),
             ),
-            "Parasite" => entity.parasite().eater().map_or(0, |eater| eater as i64),
-            "Cloaked" => i64::from(entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())),
+            "Parasite" => self
+                .entities
+                .parasite(id)
+                .eater()
+                .map_or(0, |eater| eater as i64),
+            "Cloaked" => i64::from(
+                self.entities
+                    .cloak(id)
+                    .is_some_and(|cloak| cloak.is_fully_cloaked()),
+            ),
             "NearbyEnemyCount" => self.nearby_enemy_count(entity, |other, _| Some(other.owner())),
             "TargetInRange" | "CanFireAtTarget" => match self.entities.attack_target_of(id) {
                 None => 0,
@@ -646,6 +656,7 @@ impl Reader<'_> {
                     self.resolved_terrain,
                     self.rules,
                     entity,
+                    self.entities.cloak(entity.stable_id()),
                     status,
                 )),
                 Status::Ok,

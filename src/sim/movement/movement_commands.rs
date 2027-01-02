@@ -46,8 +46,10 @@ pub fn movement_goal_cell(entity: &GameEntity) -> Option<(u16, u16)> {
             LocomotorKind::Drive | LocomotorKind::Ship
         )
     }) {
-        if let Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) =
-            entity.navigation.nav_com()
+        if let Some(
+            crate::sim::components::NavTargetRef::Cell { rx, ry }
+            | crate::sim::components::NavTargetRef::Deck { rx, ry, .. },
+        ) = entity.navigation.nav_com()
         {
             return Some((rx, ry));
         }
@@ -56,7 +58,10 @@ pub fn movement_goal_cell(entity: &GameEntity) -> Option<(u16, u16)> {
             .map(|coord| ((coord.x / 256) as u16, (coord.y / 256) as u16));
     }
     match entity.navigation.nav_com() {
-        Some(crate::sim::components::NavTargetRef::Cell { rx, ry }) => Some((rx, ry)),
+        Some(
+            crate::sim::components::NavTargetRef::Cell { rx, ry }
+            | crate::sim::components::NavTargetRef::Deck { rx, ry, .. },
+        ) => Some((rx, ry)),
         _ => None,
     }
 }
@@ -90,6 +95,7 @@ pub(crate) fn prepare_walk_destination(
     timing: crate::sim::movement::DestinationTiming,
 ) -> bool {
     let unit_death_counter = entities.unit_death_counter(entity_id).unwrap_or_default();
+    let facts = entities.parasite_facts(entity_id, timing.binary_frame);
     let Some((entity, status)) = entities.get_mut_with_status(entity_id) else {
         return false;
     };
@@ -109,6 +115,7 @@ pub(crate) fn prepare_walk_destination(
         coord,
         resolved_terrain,
         timing.binary_frame,
+        facts,
     );
     accept_destination_timing(timing, entity);
     true

@@ -181,7 +181,7 @@ fn reaim_drive_infantry_navcom(
     let target = entity.navigation.nav_com().filter(|target| {
         entity.category().is_unit()
             && match *target {
-                NavTargetRef::Cell { .. } => false,
+                NavTargetRef::Cell { .. } | NavTargetRef::Deck { .. } => false,
                 NavTargetRef::Object { id } => entities
                     .get(id)
                     .is_some_and(|object| object.category().is_infantry()),
@@ -210,6 +210,7 @@ fn reaim_drive_infantry_navcom(
         rules,
     );
     let terrain = resolved_terrain;
+    let facts = entity_store.parasite_facts(id, binary_frame);
     if let Some((entity, status)) = entity_store.get_mut_with_status(id) {
         super::navcom::refresh_drive_destination_coord(
             entity,
@@ -217,6 +218,7 @@ fn reaim_drive_infantry_navcom(
             coord,
             terrain,
             binary_frame,
+            facts,
         );
     }
     Ok(())

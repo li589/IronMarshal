@@ -27,7 +27,7 @@ use crate::sim::movement::track_process::TrackFamily;
 use crate::sim::occupancy::RawCellKey;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::passenger::PassengerRole;
-use crate::sim::pathfinding::{PathGrid, zone_map::ZoneGrid};
+use crate::sim::pathfinding::{PathGrid, test_support::ZoneGrid};
 use crate::sim::rng::SimRng;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
@@ -130,7 +130,9 @@ fn state(sim: &Simulation, id: u64) -> Value {
     let position = crate::sim::movement::ground_pose::position_world_coord(&entity.position);
     let nav = entity.navigation.nav_com().map(|nav| match nav {
         NavTargetRef::Cell { rx, ry } => [rx, ry],
-        NavTargetRef::Object { .. } => panic!("unexpected object NavCom"),
+        NavTargetRef::Object { .. } | NavTargetRef::Deck { .. } => {
+            panic!("unexpected object NavCom")
+        }
     });
     // The native Drive destination is a zero CoordStruct when Rust has None.
     let destination = entity

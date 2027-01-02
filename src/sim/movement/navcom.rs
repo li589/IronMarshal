@@ -10,7 +10,7 @@ use crate::rules::locomotor_type::LocomotorKind;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::components::{DriveCoord, NavTargetRef};
-use crate::sim::entity_store::{EntityStore, HotStatus};
+use crate::sim::entity_store::{EntityStore, HotStatus, ParasiteFacts};
 use crate::sim::game_entity::GameEntity;
 #[cfg(test)]
 use crate::sim::game_entity::NameNote;
@@ -21,7 +21,7 @@ use crate::sim::movement::tunnel_process::tunnel_stop_moving;
 use crate::sim::movement::walk_path::walk_stop_moving;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::teams::TeamRoster;
@@ -57,7 +57,8 @@ pub(crate) fn set_walk_destination_coord(
     unit_death_counter: crate::sim::animation::UnitDeathCounter,
     coord: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
-    binary_frame: u32,
+    _binary_frame: u32,
+    facts: ParasiteFacts,
 ) {
     let Some(kind @ (LocomotorKind::Walk | LocomotorKind::Mech)) =
         entity.locomotor.as_ref().map(|loco| loco.active_kind())
@@ -68,7 +69,7 @@ pub(crate) fn set_walk_destination_coord(
     // two warp bytes. Only Mech checks the Foot's paralysis timer at 5B0099.
     if entity.is_under_emp(unit_death_counter)
         || super::locomotor_owner::owner_is_warping(entity, status)
-        || (kind == LocomotorKind::Mech && entity.parasite().is_paralyzed(binary_frame))
+        || (kind == LocomotorKind::Mech && facts.is_paralyzed())
     {
         return;
     }
@@ -77,7 +78,9 @@ pub(crate) fn set_walk_destination_coord(
         .as_mut()
         .expect("installed Move_To receiver");
     let mut coord = coord;
-    if (kind == LocomotorKind::Mech || coord != super::foot_coordinate::NULL_COORD)
+    if let Some(z) = ordered_deck_z(entity.navigation.nav_com(), coord) {
+        coord.z = z;
+    } else if (kind == LocomotorKind::Mech || coord != super::foot_coordinate::NULL_COORD)
         && let Some(terrain) = terrain
     {
         let cell = terrain.native_cell_identity(((coord.x / 256) as i16, (coord.y / 256) as i16));
@@ -126,16 +129,24 @@ pub(crate) fn retained_cell_coord(
     crate::sim::cell_rect::native_cell_ref(cells, identity).get_coords()
 }
 
+fn ordered_deck_z(target: Option<NavTargetRef>, coord: DriveCoord) -> Option<i32> {
+    let cell = ((coord.x / 256) as u16, (coord.y / 256) as u16);
+    Some(i32::from(target?.deck_level_at(cell)?) * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS)
+}
+
 /// Shared destination-setter adjustment (Drive4AFD40 / Ship69F450). Each call
 /// receives raw caller XYZ, including already elevated Infantry GetCoords.
 pub(super) fn adjusted_destination(
+    target: Option<NavTargetRef>,
     mut coord: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
 ) -> Option<DriveCoord> {
     if coord == (DriveCoord { x: 0, y: 0, z: 0 }) {
         return None;
     }
-    if let Some(terrain) = terrain {
+    if let Some(z) = ordered_deck_z(target, coord) {
+        coord.z = z;
+    } else if let Some(terrain) = terrain {
         let rx = (coord.x / 256) as i16;
         let ry = (coord.y / 256) as i16;
         let cell = terrain.native_cell_identity((rx, ry));
@@ -170,6 +181,7 @@ pub(super) fn refresh_drive_destination_coord(
     coord: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
     binary_frame: u32,
+    facts: ParasiteFacts,
 ) -> bool {
     let Some(loco) = entity
         .locomotor
@@ -189,6 +201,7 @@ pub(super) fn refresh_drive_destination_coord(
         coord,
         terrain,
         binary_frame,
+        facts,
     )
 }
 
@@ -264,7 +277,7 @@ pub fn nav_target_coordinate(
     )>,
 ) -> Result<DriveCoord, String> {
     let id = match target {
-        NavTargetRef::Cell { rx, ry } => {
+        NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. } => {
             return Ok(retained_cell_coord(
                 rx,
                 ry,
@@ -395,6 +408,7 @@ pub(crate) fn set_destination_internal_cell(
     target: (u16, u16),
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     binary_frame: u32,
+    facts: ParasiteFacts,
 ) -> bool {
     let coord = target_cell_coord(
         target.0,
@@ -411,6 +425,7 @@ pub(crate) fn set_destination_internal_cell(
         coord,
         resolved_terrain,
         binary_frame,
+        facts,
     )
 }
 
@@ -426,6 +441,7 @@ pub(crate) fn set_destination_internal_coord(
     coord: DriveCoord,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     binary_frame: u32,
+    facts: ParasiteFacts,
 ) -> bool {
     publish_nav_com(entity, target);
 
@@ -437,6 +453,7 @@ pub(crate) fn set_destination_internal_coord(
             coord,
             resolved_terrain,
             binary_frame,
+            facts,
         );
     } else {
         use super::hover::HoverMoveTo;
@@ -463,6 +480,7 @@ pub(crate) fn set_destination_internal_coord(
             coord,
             resolved_terrain,
             binary_frame,
+            facts,
         ) {
             HoverMoveTo::PathStepOwed => return true,
             HoverMoveTo::Done => {}
@@ -473,6 +491,7 @@ pub(crate) fn set_destination_internal_coord(
                 coord,
                 resolved_terrain,
                 binary_frame,
+                facts,
             ),
         }
     }
@@ -501,19 +520,20 @@ fn set_track_destination(
     family: TrackFamily,
     destination: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
-    binary_frame: u32,
+    _binary_frame: u32,
+    facts: ParasiteFacts,
 ) -> bool {
     // Drive4AFD5E calls FootIsParalyzed4DE770 before destination/map access,
     // including a zero Move_To. Refusal retains Foot's NavCom/timer writes.
     // Owner warp bytes follow at4AFD71/80; vt+0x37C (4AFD4B, EMP or a Unit's
     // death counter) is still unported, as for Process_Movement (track_fresh).
     // Original whole-call comparisons: tools/spatial_oracle/track_destination.
-    if entity.parasite().is_paralyzed(binary_frame)
+    if facts.is_paralyzed()
         || super::locomotor_owner::owner_is_warping(entity, status)
     {
         return false;
     }
-    let destination = adjusted_destination(destination, terrain);
+    let destination = adjusted_destination(entity.navigation.nav_com(), destination, terrain);
     let Some(loco) = entity.locomotor.as_mut() else {
         return false;
     };
@@ -530,9 +550,10 @@ pub(super) fn track_move_to(
     coord: DriveCoord,
     terrain: Option<&ResolvedTerrainGrid>,
     binary_frame: u32,
+    facts: ParasiteFacts,
 ) {
     if let Some(family) = track_family(entity) {
-        set_track_destination(entity, status, family, coord, terrain, binary_frame);
+        set_track_destination(entity, status, family, coord, terrain, binary_frame, facts);
     }
 }
 
@@ -601,6 +622,7 @@ pub(super) fn ground_foot_move_to(
     coord: DriveCoord,
 ) -> bool {
     let unit_death_counter = entities.unit_death_counter(id).unwrap_or_default();
+    let facts = entities.parasite_facts(id, binary_frame);
     let Some((actor, status)) = entities.get_mut_with_status(id) else {
         return false;
     };
@@ -612,6 +634,7 @@ pub(super) fn ground_foot_move_to(
         coord,
         map.resolved_terrain.as_ref(),
         binary_frame,
+        facts,
     )
 }
 

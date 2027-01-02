@@ -47,8 +47,8 @@ use crate::sim::occupancy::{
 };
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::TerrainSpeedConfig;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::world::EntryReadContext;
 use crate::sim::world::entity_object_type;
 #[cfg(all(test, tests_sim_combat_d_z))]
@@ -773,7 +773,25 @@ fn compute_one_mover(
     if view.entry.rules.ares() && entity.ares_drop_pod().is_some() {
         return Decision::Ordered(MovePlan::Deferred);
     }
-    if view.module_motion_active {
+    // Batched reservation writes only carry a binary deck flag.
+    if view.module_motion_active
+        || view
+            .entry
+            .terrain
+            .and_then(|t| t.bridge_spans())
+            .is_some_and(|spans| {
+                (-2..=2).any(|dx| {
+                    (-2..=2).any(|dy| {
+                        !spans
+                            .column((
+                                entity.position.rx().wrapping_add_signed(dx),
+                                entity.position.ry().wrapping_add_signed(dy),
+                            ))
+                            .is_empty()
+                    })
+                })
+            })
+    {
         return Decision::Ordered(MovePlan::Deferred);
     }
     let kind = loco.active_kind();
@@ -860,7 +878,7 @@ fn can_pure_cross_cell(
     status.cell_marked()
         && !status.in_limbo()
         && entity.seldom.tether.partner().is_none()
-        && !(view.entry.rules.ares_form() && entity.parasite().eater().is_some())
+        && !(view.entry.rules.ares_form() && view.entry.entities.parasite(id).eater().is_some())
         && !entity
             .passenger_role()
             .cargo()
@@ -1209,7 +1227,6 @@ fn compute_walk(
             entity,
             entity.foot_speed.native_applied_fraction(),
             adjusted_speed,
-            speed_limit,
             prone_crawls,
             prone_multiplier,
         )
@@ -1441,11 +1458,13 @@ fn compute_track(
 
     // Outer `process_track_turn`: same-cell Cell NavCom stops via world callbacks.
     if !quiet
-        && matches!(
-            entity.navigation.nav_com(),
-            Some(NavTargetRef::Cell { rx, ry })
-                if (rx, ry) == (entity.position.rx(), entity.position.ry())
-        )
+        && entity.navigation.nav_com().is_some_and(|target| {
+            target.reached_cell(
+                (entity.position.rx(), entity.position.ry()),
+                i16::from(entity.position.z()),
+                status.on_bridge(),
+            )
+        })
     {
         return MovePlan::Deferred;
     }
@@ -1486,13 +1505,13 @@ fn compute_track(
     let head = entity.navigation.path_replay().first_direction();
     if !moving && head.is_none() {
         if let Some(target) = entity.navigation.nav_com() {
-            if entity.parasite().is_paralyzed(frame)
+            if view.entry.entities.parasite_at(slot).is_paralyzed(frame)
                 || super::locomotor_owner::owner_is_warping(entity, status)
             {
                 return tail(TrackStop::Idle);
             }
             let coord = match target {
-                NavTargetRef::Cell { rx, ry } => {
+                NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. } => {
                     let Some(terrain) = view.entry.terrain else {
                         return MovePlan::Deferred;
                     };
@@ -1534,7 +1553,7 @@ fn compute_track(
                     coord
                 }
             };
-            let dest = super::navcom::adjusted_destination(coord, view.entry.terrain);
+            let dest = super::navcom::adjusted_destination(Some(target), coord, view.entry.terrain);
             return MovePlan::Pure {
                 slot,
                 update: PureMove::TrackSetDest {
@@ -1578,7 +1597,7 @@ fn compute_track(
         return tail(TrackStop::Waiting(None));
     };
     if super::locomotor_owner::owner_is_warping(entity, status)
-        || entity.parasite().is_paralyzed(frame)
+        || view.entry.entities.parasite_at(slot).is_paralyzed(frame)
         || view.spawn_managers.get(id).is_some_and(|manager| {
             crate::sim::spawn_manager::count_launched_missiles(
                 manager,
@@ -2256,7 +2275,8 @@ fn compute_track_fresh_accept(
     // Bugs, `parasite_follows_set_location`) move with `foot_set_location`.
     if cell.0 < 0
         || cell.1 < 0
-        || (view.entry.rules.parasite_follows_set_location() && entity.parasite().eater().is_some())
+        || (view.entry.rules.parasite_follows_set_location()
+            && view.entry.entities.parasite(id).eater().is_some())
         || entity
             .passenger_role()
             .cargo()
@@ -2691,7 +2711,8 @@ fn compute_active_track(
 ) -> Decision {
     // OpenTopped riders and parasites (Ares form or Fix Original Gameplay
     // Bugs, `parasite_follows_set_location`) move with `foot_set_location`.
-    if (view.entry.rules.parasite_follows_set_location() && entity.parasite().eater().is_some())
+    if (view.entry.rules.parasite_follows_set_location()
+        && view.entry.entities.parasite(id).eater().is_some())
         || entity
             .passenger_role()
             .cargo()

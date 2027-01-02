@@ -2334,11 +2334,10 @@ pub(crate) fn update_entity(
                     } else {
                         host.navigation.nav_com().and_then(|target| match target {
                             crate::sim::components::NavTargetRef::Cell { rx, ry } => {
-                                Some(DriveCoord {
-                                    x: i32::from(rx) * 256 + 128,
-                                    y: i32::from(ry) * 256 + 128,
-                                    z: host_coord.z,
-                                })
+                                Some(DriveCoord::cell(rx, ry, host_coord.z))
+                            }
+                            crate::sim::components::NavTargetRef::Deck { .. } => {
+                                crate::sim::movement::ground_pose::deck_destination(target)
                             }
                             crate::sim::components::NavTargetRef::Object { id: target } => {
                                 entities.get(target).map(|target| {
@@ -5680,8 +5679,7 @@ impl Simulation {
         let host_cloaked = self
             .substrate
             .entities
-            .get(id)
-            .and_then(|entity| entity.cloak())
+            .cloak(id)
             .is_some_and(|cloak| cloak.is_cloaked_or_changing());
         let host_power_off = self.substrate.entities.get(id).is_some_and(|entity| {
             let owner = entity.owner();
@@ -8345,8 +8343,7 @@ impl Simulation {
                 let cloaked = self
                     .substrate
                     .entities
-                    .get(id)
-                    .and_then(|entity| entity.cloak())
+                    .cloak(id)
                     .is_some_and(|cloak| cloak.state() != 0);
                 let mut anim_damage = tick.damage;
                 if tick.damage > 0 && cloaked && !tick.decloak {

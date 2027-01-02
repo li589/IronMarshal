@@ -3810,6 +3810,30 @@ fn neighbour_test(
     } as usize;
     // Both lists' bits are read before the choice is known, so neither read
     // waits on the planes that make it.
+    if inside
+        && let Some(spans) = terrain.and_then(|t| t.bridge_spans())
+        && let Some(step) = spans.step(
+            cell,
+            (x as u16, y as u16),
+            height,
+            [
+                grid.signed_ground_level_at_index(
+                    usize::from(cell.1) * usize::from(grid.width()) + usize::from(cell.0),
+                ),
+                grid.signed_ground_level_at_index(index),
+            ],
+        )
+    {
+        use crate::map::bridge_spans::Step;
+        return match step {
+            Step::Blocked => (false, false),
+            Step::Deck(_) => (true, true),
+            Step::Ground => (
+                !ground.contains(index) || (x as u16, y as u16) == goal,
+                false,
+            ),
+        };
+    }
     let ground_closed = ground.contains(index);
     let bridge_closed = bridge.contains(index);
     let use_bridge = grid.selects_bridge_list_at(
@@ -4001,6 +4025,15 @@ pub struct TrainSearchPose {
 }
 
 pub trait SearchFootEntry {
+    /// A bridge start at a crossing must use the mover's current support.
+    fn start_level(&self) -> Option<i16> {
+        None
+    }
+    /// Only the actual ordered cell carries a level. Intermediate searches
+    /// (approach, followers, partial paths) choose their own heights.
+    fn goal_deck_level(&self, _cell: (u16, u16)) -> Option<i16> {
+        None
+    }
     /// How many directions the mover can consume before asking again.
     /// Only movers opting into partial refinement may return a window.
     fn corridor_window(&self) -> Option<u16> {
@@ -4021,6 +4054,16 @@ pub trait SearchFootEntry {
     /// driver without an order reports its own cell.
     fn corridor_peer(&self, _pos: (u16, u16), _layer: MovementLayer) -> Option<(u16, u16)> {
         None
+    }
+
+    /// On stacked bridges the bridge occupant list covers several decks.
+    fn deck_peer(&self, pos: (u16, u16), _level: i16) -> Option<(u16, u16)> {
+        self.corridor_peer(pos, MovementLayer::Bridge)
+    }
+
+    /// A friendly unit with no movement order on this particular deck.
+    fn parked_on_deck(&self, pos: (u16, u16), level: i16) -> bool {
+        self.deck_peer(pos, level) == Some(pos)
     }
 
     /// Where any friendly driver on this layer is heading, including an
@@ -4122,6 +4165,12 @@ pub trait SearchFootEntry {
 }
 
 impl<T: SearchFootEntry + ?Sized> SearchFootEntry for &T {
+    fn start_level(&self) -> Option<i16> {
+        (**self).start_level()
+    }
+    fn goal_deck_level(&self, cell: (u16, u16)) -> Option<i16> {
+        (**self).goal_deck_level(cell)
+    }
     #[inline]
     fn corridor_window(&self) -> Option<u16> {
         (**self).corridor_window()
@@ -4137,6 +4186,14 @@ impl<T: SearchFootEntry + ?Sized> SearchFootEntry for &T {
     #[inline]
     fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
         (**self).corridor_peer(pos, layer)
+    }
+    #[inline]
+    fn deck_peer(&self, pos: (u16, u16), level: i16) -> Option<(u16, u16)> {
+        (**self).deck_peer(pos, level)
+    }
+    #[inline]
+    fn parked_on_deck(&self, pos: (u16, u16), level: i16) -> bool {
+        (**self).parked_on_deck(pos, level)
     }
     #[inline]
     fn corridor_traffic(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
@@ -4243,6 +4300,34 @@ fn reconstruct_path_dual(
     goal_on_bridge: bool,
     width: usize,
 ) -> Vec<LayeredPathStep> {
+    reconstruct_with_spans(
+        ground,
+        bridge,
+        start_idx,
+        start_on_bridge,
+        goal_idx,
+        goal_on_bridge,
+        width,
+        None,
+    )
+}
+
+// Only authored decks need sparse closed descriptors. A step from a deck
+// keeps its exact level, including the last step onto its bank.
+type SpanClosed = std::collections::BTreeMap<(usize, i16), PathDescriptor>;
+
+#[allow(clippy::too_many_arguments)]
+fn reconstruct_with_spans(
+    ground: &ClosedLayer,
+    bridge: &ClosedLayer,
+    start_idx: usize,
+    start_on_bridge: bool,
+    goal_idx: usize,
+    goal_on_bridge: bool,
+    width: usize,
+    spans: Option<(&SpanClosed, i16, i16)>,
+) -> Vec<LayeredPathStep> {
+    let mut height = spans.map_or(0, |(_, _, z)| z);
     let mut path = Vec::new();
     let mut current_idx = goal_idx;
     let mut current_bridge = goal_on_bridge;
@@ -4256,7 +4341,9 @@ fn reconstruct_path_dual(
             MovementLayer::Ground
         };
         let descriptor = if current_bridge {
-            bridge.get(current_idx)
+            spans
+                .and_then(|(closed, _, _)| closed.get(&(current_idx, height)).copied())
+                .or_else(|| bridge.get(current_idx))
         } else {
             ground.get(current_idx)
         }
@@ -4268,7 +4355,11 @@ fn reconstruct_path_dual(
             path_height: descriptor.height(),
         });
 
-        if current_idx == start_idx && current_bridge == start_on_bridge {
+        height = descriptor.height();
+        if current_idx == start_idx
+            && current_bridge == start_on_bridge
+            && spans.is_none_or(|(_, z, _)| height == z)
+        {
             break;
         }
 
@@ -4380,12 +4471,45 @@ pub(super) fn astar_search_along_route_in<E: SearchFootEntry + ?Sized, const WID
         }
         resolved_terrain?.corrected_high_bridge_deck_level(coord)
     };
-    let start_deck = corrected_deck(start, start_cell);
+    let spans = resolved_terrain.and_then(|t| t.bridge_spans());
+    let start_deck = spans
+        .and_then(|s| s.at_level(start, foot_entry.start_level()?))
+        .map(|d| d.level)
+        .or_else(|| corrected_deck(start, start_cell));
+    let ordered_deck = match foot_entry.goal_deck_level(goal) {
+        Some(level) => Some(
+            spans
+                .and_then(|s| s.walkable_deck(goal, level))
+                .ok_or(PathSearchFailure::CellSearchExhausted)?
+                .level,
+        ),
+        None => None,
+    };
     let (mut start_height, goal_height) = initial_search_heights(
         start_cell,
         start_layer,
         goal_cell,
-        [start_deck, corrected_deck(goal, goal_cell)],
+        [
+            start_deck,
+            ordered_deck.or_else(|| {
+                spans
+                    .and_then(|s| {
+                        let start_level = if start_layer == MovementLayer::Bridge {
+                            start_deck?
+                        } else {
+                            start_cell.signed_level()
+                        };
+                        // Cell orders have no Z. Keep the current span when the goal
+                        // lies on it, otherwise prefer a deck matching the approach.
+                        let goal_deck = s.at_level(goal, start_level)?;
+                        if start_layer == MovementLayer::Bridge {
+                            s.deck(start, goal_deck.section.span)?;
+                        }
+                        Some(goal_deck.level)
+                    })
+                    .or_else(|| corrected_deck(goal, goal_cell))
+            }),
+        ],
     );
     // AStar_main_loop 0x00429B64..0x00429BB0: Location.Z / LevelHeight is
     // compared with the OnBridge-adjusted start; a structural rail may add
@@ -4583,6 +4707,13 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
             || (start_layer == MovementLayer::Ground
                 && !start_cell.has_structural_bridge()
                 && !goal_cell.has_structural_bridge()));
+    let follow_line = direct_steps
+        && passage.is_none()
+        && bend.is_none()
+        && shift.is_none()
+        && start.0 != goal.0
+        && start.1 != goal.1
+        && start.0.abs_diff(goal.0) != start.1.abs_diff(goal.1);
     let unit_edges: [f32; 8] = std::array::from_fn(|direction| compass_edge_cost(1, direction));
     let unit_turn_edges: [f32; 8] = if WIDEN {
         std::array::from_fn(|direction| chop_sum_f32(unit_edges[direction], corridor::TURN_COST))
@@ -4630,6 +4761,11 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
 
     let start_desc_height = compute_node_height(start_height, None, start_cell, [None; 2]);
     let start_descriptor = PathDescriptor::new(u32::MAX, start_desc_height);
+    let spans = resolved_terrain.and_then(|t| t.bridge_spans());
+    let mut span_closed = SpanClosed::new();
+    if start_on_bridge && spans.is_some_and(|s| s.at_level(start, start_height).is_some()) {
+        span_closed.insert((start_idx, start_height), start_descriptor);
+    }
     if !FLAT && start_on_bridge {
         bridge.set(start_idx, start_descriptor);
         if has_tubes {
@@ -4710,17 +4846,30 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
         let (dx, dy) = DIRECTION_DELTAS[dir];
         dy as isize * wi + dx as isize
     });
-    let reconstruct = |ground: &ClosedLayer, bridge: &ClosedLayer, tail: AStarNode| {
-        reconstruct_path_dual(
-            ground,
-            bridge,
-            start_idx,
-            !FLAT && start_on_bridge,
-            tail.y as usize * w + tail.x as usize,
-            !FLAT && tail.on_bridge(),
-            w,
-        )
-    };
+    let reconstruct =
+        |ground: &ClosedLayer, bridge: &ClosedLayer, tail: AStarNode, closed: &SpanClosed| {
+            if spans.is_some() {
+                return reconstruct_with_spans(
+                    ground,
+                    bridge,
+                    start_idx,
+                    start_on_bridge,
+                    tail.y as usize * w + tail.x as usize,
+                    tail.on_bridge(),
+                    w,
+                    Some((closed, start_height, tail.height)),
+                );
+            }
+            reconstruct_path_dual(
+                ground,
+                bridge,
+                start_idx,
+                !FLAT && start_on_bridge,
+                tail.y as usize * w + tail.x as usize,
+                !FLAT && tail.on_bridge(),
+                w,
+            )
+        };
 
     // --- Main loop ---
     let tail = 'search: loop {
@@ -4754,7 +4903,7 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
             && let Some(plan) =
                 refine.take_if(|plan| plan.reached_at(&current, c_idx, flat_gate_zones))
         {
-            let path = reconstruct(ground, bridge, current);
+            let path = reconstruct(ground, bridge, current, &span_closed);
             if plan.advances(&path) {
                 return Ok(path);
             }
@@ -4766,10 +4915,16 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
         let mut held = None;
         let mut deferred = 0;
         let prev_dir = current.in_dir();
+        let preferred = (follow_line && !on_bridge).then(|| {
+            let incoming = DIRECTION_DELTAS.get(usize::from(prev_dir)).copied();
+            corridor::line_step(start, (cx, cy), goal, incoming)
+        });
         let fallback_previous = if favor_straight && (w < 3 || prev_dir == IN_DIR_TUBE) {
             let layer = if on_bridge { &*bridge } else { &*ground };
-            layer
-                .get(c_idx)
+            span_closed
+                .get(&(c_idx, current.height))
+                .copied()
+                .or_else(|| layer.get(c_idx))
                 .map(PathDescriptor::parent_encoded)
                 .filter(|&parent| parent != u32::MAX)
                 .map(|parent| decode_from(parent).0)
@@ -4842,8 +4997,27 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
                     },
                 "an earlier neighbour changed the test of direction {dir_index}"
             );
+            let span_step = if !FLAT && dir_index < 8 {
+                spans.and_then(|s| {
+                    s.step(
+                        (cx, cy),
+                        (nx, ny),
+                        current.height,
+                        [
+                            cur_cell.signed_level(),
+                            grid.signed_ground_level_at_index(n_idx),
+                        ],
+                    )
+                })
+            } else {
+                None
+            };
+            let explicit_deck = matches!(span_step, Some(crate::map::bridge_spans::Step::Deck(_)));
+            if explicit_deck && span_closed.contains_key(&(n_idx, current.height)) {
+                continue;
+            }
             let is_goal = n_idx == goal_idx;
-            let closed_g = if is_goal || (!FLAT && dir_index == 8) {
+            let closed_g = if !explicit_deck && (is_goal || (!FLAT && dir_index == 8)) {
                 let closed = if !FLAT && neighbor_use_bridge {
                     bridge.contains(n_idx)
                 } else {
@@ -4888,11 +5062,11 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
                 if (FLAT || dir_index < 8) && !is_goal {
                     let direct = direct_steps
                         && !on_bridge
-                        && corridor::direct_step((cx, cy), (nx, ny), goal)
-                        && matches!(
-                            local_traffic(),
-                            corridor::Traffic::Alone | corridor::Traffic::Formation
-                        );
+                        && preferred.map_or_else(
+                            || corridor::direct_step((cx, cy), (nx, ny), goal),
+                            |step| step == (nx, ny),
+                        )
+                        && local_traffic() != corridor::Traffic::Other;
                     if !direct {
                         deferred |= 1 << dir_index;
                         continue;
@@ -4948,7 +5122,9 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
                 continue;
             }
 
-            let neighbor_height = if FLAT || !has_bridges {
+            let neighbor_height = if explicit_deck {
+                current.height
+            } else if FLAT || !has_bridges || span_step.is_some() {
                 grid.signed_ground_level_at_index(n_idx)
             } else {
                 let neighbor_cell = grid.cell(nx, ny).unwrap_or(&DEFAULT_BLOCKED_CELL);
@@ -4981,8 +5157,10 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
                 debug_assert_eq!(
                     turn,
                     favor_straight
-                        && (if on_bridge { &*bridge } else { &*ground })
-                            .get(c_idx)
+                        && span_closed
+                            .get(&(c_idx, current.height))
+                            .copied()
+                            .or_else(|| (if on_bridge { &*bridge } else { &*ground }).get(c_idx))
                             .map(PathDescriptor::parent_encoded)
                             .filter(|&parent| parent != u32::MAX)
                             .map(|parent| decode_from(parent).0)
@@ -5102,7 +5280,13 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
                         && (on_bridge || neighbor_use_bridge)
                         && let Some(guide) = &mut bridge_guide
                     {
-                        edge += guide.cost((cx, cy), (nx, ny), on_bridge, neighbor_use_bridge);
+                        let level = if on_bridge {
+                            current.height
+                        } else {
+                            neighbor_height
+                        };
+                        edge +=
+                            guide.cost((cx, cy), (nx, ny), on_bridge, neighbor_use_bridge, level);
                     }
                     if let Some(shift) = &shift {
                         edge += shift.cost((nx, ny));
@@ -5130,13 +5314,21 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
             };
             let (g_cost, f_cost) = if WIDEN {
                 let g = chop_sum_f32(edge, current.g_cost);
-                (g, corridor::priority(g, (nx, ny), goal, via))
+                let mut priority = corridor::priority(g, (nx, ny), goal, via);
+                // Break equal-distance ties even across a turn. Keep the
+                // paid costs, traffic penalties and approach lanes intact.
+                if preferred == Some((nx, ny)) && !neighbor_use_bridge && dir_index < 8 {
+                    priority -= 2.0 * corridor::TURN_COST;
+                }
+                (g, priority)
             } else {
                 node_costs(current.g_cost, edge, (nx, ny), requested_goal, sqrt_table)
             };
 
             let packed = PathDescriptor::new(encode_from(c_idx, on_bridge), neighbor_height);
-            if !FLAT && neighbor_use_bridge {
+            if explicit_deck {
+                span_closed.insert((n_idx, neighbor_height), packed);
+            } else if !FLAT && neighbor_use_bridge {
                 bridge.set(n_idx, packed);
                 if has_tubes {
                     bridge_g[n_idx] = g_cost;
@@ -5183,7 +5375,7 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
             if let Some(partial) = &partial
                 && let Some(end) = partial.end()
             {
-                let path = reconstruct(ground, bridge, end);
+                let path = reconstruct(ground, bridge, end, &span_closed);
                 if partial.advances(&path) {
                     return Ok(path);
                 }
@@ -5201,7 +5393,7 @@ fn astar_search_in_workspace<E: SearchFootEntry + ?Sized, const WIDEN: bool, con
     if (!WIDEN && *expanded == REFUSED_EXPANSION_COUNT) || *expanded == 0 {
         return Err(PathSearchFailure::CellSearchExhausted);
     }
-    Ok(reconstruct(ground, bridge, tail))
+    Ok(reconstruct(ground, bridge, tail, &span_closed))
 }
 
 /// `AStar_compute_edge_cost`'s class bases, the binary32 table at `0x0081870C`

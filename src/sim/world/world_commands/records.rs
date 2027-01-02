@@ -27,7 +27,7 @@ use crate::sim::movement::infantry_action::infantry_cheer;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::production::ProductionState;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -1274,6 +1274,19 @@ pub fn encode_megamission_record(
                 target_y: target_ry as i16,
             },
         ),
+        Command::MoveToDeck {
+            entity_id,
+            target_rx,
+            target_ry,
+            level: level @ 4..=127,
+        } => (
+            entity_id,
+            MegaMissionOrder::MoveToDeck {
+                target_x: target_rx as i16,
+                target_y: target_ry as i16,
+                level,
+            },
+        ),
         Command::MoveToObject {
             entity_id,
             target_id,
@@ -2082,6 +2095,16 @@ pub fn decode_native_command_record(
                 entity_id,
                 target_rx: target_x as u16,
                 target_ry: target_y as u16,
+            },
+            MegaMissionOrder::MoveToDeck {
+                target_x,
+                target_y,
+                level,
+            } => Command::MoveToDeck {
+                entity_id,
+                target_rx: target_x as u16,
+                target_ry: target_y as u16,
+                level,
             },
             MegaMissionOrder::MoveToObject { id } => Command::MoveToObject {
                 entity_id,

@@ -22,7 +22,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::movement::foot_navigation_coordinate;
 use crate::sim::movement::group_destination;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
-use crate::sim::pathfinding::zone_map::ZoneGrid;
+use crate::sim::pathfinding::zone::ZoneGrid;
 use crate::sim::world::jumpjet_cruise::airborne_jumpjet_bound_for;
 use crate::sim::world::world_commands::command_actor_outside_scope;
 use crate::sim::world::world_commands::resolve_command_grant_source;
@@ -81,7 +81,11 @@ fn record_key(record: &CommandRecord) -> Option<FormationKey> {
         );
     }
     let p = record.payload();
-    if record.opcode() != MEGAMISSION_OPCODE {
+    // XY formation spreading can put a deck goal beyond a rail or on a
+    // different span. Keep it exact, as for the semantic MoveToDeck.
+    if record.opcode() != MEGAMISSION_OPCODE
+        || p[MEGAMISSION_SECONDARY_KIND_OFFSET] == crate::sim::command::DECK_LEVEL_KIND_V1
+    {
         return None;
     }
     let destination = i32::from_le_bytes(

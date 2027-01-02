@@ -48,8 +48,8 @@ use crate::sim::movement::walk_path::infantry_stop_driver;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::pathfinding::zone_hierarchy::ThreatPrecheckMemo;
-use crate::sim::pathfinding::zone_map::{ZoneGrid, ZoneMap, ZoneQueryCell};
+use crate::sim::pathfinding::zone::ThreatPrecheckMemo;
+use crate::sim::pathfinding::zone::{ZoneGrid, ZoneMap, ZoneQueryCell};
 use crate::sim::pathfinding::{CODE2_CHAIN_MAX_HOPS, TrainSearchPose};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
@@ -131,6 +131,8 @@ struct FootSearchEntry<'a> {
     /// The cell asked from: an expansion asks about up to eight neighbours
     /// from one cell.
     previous: LastRealCell,
+    start_level: i16,
+    destination: Option<crate::sim::components::NavTargetRef>,
     train_pose: Option<TrainSearchPose>,
     corridor_window: Option<u16>,
     corridor_vehicle: Option<(u64, InternedId)>,
@@ -189,6 +191,30 @@ pub(super) enum MoverLift {
 }
 
 impl FootSearchEntry<'_> {
+    fn friendly_parked(&self, pos: (u16, u16), layer: MovementLayer, level: Option<i16>) -> bool {
+        let Some((id, owner)) = self.corridor_vehicle else {
+            return false;
+        };
+        let (alliances, interner) = self.friends;
+        self.occupancy.get(pos.0, pos.1).is_some_and(|cell| {
+            cell.iter_layer(layer).any(|m| {
+                m.entity_id != id
+                    && !m.is_building
+                    && self
+                        .entities
+                        .get_with_slot_hint(m.slot, m.entity_id)
+                        .is_some_and(|(slot, e)| {
+                            let category = self.entities.category_at(slot);
+                            let other = self.entities.owner_at(slot);
+                            level.is_none_or(|z| i16::from(e.position.z()) == z)
+                                && (category.is_unit() || category.is_infantry())
+                                && e.navigation.nav_com().is_none()
+                                && (other == owner || alliances.is_allied(interner, owner, other))
+                        })
+            })
+        })
+    }
+
     /// Where the vehicle in a cell is heading. `any_friend` also counts
     /// allied players, and a vehicle ordered to an object by that
     /// object's own cell.
@@ -197,6 +223,7 @@ impl FootSearchEntry<'_> {
         pos: (u16, u16),
         layer: MovementLayer,
         any_friend: bool,
+        deck_level: Option<i16>,
     ) -> Option<(u16, u16)> {
         use crate::sim::components::NavTargetRef;
         let (id, owner) = self.corridor_vehicle?;
@@ -212,7 +239,9 @@ impl FootSearchEntry<'_> {
                 // occupant by its slot, and filter on the category and
                 // owner columns.
                 let (slot, e) = self.entities.get_with_slot_hint(m.slot, m.entity_id)?;
-                if !self.entities.category_at(slot).is_unit() {
+                if !self.entities.category_at(slot).is_unit()
+                    || deck_level.is_some_and(|level| i16::from(e.position.z()) != level)
+                {
                     return None;
                 }
                 let other = self.entities.owner_at(slot);
@@ -220,7 +249,9 @@ impl FootSearchEntry<'_> {
                     return None;
                 }
                 match e.navigation.nav_com() {
-                    Some(NavTargetRef::Cell { rx, ry }) => Some((rx, ry)),
+                    Some(NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. }) => {
+                        Some((rx, ry))
+                    }
                     None => Some(pos),
                     Some(NavTargetRef::Object { id }) if any_friend => {
                         let target = &self.entities.get(id)?.position;
@@ -233,6 +264,12 @@ impl FootSearchEntry<'_> {
 }
 
 impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
+    fn start_level(&self) -> Option<i16> {
+        Some(self.start_level)
+    }
+    fn goal_deck_level(&self, cell: (u16, u16)) -> Option<i16> {
+        self.destination?.deck_level_at(cell)
+    }
     fn corridor_window(&self) -> Option<u16> {
         self.corridor_window
     }
@@ -246,34 +283,23 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
     }
 
     fn corridor_peer(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
-        self.corridor_heading(pos, layer, false)
+        self.corridor_heading(pos, layer, false, None)
+    }
+
+    fn deck_peer(&self, pos: (u16, u16), level: i16) -> Option<(u16, u16)> {
+        self.corridor_heading(pos, MovementLayer::Bridge, false, Some(level))
+    }
+
+    fn parked_on_deck(&self, pos: (u16, u16), level: i16) -> bool {
+        self.friendly_parked(pos, MovementLayer::Bridge, Some(level))
     }
 
     fn corridor_traffic(&self, pos: (u16, u16), layer: MovementLayer) -> Option<(u16, u16)> {
-        self.corridor_heading(pos, layer, true)
+        self.corridor_heading(pos, layer, true, None)
     }
 
     fn corridor_parked(&self, pos: (u16, u16), layer: MovementLayer) -> bool {
-        let Some((id, owner)) = self.corridor_vehicle else {
-            return false;
-        };
-        let (alliances, interner) = self.friends;
-        self.occupancy.get(pos.0, pos.1).is_some_and(|cell| {
-            cell.iter_layer(layer).any(|m| {
-                m.entity_id != id
-                    && !m.is_building
-                    && self
-                        .entities
-                        .get_with_slot_hint(m.slot, m.entity_id)
-                        .is_some_and(|(slot, e)| {
-                            let category = self.entities.category_at(slot);
-                            let other = self.entities.owner_at(slot);
-                            (category.is_unit() || category.is_infantry())
-                                && e.navigation.nav_com().is_none()
-                                && (other == owner || alliances.is_allied(interner, owner, other))
-                        })
-            })
-        })
+        self.friendly_parked(pos, layer, None)
     }
 
     fn passage(
@@ -329,7 +355,9 @@ impl crate::sim::pathfinding::SearchFootEntry for FootSearchEntry<'_> {
                             return None;
                         }
                         let target = match peer.navigation.nav_com() {
-                            Some(NavTargetRef::Cell { rx, ry }) => (rx, ry),
+                            Some(
+                                NavTargetRef::Cell { rx, ry } | NavTargetRef::Deck { rx, ry, .. },
+                            ) => (rx, ry),
                             None => (x, y),
                             _ => return None,
                         };
@@ -1161,7 +1189,7 @@ impl Simulation {
                 let core_null = false;
                 if core_null {
                     Err(super::movement_path::MovePathFailure::Search(
-                crate::sim::pathfinding::zone_search::PathSearchFailure::CellSearchExhausted,
+                crate::sim::pathfinding::zone::PathSearchFailure::CellSearchExhausted,
             ))
                 } else {
                     if let Some(zones) = self.map.zone_grid.as_ref()
@@ -1201,7 +1229,7 @@ impl Simulation {
             searched
         } else {
             use super::movement_path::MovePathFailure as Failure;
-            use crate::sim::pathfinding::zone_search::PathSearchFailure as Search;
+            use crate::sim::pathfinding::zone::PathSearchFailure as Search;
             let native = match &searched {
                 Ok(directions) => Some(Some(directions.as_slice())),
                 Err(Failure::Search(Search::NativeEntryRejected | Search::CellSearchExhausted)) => {
@@ -1247,7 +1275,7 @@ impl Simulation {
         //4D3EAC restores Mark1 before the timer and follower continuation.
         self.foot_mark_put(id, rules, registry);
         if let Err(super::movement_path::MovePathFailure::Search(
-            crate::sim::pathfinding::zone_search::PathSearchFailure::CellEntryUnavailable(cause),
+            crate::sim::pathfinding::zone::PathSearchFailure::CellEntryUnavailable(cause),
         )) = &searched
         {
             return Err(cause.clone());
@@ -1260,7 +1288,7 @@ impl Simulation {
         //4D3EB2..3ECA: +640 = (Frame, 0) on success and failure alike.
         actor.navigation.path_runtime_mut().start_movement(frame, 0);
         use super::movement_path::MovePathFailure;
-        use crate::sim::pathfinding::zone_search::PathSearchFailure as Search;
+        use crate::sim::pathfinding::zone::PathSearchFailure as Search;
         // 4D3EF7..4D3F22 takes the full result's last step, even if the
         // copy window truncated it. A failed append can still have a head:
         // native selects word 0 of its unwritten search output in that case.
@@ -1562,7 +1590,7 @@ pub(super) fn foot_core_search(
         corridor_window: (rules.general.astar_corridor
             && !is_train
             && actor.unit_follower().is_none()
-            && !crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(
+            && !crate::sim::pathfinding::zone::is_active_threat_coefficient(
                 threat_coefficient,
             ))
         .then_some(crate::sim::components::FIND_PATH_WINDOW_WORDS as u16),
@@ -1584,6 +1612,8 @@ pub(super) fn foot_core_search(
             .and_then(|terrain| terrain.regular_cell_index((own_cell.0 as i16, own_cell.1 as i16))),
         observations: std::cell::Cell::new(SearchObservations::default()),
         previous: LastRealCell::default(),
+        start_level: i16::from(actor.position.z()),
+        destination: actor.navigation.nav_com(),
         train_pose: is_train.then(|| TrainSearchPose {
             facing_octant: dir_from_facing16(body_facing_current),
             level: ground_pose::position_world_coord(&actor.position).z
@@ -1658,7 +1688,7 @@ pub(super) fn foot_core_search(
             },
         ) {
         Err(super::movement_path::MovePathFailure::Search(
-            crate::sim::pathfinding::zone_search::PathSearchFailure::CellSearchExhausted,
+            crate::sim::pathfinding::zone::PathSearchFailure::CellSearchExhausted,
         ))
     } else {
         searched
@@ -2172,6 +2202,16 @@ pub(crate) fn find_path_redirect(
     rules: &RuleSet,
 ) -> Result<Option<(i16, i16)>, String> {
     let target = ((destination.x / 256) as i16, (destination.y / 256) as i16);
+    // Native nearby-cell redirects have no layer. Keep the requested
+    // support for A* even if a vehicle is parked on the other deck.
+    if entities
+        .get(id)
+        .and_then(|actor| actor.navigation.nav_com())
+        .and_then(|nav| nav.deck_level_at((target.0 as u16, target.1 as u16)))
+        .is_some()
+    {
+        return Ok(None);
+    }
     let cell = resolved_terrain
         .ok_or("Find_Path goal requires map cells")?
         .native_cell_identity(target);
@@ -2535,12 +2575,12 @@ fn estimate_zone_cost_in(
     movement_override: Option<MovementZone>,
     memo: Option<&ThreatPrecheckMemo>,
 ) -> Result<i32, String> {
-    use crate::sim::pathfinding::zone_build::find_high_bridge_record_index;
-    use crate::sim::pathfinding::zone_hierarchy::{
+    use crate::sim::pathfinding::zone::find_high_bridge_record_index;
+    use crate::sim::pathfinding::zone::{
         ZonePrecheckExclusions, ZonePrecheckOutcome, ZonePrecheckThreat, zone_precheck_flat,
         zone_precheck_flat_memoized,
     };
-    use crate::sim::pathfinding::zone_search::native_path_entry::live_hierarchy_projection;
+    use crate::sim::pathfinding::zone::live_hierarchy_projection;
 
     let actor = entities.get(id).ok_or("retired zone-cost requester")?;
     let object = interner
